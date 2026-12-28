@@ -1,0 +1,116 @@
+namespace leaves
+
+priv const TRANSACTIONS: str = r###"namespace app
+
+@derive(Copy, Eq)
+pub enum Operation { Create, Update, Destroy }
+
+priv struct ChangeNotice {
+    key: str,
+    operation: Operation,
+    value: Snapshot,
+}
+
+pub struct Transaction {
+    priv handle: u64,
+    priv pending: Vec<ChangeNotice>,
+    priv failed: bool = false,
+}
+
+pub fn Transaction.id(tx: Transaction) -> u64 { tx.handle }
+
+pub fn Transaction.cancel(mut tx: Transaction) { tx.failed = true }
+
+// Retain the first write position and the last saved values for each record.
+pub fn Transaction.remember(mut tx: Transaction, key: str, operation: Operation, value: Snapshot) {
+    for i in 0..tx.pending.len() {
+        if tx.pending[i].key != key { continue }
+        if operation != .Update { tx.pending[i].operation = operation }
+        tx.pending[i].value = value.clone()
+        return
+    }
+    tx.pending.push(ChangeNotice { key: key.clone(), operation, value: value.clone() })
+}
+
+pub fn Transaction.expire(mut tx: Transaction, key: str) {
+    tx.remember("cache:$key", .Destroy, .Expire { key: key.clone() })
+}
+
+priv fn finish_transaction(tx: Transaction, committed: bool) needs { sql.Db } fails { sql.Error } {
+    if !committed { sql.Db.rollback(tx.handle)? }
+    for notice in tx.pending {
+        try {
+            notify(notice.value, notice.operation, committed)?
+        } catch {
+            _ => fail sql.Error.Internal,
+        }
+    }
+}
+
+@inline
+pub fn transaction<T>(
+    body: |mut Transaction| -> T from { body } fails E,
+) -> T needs { sql.Db } fails { sql.Error, E } {
+    let tx = Transaction { handle: sql.Db.begin(.Immediate)?, pending: [] }
+    let committed = false
+    defer finish_transaction(tx, committed)?
+    let result = body(mut tx)?
+    if tx.failed { fail sql.Error.Transaction }
+    sql.Db.commit(tx.handle)?
+    committed = true
+    result
+}
+"###
+
+priv const NOTIFICATIONS: str = r###"
+pub enum Snapshot {
+    Expire { key: str },
+@variants}
+
+priv fn notify(value: Snapshot, operation: Operation, committed: bool) needs { sql.Db } fails { sql.Error } {
+    match value {
+        .Expire { key } => if committed { cache_delete(key)? },
+@notices    }
+}
+"###
+
+priv fn callback_registry(config: str, models: Vec<str>, callbacks: bool) -> str {
+    if !callbacks { return config.clone() }
+    let variants = ""
+    let notices = ""
+    for name in models {
+        variants.push("    Row_$name { row: resource_$name.Record },\n")
+        notices.push("        .Row_$name { row } => resource_$name.on_change(if committed { .AfterCommit { operation } } else { .AfterRollback { operation } }, row)?,\n")
+    }
+    let handlers = NOTIFICATIONS.replace("@variants", variants).replace("@notices", notices)
+    "$config$handlers"
+}
+
+priv fn transaction_code(source: str, callbacks: bool) -> str {
+    source.replace("@scope", if callbacks { "app.transaction(|mut tx: app.Transaction|" } else { "sql.tx_write(|mut tx: sql.Tx|" })
+        .replace("@tx_param", if callbacks { "mut tx: app.Transaction, " } else { "" })
+        .replace("@tx_arg", if callbacks { "mut tx, " } else { "" })
+        .replace("@in_tx", if callbacks { "_in" } else { "" })
+}
+
+priv fn write_method(callbacks: bool, action: str) -> str {
+    let (params, args, check, call) = match action {
+        "create" => ("input: Input", "input", "", "save"),
+        "update" => ("id: i64, input: Input", "id, input", "    if id <= 0 { fail .NotFound }\n", "save"),
+        "patch" => ("id: i64, input: Patch", "id, input", "    if !valid_patch(input) { fail .Constraint }\n", "change"),
+        _ => ("id: i64", "id", "", "remove_row"),
+    }
+    let result = if action == "destroy" { "()" } else { "Record" }
+    let output = if action == "destroy" { "" } else { " -> Record" }
+    let values = if action == "create" { "0, input" } else { args.clone() }
+    let signature = "$params)$output needs { sql.Db } fails { sql.Error }"
+    let code = "pub fn $action($signature {\n"
+    if callbacks {
+        code.push("    app.transaction(|mut tx: app.Transaction| -> $result { ${action}_in(mut tx, $args)? })?\n}\n\n")
+        code.push("pub fn ${action}_in(mut tx: app.Transaction, $signature {\n    errdefer { tx.cancel() }\n$check")
+        code.push("    provide { sql.InTx(tx.id()) } { $call(mut tx, $values)? }\n}\n")
+    } else {
+        code.push("${check}    sql.tx_write(|mut tx: sql.Tx| -> $result {\n        provide { sql.InTx(tx.id()) } { $call($values)? }\n    })?\n}\n")
+    }
+    code
+}

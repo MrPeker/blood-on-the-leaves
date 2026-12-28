@@ -85,8 +85,10 @@ def comment_routes(port):
         assert request(port, "GET", record, 200) == created
     finally:
         client.close()
+    assert f"href='{record}'>Open recent comment" in page(port, "/read")
     request(port, "DELETE", record, 204)
     request(port, "GET", record, 404)
+    assert "Open recent comment" not in page(port, "/read")
 
 
 def task_routes(port, project):
@@ -162,6 +164,9 @@ def nested_comments(port):
         **edit,
     }
     assert "Two birds" in page(port, "/read")
+    assert f"href='{path}/comments/{comment['id']}'>Open recent comment" in page(
+        port, "/read"
+    )
     return path
 
 
@@ -226,6 +231,8 @@ def nested_tasks(port):
     first, second = [t for t in tasks if t["project_id"] == project["id"]]
     edit = {"id": first["id"], "done": True}
     remove = {"id": second["id"], "_destroy": True}
+    recent = f"href='{path}/tasks/{second['id']}'>Open recent task"
+    assert recent in page(port, "/board")
     rev = request(port, "GET", "/_leaves/revision", 200)
     for code, last in (
         (422, edit),
@@ -240,6 +247,7 @@ def nested_tasks(port):
             code,
             {"name": "Rejected", "tasks_attributes": [edit, remove, task, last]},
         )
+        assert recent in page(port, "/board")
         assert request(port, "GET", path, 200) == project
         assert request(port, "GET", "/tasks", 200) == tasks
         assert request(port, "GET", "/_leaves/revision", 200) == rev
@@ -255,6 +263,10 @@ def nested_tasks(port):
     )
     request(port, "GET", f"/tasks/{second['id']}", 404)
     assert request(port, "GET", f"/tasks/{first['id']}", 200) == {**first, **edit}
+    printed = request(port, "GET", f"{path}/tasks?q=Print", 200)[0]
+    assert f"href='{path}/tasks/{printed['id']}'>Open recent task" in page(
+        port, "/board"
+    )
     assert "Print" in page(port, "/board")
     return project["id"]
 
@@ -294,6 +306,11 @@ def verify(base, databases=None):
         assert request(port, "GET", post, 200)["title"] == "First light"
         assert "Two birds" in page(port, "/read")
         assert "&lt;Sam&gt;" in page(port, "/read")
+        ice = request(port, "GET", "/comments?q=Ice", 200)[0]
+        assert (
+            f"href='/posts/{ice['post_id']}/comments/{ice['id']}'>Open recent comment"
+            in page(port, "/read")
+        )
 
     board = base / "board"
     with server(board, **options) as port:

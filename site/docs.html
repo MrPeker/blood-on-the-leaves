@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.7.0/leaves-0.7.0.zip">Leaves 0.7.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.7.0.zip
-cd leaves-0.7.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.8.0/leaves-0.8.0.zip">Leaves 0.8.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.8.0.zip
+cd leaves-0.8.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -109,7 +109,7 @@ for post in posts {
       <h1>Nested writes</h1>
       <p>Save a post and its comments in one transaction. If any change fails, the database rolls back the entire request.</p>
       <h2>Enable a collection</h2>
-      <p>Start in a new directory with Leaves 0.7. Generate the parent first. The child needs a reference to the parent.</p>
+      <p>Start in a new directory with Leaves 0.8. Generate the parent first. The child needs a reference to the parent.</p>
       <pre>leaves new notebook
 cd notebook
 leaves g scaffold Post title:string body:text
@@ -145,7 +145,7 @@ curl http://127.0.0.1:3000/comments</pre>
       <tr><td>404</td><td>Missing parent or child, or a child that belongs to a different parent</td></tr>
       <tr><td>409</td><td>Database constraint conflict or a callback that fails with <code>.Constraint</code></td></tr>
       <tr><td>422</td><td>Invalid fields, owner supplied by the client, unknown collection, disabled deletion, duplicate child ID or too many items</td></tr></table>
-      <p>The <a href="#callbacks">model callbacks</a> run inside the same transaction. External effects such as sent mail cannot roll back. Check access to the parent and child data before exposing a collection.</p>
+      <p>The parent and its children use one transaction. Their <a href="#callbacks">commit callbacks</a> run only after all writes succeed. Check access to the parent and child data before exposing a collection.</p>
     </article>
     <article id="callbacks">
       <h1>Model callbacks</h1>
@@ -165,8 +165,29 @@ if phase == .AfterDestroy {
 }</pre>
       <p>Restart the app. Create a post with ID 1 in a new database. Run <code>leaves cache:read post-1</code>. Change its title and read the key again. Delete the post and check that the key is gone.</p>
       <h2>Handle failures</h2>
-      <p>All phases run inside the write transaction. A callback failure rolls back the record and database work in that transaction. For example, <code>fail .Constraint</code> rejects a JSON write with status 409. Enqueue work for external services. A rollback cannot retract an external message.</p>
-      <p>Direct SQL, seed scripts and SQL jobs bypass model callbacks. There is no after-commit callback in this release.</p>
+      <p>The phases in the table run inside the write transaction. A callback failure rolls back the record and database work in that transaction. For example, <code>fail .Constraint</code> rejects a JSON write with status 409. Enqueue work for external services. A rollback cannot retract an external message.</p>
+      <h2>Run code after commit or rollback</h2>
+      <p>Use <code>AfterCommit</code> when a change must be visible to other database connections first. Use <code>AfterRollback</code> to clean up after the database cancels a write. Both receive the operation and the record from the write.</p>
+      <p>For example, add this code inside <code>on_change</code> with the same database access as above. It stores a recent post ID for one hour.</p>
+      <pre>if phase is .AfterCommit { operation } &amp;&amp; operation != .Destroy {
+    app.cache_write("recent-post", "${row.id}", 3600)?
+}</pre>
+      <p>Each changed record gets one outcome callback in first-write order. It receives the last saved values. Updating a new record keeps the <code>Create</code> operation. Deletion takes precedence. A rejected write that never changed a row has no outcome callback.</p>
+      <p>If a later child fails, the parent and the children already written receive <code>AfterRollback</code>. A failed rollback cannot confirm the outcome. Leaves skips the callbacks in that case.</p>
+      <h2>Group model writes</h2>
+      <p>Call <code>app.transaction</code> from a function with database access. Pass the same handle to <code>create_in</code>, <code>update_in</code>, <code>patch_in</code> and <code>destroy_in</code>. This example uses the post fields from <a href="#nested">Nested writes</a>.</p>
+      <pre>app.transaction(|mut tx: app.Transaction| -&gt; () {
+    let post = app.resource_posts.create_in(mut tx,
+        app.resource_posts.Input { title: "Dawn", body: "Mist" })?
+    let _ = app.resource_posts.patch_in(mut tx, post.id,
+        app.resource_posts.Patch { body: .Set("Mist over water") })?
+    tx.expire("feed")
+})?</pre>
+      <p>This group produces one create callback with the final body. The cache key expires only on commit. If a grouped write fails, catching its error still cancels the transaction. Call <code>tx.cancel()</code> to cancel it explicitly.</p>
+      <p>For direct queries in the group, use <code>provide { sql.InTx(tx.id()) } { … }</code>. Use the ordinary model methods only for independent writes. Keep each Leaves transaction at the top level. Nested SQL savepoints cannot defer these callbacks to a later commit.</p>
+      <h2>Recover from a callback error</h2>
+      <p>An outcome callback error stops the remaining callbacks. An error after commit returns HTTP 500. The write remains saved. Read the record before you retry. A rollback callback error preserves the original failure.</p>
+      <p>Outcome callbacks run in the application process. A process failure can interrupt delivery. Queue required work in the write transaction. Direct SQL, seed scripts and SQL jobs bypass model callbacks.</p>
     </article>
     <article id="migrations">
       <h1>Migrations</h1>
@@ -357,13 +378,14 @@ cd leaves-journal
 leaves db:seed
 leaves server -p 3100</pre>
       <p>Open <a href="http://127.0.0.1:3100/read">the journal</a>. Select Write an entry, then Add comment. Save the post and comments together. To comment on an existing post, select Comment on entry. The URL sets the post ID.</p>
+      <p>Return to the feed and select Open recent comment. The shortcut uses a <a href="#callbacks">commit callback</a>. It appears for up to one hour when the comment is visible.</p>
       <h2>Project board</h2>
       <p>Browse <a href="https://github.com/MrPeker/leaves-board">the board source</a>. Use a separate terminal for this example.</p>
       <pre>git clone https://github.com/MrPeker/leaves-board.git
 cd leaves-board
 leaves db:seed
 leaves server -p 3200</pre>
-      <p>Open <a href="http://127.0.0.1:3200/board">the board</a>. Select New project and use Add task for each new task. Save them together. Select an existing task to change its status. The project URL identifies which tasks you can edit there. Try the read-only <a href="http://127.0.0.1:3200/api/v1/tasks">task list</a>. The README shows how to close a project with a queued job.</p>
+      <p>Open <a href="http://127.0.0.1:3200/board">the board</a>. Select New project and use Add task for each new task. Save them together. Select Open recent task to view a task saved in the last hour. Select an existing task to change its status. The project URL identifies which tasks you can edit there. Try the read-only <a href="http://127.0.0.1:3200/api/v1/tasks">task list</a>. The README shows how to close a project with a queued job.</p>
       <p>To rebuild both projects from the <a href="https://github.com/MrPeker/blood-on-the-leaves">framework source</a>, see <code>examples/build.sh</code>.</p>
     </article>
     <article id="deployment">
@@ -491,6 +513,9 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.8.0</h2>
+      <p>New models can run <a href="#callbacks">callbacks after commit or rollback</a>. Group writes with one transaction handle. The journal and board use a commit callback to link to a recent record.</p>
+      <p>Generate a fresh application to get the transaction helpers. Port your custom callbacks and handle both new phases in each exhaustive match. Keep your migration history. Test the upgrade on a database copy.</p>
       <h2>0.7.0</h2>
       <p>New applications support <a href="#routing">resource routes</a> with a parent, named path helpers, prefixes, action filters and shallow routing. The journal and board now set the parent ID from the URL. The board also includes a read-only task API under <code>/api/v1</code>.</p>
       <p>Generate a new application and scaffolds to use the routing templates. Port custom controllers and views. Keep applied migration files and test on a database copy. Route registration does not change the schema.</p>

@@ -2,7 +2,7 @@
 
 Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite by default. You can generate a PostgreSQL application for development and testing.
 
-[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.7.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.7.0/leaves-0.7.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
+[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.8.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.8.0/leaves-0.8.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
 
 ## Run a blog
 
@@ -48,6 +48,8 @@ curl http://127.0.0.1:3000/posts \
   -d '{"title":"The lake","body":"A clear morning","comments_attributes":[{"body":"I saw a heron."}]}'
 ```
 
+Use [model callbacks](https://leaves.mrpeker.com/docs#callbacks) to act on the result of a write. For example, the journal links to a recent comment only after the database commits the post and all comments. A callback failure after commit returns HTTP 500. Check the saved data before you retry.
+
 See [Nested writes](https://leaves.mrpeker.com/docs#nested) for updates, deletion controls and limits.
 
 ## Use PostgreSQL in development
@@ -83,6 +85,7 @@ Visit [the journal](http://127.0.0.1:3100/read). Start the board in a second ter
 
 | Path in the generated project | Purpose |
 | --- | --- |
+| app/transactions.blood | Grouped writes and callbacks after a commit or rollback |
 | app/models | Typed records, query functions, validation, callbacks and association loaders |
 | app/controllers | Request handling and response selection |
 | app/views | Layout, forms and record pages |
@@ -107,7 +110,7 @@ See the [guides and HTTP reference](https://leaves.mrpeker.com/docs) for command
 - `make dist` rebuilds the downloadable source archive from the project. No local databases, executables or credentials are packaged.
 - Run `leaves test` and `leaves build` inside a generated application. The executable is named `app-server`.
 
-The CLI renders application files from the templates in models.blood, nested.blood, routing.blood, scoped.blood, controllers.blood, views.blood, jobs.blood, services.blood, delivery.blood and server.blood. The original 0.1 generator remains available to existing projects through `leaves generate RESOURCE FIELD:TYPE ...`. Back up existing data before migrating manually. New applications reject blank text fields.
+The CLI renders application files from the templates in models.blood, transactions.blood, nested.blood, routing.blood, scoped.blood, controllers.blood, views.blood, jobs.blood, services.blood, delivery.blood and server.blood. The original 0.1 generator remains available to existing projects through `leaves generate RESOURCE FIELD:TYPE ...`. Back up existing data before migrating manually. New applications reject blank text fields.
 
 ## Run behind HTTPS
 
@@ -131,7 +134,7 @@ Leaves and the two examples use the [MIT + No Capture License, version 1.1](LICE
 
 ## Upgrading
 
-Install 0.7 in a new directory. The CLI does not rewrite earlier application templates. Back up the database and port custom changes. Rehearse migrations on a copy. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for queued jobs.
+Install 0.8 in a new directory. The CLI does not rewrite earlier application templates. Back up the database and port custom changes. Rehearse migrations on a copy. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for queued jobs.
 
 ## Scope and limits
 
@@ -141,7 +144,7 @@ The design draws on the [Rails guides](https://guides.rubyonrails.org/). Leaves 
 
 | Area | Available now | Remaining work |
 | --- | --- | --- |
-| Models | Typed CRUD, filters, association preloading, nested collection writes, transactional save and destroy callbacks, search, ordering, pagination and constraints | One-to-one and polymorphic associations, after-commit callbacks, multiple database connections per app |
+| Models | Typed CRUD, filters, association preloading, nested collection writes, save, destroy, commit and rollback callbacks, search, ordering, pagination and constraints | One-to-one and polymorphic associations, nested savepoint callbacks, multiple database connections per app |
 | Controllers and views | Nested and shallow resource routes, prefixes, action filters, named paths, standalone pages, HTML forms, JSON, PATCH, custom routes, local sessions, origin checks, session notices | Polymorphic URL helpers, host constraints, full localization, hot reload |
 | Operations | SQLite and development PostgreSQL migrations, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery and a service launcher | Multi-node orchestration, monitoring, disaster recovery drills at scale |
 | Other Rails components | Shared layout, fingerprinted CSS, binary attachments, outgoing mail queue, sendmail adapter, cache, inline formatting, WebSocket revisions and reader/editor roles | General asset pipeline, inbound mail, visual editor, subscription channels, account recovery, per-record permissions |

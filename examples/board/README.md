@@ -21,6 +21,10 @@ leaves jobs:work
 
 Refresh the board. Edit `app/controllers/board_page.blood` to change the columns. Edit `app/jobs/close_project_job.blood` to change the job.
 
+Select **Open recent task** to view a task that someone recently saved. The link is shared by all users. It appears for up to one hour if the task is on this page.
+
+The [model callback](https://leaves.mrpeker.com/docs#callbacks) in `app/models/tasks.blood` stores the ID after the transaction commits. A rejected edit keeps the previous link. Direct SQL and seed data skip the callback.
+
 Use local test data only in development. The server listens on loopback. The default configuration lets any local client change data.
 
 ## Work with one project
@@ -61,7 +65,7 @@ The following instructions apply to SQLite builds.
 
 The board fetches projects and tasks in two queries. Each column lists tasks in title order. The open count changes when you move tasks.
 
-The board refreshes after committed record changes when served through the Leaves 0.7 gateway. Readers can view records. Editors can change all records. Run one gateway instance per application.
+The board refreshes after committed record changes when served through the Leaves 0.8 gateway. Readers can view records. Editors can change all records. Run one gateway instance per application.
 
 Follow the [deployment guide](https://leaves.mrpeker.com/docs#deployment). Build the gateway from the framework repository. Build this app with `leaves build`. The service launcher and backup utility are in `scripts/`. Use the [recovery guide](https://leaves.mrpeker.com/docs#recovery) before upgrading.
 

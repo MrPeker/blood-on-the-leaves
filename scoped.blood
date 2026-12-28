@@ -43,14 +43,14 @@ priv fn index(req: http.Request, links: app.Links) -> http.Response needs { sql.
 priv enum Submission { Full { input: Input }, Partial { changes: Patch } }
 
 priv fn persist(id: i64, submission: Submission, groups: Vec<app.Collection>, links: app.Links) -> Record needs { sql.Db } fails { sql.Error, http.Answered } {
-    sql.tx_write(|mut tx: sql.Tx| -> Record {
+    @scope -> Record {
         provide { sql.InTx(tx.id()) } {
             if links.parent_id > 0 && id > 0 { owned(locked(id)?, links)? }
             let saved = match submission {
-                .Full { input } => save(id, input)?,
-                .Partial { changes } => change(id, changes)?,
+                .Full { input } => save(@tx_argid, input)?,
+                .Partial { changes } => change(@tx_argid, changes)?,
             }
-            app.write_children("@name", saved.id, groups.view_of())?
+            app.write_children(@tx_arg"@name", saved.id, groups.view_of())?
             saved
         }
     })?
@@ -58,10 +58,10 @@ priv fn persist(id: i64, submission: Submission, groups: Vec<app.Collection>, li
 
 priv fn remove(id: i64, links: app.Links) needs { sql.Db } fails { sql.Error } {
     if links.parent_id == 0 { return destroy(id)? }
-    sql.tx_write(|mut tx: sql.Tx| -> () {
+    @scope -> () {
         provide { sql.InTx(tx.id()) } {
             owned(locked(id)?, links)?
-            destroy(id)?
+            destroy@in_tx(@tx_argid)?
         }
     })?
 }

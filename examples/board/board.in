@@ -7,7 +7,10 @@ pub fn index() -> http.Response needs { sql.Db } {
 }
 
 priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
-    let body = "<header data-live><h1>Project board</h1><a class='button' href='/projects/new'>New project</a></header>"
+    let recent = app.cache_read("recent-tasks")? ?? ""
+    let header = "<header data-live><h1>Project board</h1><a class='button' href='/projects/new'>New project</a></header>"
+    let shortcut = ""
+    let body = ""
     let projects = app.resource_projects.scope().order("name")?.load()?
     let by_project = app.resource_tasks.preload_project_id(projects.view_of())?
     if projects.is_empty() { body.push("<p>Create a project to start.</p>") }
@@ -18,6 +21,10 @@ priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
         let tasks = by_project.remove(project.id) ?? []
         tasks.sort_by { a, b => if a.title == b.title { a.id.cmp(b.id) } else { a.title.cmp(b.title) } }
         for task in tasks {
+            if recent == "${task.id}" {
+                let path = app.route_project_tasks(project.id).member(task.id)
+                shortcut = "<p><a href='$path'>Open recent task</a></p>"
+            }
             let card = "<a class='task' href='${app.route_project_tasks(project.id).edit_path(task.id)}'>${html.escape_text(task.title)}</a>"
             if task.done {
                 closed.push(card)
@@ -29,5 +36,5 @@ priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
         body.push("<section><header><h2>${html.escape_text(project.name)}</h2><a href='${app.route_project_tasks(project.id).new_path()}'>Add task to project #${project.id}</a></header>")
         body.push("<div class='board'><div><h3>Open ($remaining)</h3>$open</div><div><h3>Done</h3>$closed</div></div></section>")
     }
-    app.layout(200, "Project board", body)
+    app.layout(200, "Project board", "$header$shortcut$body")
 }

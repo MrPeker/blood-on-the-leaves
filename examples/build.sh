@@ -20,6 +20,7 @@ case "$1" in
     leaves g routes Post Comment
     leaves g nested Post Comment
     leaves g controller Read
+    model=comments
     cp "$src/read.in" app/controllers/read_page.blood
     ;;
   board)
@@ -30,9 +31,28 @@ case "$1" in
     leaves g nested Project Task --allow-destroy
     leaves g job CloseProject 'UPDATE tasks SET done=TRUE WHERE project_id=CAST(? AS BIGINT)'
     leaves g controller Board
+    model=tasks
     cp "$src/board.in" app/controllers/board_page.blood
     ;;
 esac
+# Keep a short-lived shortcut to a record only after its entire request commits.
+python3 - "$model" <<'PYTHON'
+from pathlib import Path
+import sys
+
+name = sys.argv[1]
+path = Path(f"app/models/{name}.blood")
+source = path.read_text()
+signature = "pub fn on_change(phase: Phase, row: Record)"
+start = signature + " fails { sql.Error } {"
+if source.count(start) != 1:
+    raise SystemExit("Expected one generated model callback")
+hook = """
+    if phase is .AfterCommit { operation } && operation != .Destroy {
+        app.cache_write("recent-@model", "${row.id}", 3600)?
+    }"""
+path.write_text(source.replace(start, signature + " needs { sql.Db } fails { sql.Error } {" + hook.replace("@model", name)))
+PYTHON
 cp "$src/seeds.sql" db/seeds.sql
 cp "$src/README.md" README.md
 mv LICENSE.leaves LICENSE

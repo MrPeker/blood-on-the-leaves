@@ -8,7 +8,7 @@ priv fn relations(parent: str) -> Vec<Relation> {
     return forms
 }
 
-pub fn write_children(parent: str, id: i64, groups: [Collection]) needs { sql.Db } fails { sql.Error, http.Answered } {
+pub fn write_children(mut tx: Transaction, parent: str, id: i64, groups: [Collection]) needs { sql.Db } fails { sql.Error, http.Answered } {
     for group in groups {
         match "$parent.${group.name}" {
             _ => fail reject(422),
@@ -45,7 +45,8 @@ priv fn nested(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails {
         std.sys.Stdio.eprintln("Cannot register $label. Check the parent fields and config/nested.blood.")
         return 1
     }
-    let rule = "            \"$label\" => resource_$child.write_$key(id, group, $destroy)?,\n"
+    let tx_arg = if std.sys.Fs.exists("app/transactions.blood")? { "mut tx, " } else { "" }
+    let rule = "            \"$label\" => resource_$child.write_$key(${tx_arg}id, group, $destroy)?,\n"
     let form = "    if parent == \"$parent\" { forms.push(Relation { name: \"${child}_attributes\", label: \"$child_base\", owner: \"$key\", fields: resource_$child.form_fields() }) }\n"
     std.sys.Fs.write_atomic(path, config.replace(marker, "$rule$marker").replace(form_marker, "$form$form_marker"))?
     std.sys.Stdio.eprintln("Registered $label in $path")
@@ -121,7 +122,7 @@ pub fn child(item: std.json.Value, fields: Vec<str>, owner: str, parent: i64, al
 }
 "###
 
-priv const CHILD_WRITER: str = r###"pub fn write_@ref(parent: i64, group: app.Collection, allow_destroy: bool) needs { sql.Db } fails { sql.Error, http.Answered } {
+priv const CHILD_WRITER: str = r###"pub fn write_@ref(@tx_paramparent: i64, group: app.Collection, allow_destroy: bool) needs { sql.Db } fails { sql.Error, http.Answered } {
     let seen: Vec<i64> = []
     for item in group.items {
         let edit = app.child(item, [@keys], "@ref", parent, allow_destroy)?
@@ -129,17 +130,17 @@ priv const CHILD_WRITER: str = r###"pub fn write_@ref(parent: i64, group: app.Co
             if edit.destroy { continue }
             let input = std.json.decode<Input>(edit.data) ?? fail app.reject(422)
             if !valid(input) { fail app.reject(422) }
-            let _ = create(input)?
+            let _ = create@in_tx(@tx_arginput)?
         } else {
             if seen.contains(edit.id) { fail app.reject(422) }
             seen.push(edit.id)
             if locked(edit.id)?.r#@ref != parent { fail .NotFound }
             if edit.destroy {
-                destroy(edit.id)?
+                destroy@in_tx(@tx_argedit.id)?
             } else {
                 let changes = std.json.decode<Patch>(edit.data) ?? fail app.reject(422)
                 if !valid_patch(changes) { fail app.reject(422) }
-                let _ = patch(edit.id, changes)?
+                let _ = patch@in_tx(@tx_argedit.id, changes)?
             }
         }
     }

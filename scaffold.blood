@@ -89,11 +89,13 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
     if !identifier(base) || base.len() > 48 { fail std.Malformed { at: 0 } }
     let name = if mode == "model" || mode == "scaffold" { plural(base) } else { base.clone() }
     if name.starts_with("sqlite_") || name == "schema_migrations" || name.starts_with("leaves_") || name == "session" || name == "up" { fail std.Malformed { at: 0 } }
+    let callbacks = std.sys.Fs.exists("app/transactions.blood")?
+    let models = if callbacks { files("app/models", ".blood")? } else { [] }
     let resources = files("app/controllers", "_controller.blood")?
     let pages = files("app/controllers", "_page.blood")?
     let jobs = files("app/jobs", "_job.blood")?
     let changes = files("db/migrate", ".blood")?
-    if std.sys.Fs.read_text("config/routes.blood")? != routes(resources, pages, changes, jobs) {
+    if std.sys.Fs.read_text("config/routes.blood")? != callback_registry(routes(resources, pages, changes, jobs), models, callbacks) {
         std.sys.Stdio.eprintln("The generated route index differs from the project. Restore it before generating files.")
         return 1
     }
@@ -130,7 +132,9 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
             }
         }
         let routing = mode != "model" && std.sys.Fs.exists("app/routing.blood")?
-        let code = render(name, fields, mode != "model" && std.sys.Fs.exists("app/nested.blood")?, routing)
+        let code = render(name, fields, mode != "model" && std.sys.Fs.exists("app/nested.blood")?, routing, callbacks)
+        models.push(name.clone())
+        models.sort()
         let modern = std.sys.Fs.exists("app/live.blood")?
         if !modern && mode != "model" {
             for field in fields {
@@ -163,7 +167,7 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
         changes.push(key.clone())
         pending.push(("db/migrate/$key.blood", migration))
     }
-    install(pending, routes(resources, pages, changes, jobs))?
+    install(pending, callback_registry(routes(resources, pages, changes, jobs), models, callbacks))?
     for item in pending { std.sys.Stdio.eprintln("Created ${item.0}") }
     0
 }

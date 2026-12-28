@@ -134,11 +134,11 @@ pub fn exists(id: i64) -> bool needs { sql.Db } fails { sql.Error } {
 @derive(Copy, Eq)
 pub enum Phase {
     BeforeSave, BeforeCreate, AfterCreate, BeforeUpdate, AfterUpdate, AfterSave,
-    BeforeDestroy, AfterDestroy,
+    BeforeDestroy, AfterDestroy,@outcomes
 }
 
-// Add model callbacks here. An error rolls back the write and all callback queries.
-priv fn on_change(phase: Phase, row: Record) fails { sql.Error } {
+// Add model callbacks here. Only callbacks inside the transaction can cancel a write.
+@visibility fn on_change(phase: Phase, row: Record) fails { sql.Error } {
     if phase == .BeforeSave && !valid(Input {
 @from_row    }) { fail .Constraint }
 }
@@ -148,7 +148,7 @@ priv fn locked(id: i64) -> Record needs { sql.Db } fails { sql.Error } {
     sql.query_one<Record>("SELECT id, @columns FROM \"@name\" WHERE id = ?$lock", [sql.int(id)])?
 }
 
-priv fn save(id: i64, input: Input) -> Record needs { sql.Db } fails { sql.Error } {
+priv fn save(@tx_paramid: i64, input: Input) -> Record needs { sql.Db } fails { sql.Error } {
     let draft = Record {
         id,
 @from_input    }
@@ -166,54 +166,31 @@ priv fn save(id: i64, input: Input) -> Record needs { sql.Db } fails { sql.Error
             "UPDATE \"@name\" SET @assignments WHERE id = ? RETURNING id, @columns", params,
         )?
     }
-    on_change(if id == 0 { .AfterCreate } else { .AfterUpdate }, saved)?
+@saved    on_change(if id == 0 { .AfterCreate } else { .AfterUpdate }, saved)?
     on_change(.AfterSave, saved)?
     saved
 }
 
-pub fn create(input: Input) -> Record needs { sql.Db } fails { sql.Error } {
-    sql.tx_write(|mut tx: sql.Tx| -> Record {
-        provide { sql.InTx(tx.id()) } { save(0, input)? }
-    })?
-}
-
-pub fn update(id: i64, input: Input) -> Record needs { sql.Db } fails { sql.Error } {
-    if id <= 0 { fail .NotFound }
-    sql.tx_write(|mut tx: sql.Tx| -> Record {
-        provide { sql.InTx(tx.id()) } { save(id, input)? }
-    })?
-}
-
-priv fn change(id: i64, input: Patch) -> Record needs { sql.Db } fails { sql.Error } {
+priv fn change(@tx_paramid: i64, input: Patch) -> Record needs { sql.Db } fails { sql.Error } {
     let draft = locked(id)?
     let changed = false
 @apply_patch    if !changed { return draft }
     on_change(.BeforeSave, draft)?
     on_change(.BeforeUpdate, draft)?
     let saved = sql.patch_one<Record, Patch, i64>(id, input)?
-    on_change(.AfterUpdate, saved)?
+@changed    on_change(.AfterUpdate, saved)?
     on_change(.AfterSave, saved)?
     saved
 }
 
-pub fn patch(id: i64, input: Patch) -> Record needs { sql.Db } fails { sql.Error } {
-    if !valid_patch(input) { fail .Constraint }
-    sql.tx_write(|mut tx: sql.Tx| -> Record {
-        provide { sql.InTx(tx.id()) } { change(id, input)? }
-    })?
+priv fn remove_row(@tx_paramid: i64) needs { sql.Db } fails { sql.Error } {
+    let row = locked(id)?
+    on_change(.BeforeDestroy, row)?
+    if sql.exec("DELETE FROM \"@name\" WHERE id = ?", [sql.int(id)])? == 0 { fail sql.Error.NotFound }
+@deleted    on_change(.AfterDestroy, row)?
 }
 
-pub fn destroy(id: i64) needs { sql.Db } fails { sql.Error } {
-    sql.tx_write(|mut tx: sql.Tx| -> () {
-        provide { sql.InTx(tx.id()) } {
-            let row = locked(id)?
-            on_change(.BeforeDestroy, row)?
-            if sql.exec("DELETE FROM \"@name\" WHERE id = ?", [sql.int(id)])? == 0 { fail sql.Error.NotFound }
-            on_change(.AfterDestroy, row)?
-        }
-    })?
-}
-
+@writes
 @associations
 "###
 
@@ -254,7 +231,7 @@ priv fn parse_fields(specs: [str]) -> Vec<Field> fails { std.Malformed } {
 
 priv struct Code { schema: str, pg_schema: str, model: str, controller: str, view: str }
 
-priv fn render(name: str, fields: Vec<Field>, nested_writes: bool = false, routing: bool = false) -> Code {
+priv fn render(name: str, fields: Vec<Field>, nested_writes: bool = false, routing: bool = false, callbacks: bool = false) -> Code {
     let members = ""
     let from_row = ""
     let from_input = ""
@@ -325,7 +302,19 @@ priv fn render(name: str, fields: Vec<Field>, nested_writes: bool = false, routi
         controls.push("    body.push(app.control(\"$key\", \"${field.widget}\", pairs))\n")
         pairs.push("        (\"$key\", std.text.show(row.$member)),\n")
     }
-    let model = MODEL.replace("@name", name)
+    let writes = ""
+    for action in ["create", "update", "patch", "destroy"] {
+        if !writes.is_empty() { writes.push("\n") }
+        writes.push(write_method(callbacks, action))
+    }
+    let model = transaction_code(MODEL.replace("@associations", associations), callbacks)
+        .replace("@writes", writes)
+        .replace("@visibility", if callbacks { "pub" } else { "priv" })
+        .replace("@outcomes", if callbacks { "\n    AfterCommit { operation: app.Operation }, AfterRollback { operation: app.Operation }," } else { "" })
+        .replace("@saved", if callbacks { "    tx.remember(\"$name:$${saved.id}\", if id == 0 { .Create } else { .Update }, .Row_$name { row: saved.clone() })\n" } else { "" })
+        .replace("@changed", if callbacks { "    tx.remember(\"$name:$${saved.id}\", .Update, .Row_$name { row: saved.clone() })\n" } else { "" })
+        .replace("@deleted", if callbacks { "    tx.remember(\"$name:$${row.id}\", .Destroy, .Row_$name { row: row.clone() })\n" } else { "" })
+        .replace("@name", name)
         .replace("@fields", members)
         .replace("@patch", patches)
         .replace("@from_row", from_row)
@@ -333,7 +322,6 @@ priv fn render(name: str, fields: Vec<Field>, nested_writes: bool = false, routi
         .replace("@apply_patch", apply_patch)
         .replace("@validate_patch", check_patch)
         .replace("@validate", validate)
-        .replace("@associations", associations)
         .replace("@pg_search", std.text.join(terms, " OR ").replace("instr(", "strpos("))
         .replace("@search", std.text.join(terms, " OR "))
         .replace("@keys", std.text.join(keys, ", "))
@@ -346,7 +334,7 @@ priv fn render(name: str, fields: Vec<Field>, nested_writes: bool = false, routi
         schema: "CREATE TABLE [$name] (id INTEGER PRIMARY KEY AUTOINCREMENT, ${std.text.join(schema, ", ")})",
         model: "${model.trim()}\n",
         controller: if routing {
-            SCOPED_CONTROLLER.replace("@name", name).replace("@form", form)
+            transaction_code(SCOPED_CONTROLLER, callbacks).replace("@name", name).replace("@form", form)
                 .replace("@parent_needs", if parents.is_empty() { "" } else { " needs { sql.Db }" })
                 .replace("@keys", std.text.join(keys, ", ")).replace("@parents", parents).replace("@owners", owners)
         } else {

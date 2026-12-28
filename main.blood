@@ -1,6 +1,6 @@
 namespace leaves
 
-priv const USAGE: str = r#"Blood on the Leaves 0.7.0
+priv const USAGE: str = r#"Blood on the Leaves 0.8.0
   leaves new DIRECTORY [--database=postgresql]
   leaves generate scaffold Post title:string body:text published:boolean
   leaves generate model Comment post:references body:text
@@ -38,6 +38,7 @@ priv fn create(dir: str, pg: bool) needs { std.sys.Fs } fails { std.sys.IoError,
     std.sys.write_text("$dir/app/jobs/queue.blood", JOBS)?
     std.sys.write_text("$dir/app/sessions.blood", SESSIONS)?
     std.sys.write_text("$dir/app/live.blood", LIVE)?
+    std.sys.write_text("$dir/app/transactions.blood", TRANSACTIONS)?
     std.sys.write_text("$dir/app/nested.blood", "$NESTED$NESTED_FORMS")?
     std.sys.write_text("$dir/config/nested.blood", NESTED_CONFIG)?
     std.sys.write_text("$dir/app/attachments.blood", ATTACHMENTS)?
@@ -47,7 +48,7 @@ priv fn create(dir: str, pg: bool) needs { std.sys.Fs } fails { std.sys.IoError,
     std.sys.write_text("$dir/config/custom.blood", CUSTOM)?
     std.sys.write_text("$dir/db/database.blood", DATABASE)?
     std.sys.write_text("$dir/db/seeds.sql", "-- Insert seed records here. Run leaves db:seed to apply them.\n")?
-    std.sys.write_text("$dir/config/routes.blood", routes([], [], [], []))?
+    std.sys.write_text("$dir/config/routes.blood", callback_registry(routes([], [], [], []), [], true))?
     std.sys.write_text("$dir/.gitignore", ".blood/\n/app-server\n/tmp/\n.env\n/secrets/\n/backups/\n*.pem\n*.key\n*.sqlite3\n*.sqlite3-*\n")?
 }
 
@@ -95,7 +96,7 @@ priv fn execute(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
     }
     let action = args[0]
     if action == "--version" || action == "-v" {
-        std.sys.Stdio.write_out("Leaves 0.7.0\n")?
+        std.sys.Stdio.write_out("Leaves 0.8.0\n")?
         return 0
     }
     if action == "new" && (args.len() == 2 || (args.len() == 3 && args[2] == "--database=postgresql")) {

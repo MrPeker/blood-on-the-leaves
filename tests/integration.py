@@ -261,20 +261,51 @@ def exercise(directory, **options):
         request(port, "GET", "/posts/1", 404)
         assert request(port, "GET", "/comments/1", 200)["body"] == "hello"
         check_forms(port)
-    events = subprocess.run(
-        ["./app-server", "cache:read", "events"],
-        cwd=directory,
-        env={**ENV, **options},
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
+
+    def cached(key):
+        return subprocess.run(
+            ["./app-server", "cache:read", key],
+            cwd=directory,
+            env={**ENV, **options},
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+
+    events = cached("events")
     assert events == (
         "save create created saved "
         "save update updated saved "
         "save update updated saved "
         "destroy destroyed"
     ), events
+    expected = "commit-create-0 commit-update-7 commit-update-41 rollback-update-13 commit-destroy-41"
+    assert cached("outcomes") == expected, cached("outcomes")
+    with server(directory, **options) as port:
+        request(port, "POST", "/cancel", 500)
+        assert request(port, "GET", "/posts", 200) == []
+        assert cached("events") == events
+        assert cached("outcomes") == expected + " rollback-create-9"
+        request(port, "POST", "/batch", 204)
+        (row,) = request(port, "GET", "/posts", 200)
+        assert row["views"] == 9
+        expected += " rollback-create-9 commit-create-9"
+        assert cached("outcomes") == expected
+        absent = subprocess.run(
+            ["./app-server", "cache:read", "events"],
+            check=False,
+            cwd=directory,
+            env={**ENV, **options},
+            capture_output=True,
+        )
+        assert absent.returncode != 0 and not absent.stdout
+        request(port, "PATCH", f"/posts/{row['id']}", 500, {"views": 14})
+        assert cached("outcomes") == expected
+    with server(directory, **options) as port:
+        path = f"/posts/{row['id']}"
+        assert request(port, "GET", path, 200)["views"] == 14
+        request(port, "DELETE", path, 204)
+    assert cached("outcomes") == expected + " commit-destroy-14"
 
 
 def check_reply_routes(port):
@@ -465,6 +496,16 @@ def build_app(app, *flags):
     marker = "    if phase == .BeforeSave"
     assert model.read_text().count(marker) == 1
     hook = """    let event = match phase {
+        .AfterCommit { operation } | .AfterRollback { operation } => {
+            let action = match operation {
+                .Create => "create", .Update => "update", .Destroy => "destroy",
+            }
+            let state = if phase is .AfterCommit { .. } { "commit" } else { "rollback" }
+            if state == "commit" && operation == .Update && row.views == 14 { fail .Constraint }
+            let outcomes = app.cache_read("outcomes")? ?? ""
+            app.cache_write("outcomes", "$outcomes $state-$action-${row.views}", 3600)?
+            return
+        },
         .BeforeSave => "save", .BeforeCreate => "create", .AfterCreate => "created",
         .BeforeUpdate => "update", .AfterUpdate => "updated", .AfterSave => "saved",
         .BeforeDestroy => "destroy", .AfterDestroy => "destroyed",
@@ -481,6 +522,29 @@ def build_app(app, *flags):
             "on_change(phase: Phase, row: Record) needs { sql.Db } fails",
         )
         .replace(marker, hook + marker)
+    )
+    custom = app / "config/custom.blood"
+    batch = """    if req.route_id == CUSTOM_BASE + 1 || req.route_id == CUSTOM_BASE + 2 {
+        transaction(|mut tx: Transaction| -> () {
+            let post = resource_posts.create_in(mut tx, resource_posts.Input {
+                title: "Batch", views: 1, published: false,
+            })?
+            let _ = resource_posts.patch_in(mut tx, post.id, resource_posts.Patch { views: .Set(9) })?
+            tx.expire("events")
+            if req.route_id == CUSTOM_BASE + 2 {
+                let _ = (try resource_posts.destroy_in(mut tx, 999999)).ok()
+            }
+        })?
+        return http.Response.no_content()
+    }
+"""
+    custom.write_text(
+        custom.read_text()
+        .replace(
+            '    b.add(.Get, "/up", CUSTOM_BASE)?',
+            '    b.add(.Get, "/up", CUSTOM_BASE)?\n    b.add(.Post, "/batch", CUSTOM_BASE + 1)?\n    b.add(.Post, "/cancel", CUSTOM_BASE + 2)?',
+        )
+        .replace("    fail .NotFound", batch + "    fail .NotFound")
     )
     subprocess.run([CLI, "check"], cwd=app, check=True)
     subprocess.run(["blood", "build", "--dev", "-o", "app-server"], cwd=app, check=True)

@@ -88,6 +88,29 @@ test "nested collections require a real reference and explicit deletion policy" 
     }
 }
 
+test "register model callbacks without adding routes and preserve the index on failure" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null } {
+        for dir in ["app/controllers", "app/models", "app/views", "app/jobs", "config", "db/migrate", "test"] {
+            std.sys.Fs.make_dir_all(dir)?
+        }
+        std.sys.write_text("app/transactions.blood", TRANSACTIONS)?
+        std.sys.write_text("config/routes.blood", callback_registry(routes([], [], [], []), [], true))?
+        assert scaffold(["g", "model", "Post", "title:string"])? == 0
+        let index = std.sys.Fs.read_text("config/routes.blood")?
+        assert index.contains("resource_posts.on_change(")
+        assert !index.contains("resource_posts.handle(")
+        assert std.sys.Fs.read_text("app/models/posts.blood")?.contains("pub fn update_in(")
+        std.sys.write_text("app/views/comments.blood", "custom")?
+        let collision: Option<u8> = try scaffold(["g", "scaffold", "Comment", "post:references"])
+        assert collision.is_none()
+        assert std.sys.Fs.read_text("config/routes.blood")? == index
+        assert !std.sys.Fs.exists("app/models/comments.blood")?
+        assert scaffold(["g", "model", "Note", "post:references", "body:text"])? == 0
+        assert scaffold(["g", "controller", "About"])? == 0
+        assert std.sys.Fs.read_text("config/routes.blood")?.contains("resource_notes.on_change(")
+    }
+}
+
 priv fn invalid_route(args: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     let _ = mount_resource(args) catch {
         std.Malformed { .. } => return true,

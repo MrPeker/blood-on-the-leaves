@@ -20,6 +20,10 @@ curl 'http://127.0.0.1:3000/posts?q=frost&sort=title'
 
 Edit `app/controllers/read_page.blood` to change the feed. The comments model has a foreign key to the posts table.
 
+Select **Open recent comment** to view a comment that someone recently saved. The link is shared by all users. It appears for up to one hour if the comment is on this page.
+
+The [model callback](https://leaves.mrpeker.com/docs#callbacks) in `app/models/comments.blood` stores the ID after the transaction commits. A rejected edit keeps the previous link. Direct SQL and seed data skip the callback.
+
 Use local test data only in development. The server listens on loopback. The default configuration lets any local client change data.
 
 ## Comments for one post
@@ -59,7 +63,7 @@ The following instructions apply to SQLite builds.
 
 Write `**bold**` text or enclose inline code in backticks. The feed loads comments for the displayed posts in one query.
 
-The feed refreshes after committed record changes when served through the Leaves 0.7 gateway. Readers can view records. Editors can change all records. Run one gateway instance per application.
+The feed refreshes after committed record changes when served through the Leaves 0.8 gateway. Readers can view records. Editors can change all records. Run one gateway instance per application.
 
 Follow the [deployment guide](https://leaves.mrpeker.com/docs#deployment). Build the gateway from the framework repository. Build this app with `leaves build`. The service launcher and backup utility are in `scripts/`. Use the [recovery guide](https://leaves.mrpeker.com/docs#recovery) before upgrading.
 

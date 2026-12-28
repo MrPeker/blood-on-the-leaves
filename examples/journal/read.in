@@ -9,16 +9,23 @@ pub fn index() -> http.Response needs { sql.Db } {
 priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
     let posts = app.resource_posts.scope().order("id", true)?.page(20)?.load()?
     let replies = app.resource_comments.preload_post_id(posts.view_of())?
-    let body = "<header data-live><h1>Field journal</h1><a class='button' href='/posts/new'>Write an entry</a></header>"
+    let recent = app.cache_read("recent-comments")? ?? ""
+    let header = "<header data-live><h1>Field journal</h1><a class='button' href='/posts/new'>Write an entry</a></header>"
+    let shortcut = ""
+    let body = ""
     if posts.is_empty() { body.push("<p>No entries yet.</p>") }
     for post in posts {
         body.push("<section><h2><a href='/posts/${post.id}'>${html.escape_text(post.title)}</a></h2><p>${app.rich_text(post.body)}</p>")
         let comments = replies.remove(post.id) ?? []
         comments.sort_by { a, b => a.id.cmp(b.id) }
         for reply in comments {
+            if recent == "${reply.id}" {
+                let path = app.route_post_comments(post.id).member(reply.id)
+                shortcut = "<p><a href='$path'>Open recent comment</a></p>"
+            }
             body.push("<blockquote>${html.escape_text(reply.body)}<cite>${html.escape_text(reply.author)}</cite></blockquote>")
         }
         body.push("<a href='${app.route_post_comments(post.id).new_path()}'>Comment on entry #${post.id}</a></section>")
     }
-    app.layout(200, "Field journal", body)
+    app.layout(200, "Field journal", "$header$shortcut$body")
 }
