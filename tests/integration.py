@@ -1,0 +1,358 @@
+"""Exercise an application created by the local leaves binary."""
+
+import base64
+import json
+import os
+import socket
+import sqlite3
+import subprocess
+import tempfile
+import time
+from contextlib import contextmanager
+from http.client import HTTPConnection
+from pathlib import Path
+from urllib.parse import urlencode
+
+ENV = {key: value for key, value in os.environ.items() if not key.startswith("LEAVES_")}
+CLI = Path(__file__).resolve().parents[1] / "leaves"
+
+
+@contextmanager
+def server(directory, **options):
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    process = subprocess.Popen(
+        ["./app-server"],
+        cwd=directory,
+        env={**ENV, "PORT": str(port), **options},
+    )
+    try:
+        for _ in range(100):
+            if process.poll() is not None:
+                raise RuntimeError("Server exited during startup")
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=1):
+                    break
+            except ConnectionRefusedError:
+                time.sleep(0.05)
+        else:
+            raise TimeoutError("Server did not start")
+        yield port
+    finally:
+        if process.poll() is None:
+            process.terminate()
+        status = process.wait(timeout=10)
+        assert status == 0, status
+
+
+def request(
+    port, method, path, expected, data=None, media="application/json", **headers
+):
+    client = HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        body = json.dumps(data) if data is not None else None
+        client.request(method, path, body, {"Content-Type": media, **headers})
+        response = client.getresponse()
+        raw = response.read()
+        assert response.status == expected, (method, path, response.status, raw)
+        if expected == 201:
+            assert response.getheader("Location") == f"{path}/{json.loads(raw)['id']}"
+        if expected == 204:
+            assert not raw
+        return json.loads(raw) if raw and expected < 300 else None
+    finally:
+        client.close()
+
+
+def check_forms(port):
+    client = HTTPConnection("127.0.0.1", port, timeout=5)
+    origin = f"http://127.0.0.1:{port}"
+    headers = {
+        "Accept": "text/html",
+        "Origin": origin,
+        "Content-Type": "application/x-www-form-urlencoded",
+    }
+
+    def submit(path, status, payload=None):
+        body = None if payload is None else urlencode(payload)
+        client.request("GET" if payload is None else "POST", path, body, headers)
+        response = client.getresponse()
+        html = response.read().decode()
+        assert response.status == status, (path, response.status, html)
+        return html, response.getheader("Location")
+
+    try:
+        page, _ = submit("/comments/new", 200)
+        css = page.split("href='/assets/")[1].split("'")[0]
+        assert "box-sizing" in submit("/assets/" + css, 200)[0]
+        assert "role='alert'" in submit("/comments", 422, {"body": "   "})[0]
+        _, location = submit("/comments", 303, {"body": "<i>hello</i>"})
+        assert "&lt;i&gt;hello&lt;/i&gt;" in submit(location, 200)[0]
+        submit(location, 303, {"_method": "patch", "body": "edited"})
+        assert "edited" in submit(location + "/edit", 200)[0]
+        submit(location, 303, {"_method": "delete"})
+        submit(location, 404)
+    finally:
+        client.close()
+
+
+def file_request(port, method, expected, data=None, **headers):
+    client = HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        client.request(
+            method,
+            "/posts/1/attachment",
+            data,
+            {"Content-Type": "application/octet-stream", **headers},
+        )
+        response = client.getresponse()
+        raw = response.read()
+        assert response.status == expected, (method, response.status, raw[:100])
+        return raw, response.getheader("ETag")
+    finally:
+        client.close()
+
+
+def session_checks(directory):
+    options = {"LEAVES_BASIC_AUTH": "user:test"}
+    token = base64.b64encode(b"user:test").decode()
+    with server(directory, **options) as port:
+        request(port, "GET", "/posts", 401)
+        request(port, "POST", "/session", 401)
+        request(
+            port,
+            "POST",
+            "/session",
+            403,
+            Authorization="Basic " + token,
+            Origin="http://example.com",
+        )
+        client = HTTPConnection("127.0.0.1", port, timeout=5)
+        client.request("POST", "/session", headers={"Authorization": "Basic " + token})
+        response = client.getresponse()
+        assert response.status == 204
+        header = response.getheader("Set-Cookie")
+        assert "HttpOnly" in header and "SameSite=Strict" in header
+        cookie = header.split(";")[0]
+        client.close()
+        assert request(port, "GET", "/posts", 200, Authorization="Basic " + token) == []
+        with sqlite3.connect(directory / "development.sqlite3") as db:
+            assert (
+                db.execute("SELECT digest FROM leaves_sessions").fetchone()[0]
+                != cookie.split("=")[1]
+            )
+    with server(directory, **options) as port:
+        request(port, "GET", "/posts", 401, Cookie=cookie[:-2])
+        request(port, "GET", "/posts", 200, Cookie=cookie)
+        request(port, "DELETE", "/session", 403, Cookie=cookie)
+        request(
+            port,
+            "DELETE",
+            "/session",
+            204,
+            Cookie=cookie,
+            Origin=f"http://127.0.0.1:{port}",
+        )
+        request(port, "GET", "/posts", 401, Cookie=cookie)
+
+
+def exercise(directory):
+    post = {"title": "İlk 'yaprak' 🍂", "views": 0, "published": False}
+    with server(directory) as port:
+        assert request(port, "GET", "/", 200) == [
+            "/comments",
+            "/posts",
+            "/replies",
+            "/about",
+        ]
+        request(port, "POST", "/posts", 415, post, "text/plain")
+        request(port, "POST", "/posts", 422, {"title": "missing fields"})
+        request(port, "POST", "/posts", 422, {**post, "views": "bad"})
+        assert request(port, "GET", "/posts", 200) == []
+        created = request(port, "POST", "/posts", 201, post)
+        assert created == {"id": 1, **post}
+        request(port, "POST", "/session", 404)
+        file_request(port, "GET", 404)
+        file_request(port, "PUT", 415, b"test", **{"Content-Type": "text/plain"})
+        file_request(port, "PUT", 422, b"")
+        file_request(port, "PUT", 413, b"x" * 524289)
+        file_request(port, "PUT", 204, b"\x00\xff\x01")
+        raw, tag = file_request(port, "GET", 200)
+        assert raw == b"\x00\xff\x01" and tag
+        file_request(port, "GET", 304, **{"If-None-Match": tag})
+        file_request(port, "DELETE", 204)
+        file_request(port, "GET", 404)
+        file_request(port, "PUT", 204, b"saved")
+        assert request(
+            port, "GET", "/posts?q=YaPrAk&sort=title&direction=desc", 200
+        ) == [created]
+        assert request(port, "GET", "/posts?q=%25", 200) == []
+        request(port, "GET", "/posts?sort=title%5D", 400)
+        request(port, "GET", "/posts?direction=reverse", 400)
+        assert request(port, "GET", "/posts", 200) == [created]
+        assert request(port, "GET", "/comments", 200) == []
+        request(port, "POST", "/comments", 201, {"body": "hello"})
+        post.update(published=True, views=7)
+        updated = request(port, "PUT", "/posts/1", 200, post)
+        assert updated == {"id": 1, **post}
+        request(port, "PUT", "/posts/1", 422, {})
+        request(port, "PUT", "/posts/9", 404, post)
+        request(port, "GET", "/posts/9223372036854775808", 404)
+        request(port, "PATCH", "/posts", 405, post)
+        request(port, "PATCH", "/posts/1", 422, {"title": " "})
+        request(port, "PATCH", "/posts/1", 422, {"title": None})
+        updated["views"] = 41
+        assert request(port, "PATCH", "/posts/1", 200, {"views": 41}) == updated
+        assert request(port, "GET", "/posts?limit=1&offset=1", 200) == []
+        request(port, "GET", "/posts?limit=1001", 400)
+        request(port, "POST", "/posts", 409, post)
+        request(port, "POST", "/replies", 409, {"post_id": 44, "body": "not found"})
+        request(port, "POST", "/replies", 201, {"post_id": 1, "body": "related"})
+        request(port, "DELETE", "/posts/1", 409)
+        request(port, "DELETE", "/replies/1", 204)
+        request(
+            port,
+            "POST",
+            "/posts",
+            403,
+            post,
+            "application/x-www-form-urlencoded",
+            Origin="http://example.com",
+        )
+    with server(directory) as port:
+        assert request(port, "GET", "/posts/1", 200) == updated
+        assert file_request(port, "GET", 200)[0] == b"saved"
+        request(port, "DELETE", "/posts/1", 204)
+        file_request(port, "GET", 404)
+        file_request(port, "PUT", 404, b"missing")
+        request(port, "DELETE", "/posts/1", 404)
+        request(port, "GET", "/posts/1", 404)
+        assert request(port, "GET", "/comments/1", 200)["body"] == "hello"
+        check_forms(port)
+
+
+def verify_tasks(app):
+    def run(*args, success=True, **options):
+        result = subprocess.run(
+            ["./app-server", *args],
+            cwd=app,
+            text=True,
+            capture_output=True,
+            check=False,
+            env={**ENV, **options},
+        )
+        assert (result.returncode == 0) == success, (args, result.stdout, result.stderr)
+        return result.stdout
+
+    run(
+        "mail:queue",
+        "a@example.invalid",
+        "Hi\nCc: b@example.invalid",
+        "reject",
+        success=False,
+    )
+    run("mail:queue", "a@example.invalid", "Duyuru", "Merhaba")
+    run("mail:export")
+    message = (app / "tmp/mail/1.eml").read_bytes()
+    assert b"To: a@example.invalid\r\n" in message and message.endswith(b"Merhaba\r\n")
+    run("mail:deliver", success=False)
+    run("mail:deliver", LEAVES_SENDMAIL="/usr/bin/false", success=False)
+    spool = app / "local-spool"
+    spool.write_text('#!/bin/sh\n[ "$1 $2" = "-i -t" ] || exit 1\ncat > received.eml\n')
+    spool.chmod(0o700)
+    run("mail:deliver", LEAVES_SENDMAIL=str(spool))
+    assert (app / "received.eml").read_bytes() == message
+    with sqlite3.connect(app / "development.sqlite3") as db:
+        assert db.execute("SELECT count(*) FROM leaves_mail").fetchone()[0] == 0
+    assert "GET /posts" in run("routes")
+    assert "down" in run("db:migrate:status")
+    assert "Applied 4" in run("db:migrate")
+    assert "Applied 0" in run("db:migrate")
+    with sqlite3.connect(app / "development.sqlite3") as db:
+        db.execute("INSERT INTO leaves_cache VALUES ('key','value',1)")
+    run("cache:write", "hello", "world", "0", success=False)
+    run("cache:write", "hello", "world", "60")
+    assert run("cache:read", "hello").strip() == "world"
+    run("cache:delete", "hello")
+    run("cache:read", "hello", success=False)
+    run("cache:clear")
+    with sqlite3.connect(app / "development.sqlite3") as db:
+        assert db.execute("SELECT count(*) FROM leaves_cache").fetchone()[0] == 0
+    assert "Rolled back index_views" in run("db:rollback")
+    assert "down  4" in run("db:migrate:status")
+    assert "create_replies" in run("db:rollback")
+    run("db:migrate")
+    run("db:schema:dump")
+    assert "idx_views" in (app / "db/schema.sql").read_text()
+    (app / "db/seeds.sql").write_text("INSERT INTO comments (body) VALUES ('seed');")
+    run("db:seed")
+    run("jobs:enqueue", "rename_comment", "new")
+    assert "Pending: 1" in run("jobs:status")
+    run("jobs:work")
+    assert "Pending: 0" in run("jobs:status")
+    run("jobs:schedule", "rename_comment", "later", "-1", success=False)
+    run("jobs:schedule", "rename_comment", "later", "3600")
+    assert "Delayed: 1" in run("jobs:status")
+    assert "Completed 0" in run("jobs:work")
+    with sqlite3.connect(app / "development.sqlite3") as db:
+        db.execute("UPDATE leaves_jobs SET run_at = 0")
+    run("jobs:work")
+    run("jobs:enqueue", "broken", "bad")
+    run("jobs:enqueue", "rename_comment", "new")
+    run("jobs:work", success=False)
+    assert "Pending: 1" in run("jobs:status")
+    with sqlite3.connect(app / "development.sqlite3") as db:
+        assert db.execute("SELECT body FROM comments").fetchall() == [("new",)]
+        assert db.execute("SELECT attempts FROM leaves_jobs").fetchone() == (1,)
+    for _ in range(2):
+        with sqlite3.connect(app / "development.sqlite3") as db:
+            db.execute("UPDATE leaves_jobs SET run_at = 0")
+        run("jobs:work", success=False)
+    assert "Failed: 1" in run("jobs:status")
+    assert "Retried 1" in run("jobs:retry")
+    with sqlite3.connect(app / "development.sqlite3") as db:
+        db.execute("UPDATE schema_migrations SET checksum='changed' WHERE version=4")
+    run("db:rollback", success=False)
+    assert "idx_views" in (app / "db/schema.sql").read_text()
+    with sqlite3.connect(app / "development.sqlite3") as db:
+        assert db.execute(
+            "SELECT name FROM sqlite_master WHERE name='idx_views'"
+        ).fetchone()
+        assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as tmp:
+        app = Path(tmp) / "blog"
+        subprocess.run([CLI, "new", app], check=True)
+        for resource in (
+            "posts title:string:unique views:integer published:boolean",
+            "comments body:string",
+            "scaffold Reply post:references body:text",
+            "controller About",
+        ):
+            subprocess.run([CLI, "generate", *resource.split()], cwd=app, check=True)
+        for args in [
+            [
+                "migration",
+                "IndexViews",
+                "CREATE INDEX idx_views ON posts(views)",
+                "DROP INDEX idx_views",
+            ],
+            ["job", "RenameComment", "UPDATE comments SET body = ?"],
+            ["job", "Broken", "UPDATE absent_table SET body = ?"],
+        ]:
+            subprocess.run([CLI, "g", *args], cwd=app, check=True)
+        subprocess.run([CLI, "check"], cwd=app, check=True)
+        subprocess.run(
+            ["blood", "build", "--dev", "-o", "app-server"], cwd=app, check=True
+        )
+        exercise(app)
+        session_checks(app)
+        with tempfile.TemporaryDirectory() as task_dir:
+            tasks = Path(task_dir)
+            (tasks / "db").mkdir()
+            (tasks / "app-server").symlink_to(app / "app-server")
+            verify_tasks(tasks)
+        print("Integration checks passed")

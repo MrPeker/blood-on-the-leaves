@@ -1,0 +1,2 @@
+
+body{background:#f3f5f4;color:#173c32}a{color:#075e4a}h2{overflow-wrap:anywhere}.board{display:grid;grid-template-columns:1fr 1fr;gap:18px}.board div{padding:20px;background:#dfe7e4;border-radius:14px}.board h3{margin:0 0 14px}.task{display:block;padding:14px;margin:8px 0;background:white;border-radius:8px;text-decoration:none;overflow-wrap:anywhere}.task:hover{text-decoration:underline}.board div+div{background:#d7ecdd}@media(max-width:560px){.board{grid-template-columns:1fr}}

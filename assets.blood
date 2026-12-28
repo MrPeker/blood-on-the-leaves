@@ -1,0 +1,11 @@
+namespace leaves
+
+priv fn compile_styles(dir: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let css = std.sys.Fs.read_text("$dir/app/assets/stylesheets/application.css")?
+    let hash = std.enc.hex_32(std.crypto.sha256(css))
+    let source = "namespace app\n\npriv const CSS_PATH: str = \"/assets/application-$hash.css\"\npriv const CSS: str = ${literal(css)}\n"
+    let target = "$dir/config/assets.blood"
+    if !std.sys.Fs.exists(target)? || std.sys.Fs.read_text(target)? != source {
+        std.sys.Fs.write_atomic(target, source)?
+    }
+}

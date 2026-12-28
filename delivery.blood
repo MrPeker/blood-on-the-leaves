@@ -1,0 +1,112 @@
+namespace leaves
+
+priv const DELIVERY: str = r###"namespace app
+
+priv fn prepare_services() needs { sql.Db } fails { sql.Error } {
+    sql.exec_script("CREATE TABLE IF NOT EXISTS leaves_cache (key TEXT PRIMARY KEY, value TEXT NOT NULL, expires INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS leaves_mail (id INTEGER PRIMARY KEY AUTOINCREMENT, message TEXT NOT NULL, claimed INTEGER NOT NULL DEFAULT 0)")?
+}
+
+pub fn cache_write(key: str, value: str, seconds: i64) needs { sql.Db } fails { sql.Error } {
+    if seconds <= 0 || seconds > 31536000 { fail .Usage }
+    let _ = sql.exec("INSERT OR REPLACE INTO leaves_cache VALUES (?, ?, unixepoch()+?)", [sql.text(key), sql.text(value), sql.int(seconds)])?
+}
+
+pub fn cache_read(key: str) -> Option<str> needs { sql.Db } fails { sql.Error } {
+    let .Some(item) = sql.query_opt<Cached>("SELECT value FROM leaves_cache WHERE key=? AND expires>unixepoch()", [sql.text(key)])? else { return .None }
+    .Some(item.value.clone())
+}
+
+@derive(sql.Row)
+priv struct Cached { value: str }
+
+pub fn cache_delete(key: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql.exec("DELETE FROM leaves_cache WHERE key=?", [sql.text(key)])?
+}
+
+pub fn mail(to: str, subject: str, body: str) needs { sql.Db } fails { sql.Error } {
+    if to.split("@").len() != 2 || to.starts_with("@") || to.ends_with("@") || subject.trim().is_empty() { fail .Usage }
+    for i in 0..to.len() {
+        let c = to.byte(i)
+        if c >= 128 { fail .Usage }
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || ".@_+-".contains(to[i..i+1])) { fail .Usage }
+    }
+    if subject.contains("\n") || subject.contains("\r") || to.len() > 254 || subject.len() > 45 { fail .Usage }
+    let title = std.enc.base64_str(subject, .Standard)
+    let message = "To: $to\r\nSubject: =?UTF-8?B?$title?=\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n$body\r\n"
+    let _ = sql.exec("INSERT INTO leaves_mail(message) VALUES (?)", [sql.text(message)])?
+}
+
+@derive(sql.Row)
+priv struct Letter { id: i64, message: str }
+
+priv fn send(program: str, message: str) -> bool needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(program)
+    cmd.args = ["-i", "-t"]
+    let child = std.sys.spawn_io(cmd, .{
+        stdin: .Pipe, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true,
+    })?
+    let result = try child.write_all(message)
+    child.close_stdin()
+    let status = std.sys.IoChild.wait(move child)?
+    result?
+    match status {
+        .Code { code } => code == 0,
+        _ => false,
+    }
+}
+
+priv fn service_task(action: str) needs { sql.Db, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Fs } fails { std.sys.IoError, sql.Error, std.Malformed } {
+    prepare_services()?
+    match action {
+        "cache:read" => {
+            let key = std.sys.Env.arg(1) ?? fail std.Malformed { at: 0 }
+            let value = cache_read(key)? ?? fail sql.Error.NotFound
+            std.sys.Stdio.write_out("$value\n")?
+        },
+        "cache:write" => {
+            let key = std.sys.Env.arg(1) ?? fail std.Malformed { at: 0 }
+            let value = std.sys.Env.arg(2) ?? fail std.Malformed { at: 0 }
+            let seconds = std.num.parse_i64(std.sys.Env.arg(3) ?? "") ?? fail std.Malformed { at: 0 }
+            cache_write(key, value, seconds)?
+        },
+        "cache:delete" => cache_delete(std.sys.Env.arg(1) ?? fail std.Malformed { at: 0 })?,
+        "cache:clear" => {
+            let _ = sql.exec("DELETE FROM leaves_cache", [])?
+        },
+        "mail:queue" => mail(std.sys.Env.arg(1) ?? "", std.sys.Env.arg(2) ?? "", std.sys.Env.arg(3) ?? "")?,
+        "mail:export" => {
+            std.sys.Fs.make_dir_all("tmp/mail")?
+            for row in sql.query_as<Letter>("SELECT id, message FROM leaves_mail ORDER BY id", [])? {
+                std.sys.Fs.write_atomic("tmp/mail/${row.id}.eml", row.message)?
+            }
+        },
+        "mail:deliver" => {
+            let program = std.sys.Env.var("LEAVES_SENDMAIL") ?? fail std.Malformed { at: 0 }
+            if !program.starts_with("/") { fail std.Malformed { at: 0 } }
+            loop {
+                let .Some(row) = sql.query_opt<Letter>("SELECT id, message FROM leaves_mail WHERE claimed=0 ORDER BY id LIMIT 1", [])? else { break }
+                if sql.exec("UPDATE leaves_mail SET claimed=1 WHERE id=? AND claimed=0", [sql.int(row.id)])? != 1 { continue }
+                if !(send(program, row.message) ?? false) {
+                    let _ = sql.exec("UPDATE leaves_mail SET claimed=0 WHERE id=?", [sql.int(row.id)])?
+                    fail .Usage
+                }
+                let _ = sql.exec("DELETE FROM leaves_mail WHERE id=?", [sql.int(row.id)])?
+            }
+        },
+        _ => fail .Usage,
+    }
+}
+
+test "cache entries expire and can be removed" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+        prepare_services()?
+        cache_write("key", "value", 60)?
+        assert cache_read("key")? == .Some("value")
+        let _ = sql.exec("UPDATE leaves_cache SET expires=0", [])?
+        assert cache_read("key")?.is_none()
+        cache_write("key", "new", 60)?
+        cache_delete("key")?
+        assert cache_read("key")?.is_none()
+    }
+}
+"###

@@ -1,0 +1,64 @@
+namespace leaves
+
+test "resource and field names stay inside their SQL and Blood identifiers" {
+    for bad in ["", "..", "Post", "5days", "x/y", "x]--", "a;b", "a b", "a\n", "ç"] {
+        assert !identifier(bad)
+    }
+    assert identifier("post_2")
+    assert resource("posts", ["id:integer"]).is_none()
+    assert resource("posts", ["title:string", "title:boolean"]).is_none()
+    assert resource("posts", ["name:unknown"]).is_none()
+    assert resource("posts", ["a:string:integer"]).is_none()
+}
+
+test "adding a resource preserves edits and registers both paths" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null } {
+        std.sys.Fs.create_dir("resources")?
+        std.sys.write_text("routes.blood", registry([]))?
+        assert generate("posts", ["title:string"])? == 0
+        let path = "resources/posts_resource.blood"
+        std.sys.write_text(path, "custom")?
+        assert generate("posts", ["body:string"])? == 1
+        assert generate("comments", ["body:string"])? == 0
+        assert std.sys.Fs.read_text(path)? == "custom"
+        assert std.sys.Fs.read_text("routes.blood")? == registry(["comments", "posts"])
+        std.sys.write_text("routes.blood", "custom routes")?
+        assert generate("users", ["name:string"])? == 1
+        assert !std.sys.Fs.exists("resources/users_resource.blood")?
+        assert std.sys.Fs.read_text("routes.blood")? == "custom routes"
+    }
+}
+
+test "model names, references and editable views" {
+    assert snake("BlogPost") == "blog_post"
+    assert plural("category") == "categories"
+    assert plural("person") == "people"
+    let fields = parse_fields(["post:references", "body:text", "rank:integer:unique"])?
+    let code = render("comments", fields)
+    assert code.schema.contains("[post_id] INTEGER NOT NULL REFERENCES [posts](id)")
+    assert code.schema.contains("[rank] INTEGER NOT NULL UNIQUE")
+    assert code.model.contains("app.resource_posts.find(row.r#post_id)")
+    assert code.view.contains("html.escape_text")
+    assert (try parse_fields(["post:references", "post_id:integer"])).is_err()
+    assert (try parse_fields(["title:string:wrong"])).is_err()
+    assert (try parse_fields([])).is_err()
+}
+
+test "a file collision preserves the existing project" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null } {
+        std.sys.Fs.make_dir_all("app/views")?
+        std.sys.Fs.make_dir_all("app/controllers")?
+        std.sys.Fs.make_dir_all("app/jobs")?
+        std.sys.Fs.make_dir_all("app/models")?
+        std.sys.Fs.make_dir_all("db/migrate")?
+        std.sys.Fs.make_dir_all("config")?
+        std.sys.write_text("config/routes.blood", routes([], [], [], []))?
+        std.sys.write_text("app/views/posts.blood", "custom")?
+        let result: Option<u8> = try scaffold(["g", "scaffold", "Post", "title:string"])
+        assert result.is_none()
+        assert !std.sys.Fs.exists("app/models/posts.blood")?
+        assert !std.sys.Fs.exists("app/controllers/posts_controller.blood")?
+        assert std.sys.Fs.read_text("app/views/posts.blood")? == "custom"
+        assert std.sys.Fs.read_text("config/routes.blood")? == routes([], [], [], [])
+    }
+}

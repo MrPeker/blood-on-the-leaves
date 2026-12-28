@@ -1,0 +1,196 @@
+namespace leaves
+
+priv const MODEL: str = r###"namespace app.resource_@name
+
+@derive(std.Json, sql.Table)
+@sql.Table(name: "@name")
+pub struct Record {
+    pub id: i64,
+@fields}
+
+@derive(std.Json)
+pub struct Input {
+@fields}
+
+@derive(std.Json, sql.Patch)
+pub struct Patch {
+@patch}
+
+pub fn valid(input: Input) -> bool {
+@validate    true
+}
+
+pub fn valid_patch(input: Patch) -> bool {
+@validate_patch    true
+}
+
+pub fn find(id: i64) -> Record needs { sql.Db } fails { sql.Error } {
+    sql.query_one<Record>("SELECT id, @columns FROM [@name] WHERE id = ?", [sql.int(id)])?
+}
+
+pub fn count() -> i64 needs { sql.Db } fails { sql.Error } {
+    sql.scalar<i64>("SELECT count(*) FROM [@name]", [])?
+}
+
+pub fn all(limit: i64 = -1, offset: i64 = 0) -> Vec<Record> needs { sql.Db } fails { sql.Error } {
+    sql.query_as<Record>("SELECT id, @columns FROM [@name] ORDER BY id LIMIT ? OFFSET ?", [sql.int(limit), sql.int(offset)])?
+}
+
+pub fn where(field: str, value: sql.Val, limit: i64 = -1, offset: i64 = 0) -> Vec<Record> needs { sql.Db } fails { sql.Error } {
+    let allowed: Vec<str> = ["id", @keys]
+    if !allowed.contains(field) { fail .Usage }
+    sql.query_as<Record>("SELECT id, @columns FROM [@name] WHERE [$field] = ? ORDER BY id LIMIT ? OFFSET ?",
+        [value.clone(), sql.int(limit), sql.int(offset)])?
+}
+
+pub fn search(term: str, order: str = "id", descending: bool = false, limit: i64 = -1, offset: i64 = 0) -> Vec<Record> needs { sql.Db } fails { sql.Error } {
+    let allowed: Vec<str> = ["id", @keys]
+    if !allowed.contains(order) || offset < 0 || limit < -1 { fail .Usage }
+    let direction = if descending { "DESC" } else { "ASC" }
+    let filter = if term.is_empty() { "" } else { "WHERE @search" }
+    let args: Vec<sql.Val> = []
+    if !term.is_empty() { args.push(sql.text(term)) }
+    args.push(sql.int(limit))
+    args.push(sql.int(offset))
+    sql.query_as<Record>("SELECT id, @columns FROM [@name] $filter ORDER BY [$order] $direction, id LIMIT ? OFFSET ?", args)?
+}
+
+pub fn exists(id: i64) -> bool needs { sql.Db } fails { sql.Error } {
+    sql.scalar<i64>("SELECT EXISTS(SELECT 1 FROM [@name] WHERE id=?)", [sql.int(id)])? != 0
+}
+
+priv fn values(input: Input) -> Vec<sql.Val> fails { sql.Error } {
+    if !valid(input) { fail .Constraint }
+    [@bindings]
+}
+
+pub fn create(input: Input) -> Record needs { sql.Db } fails { sql.Error } {
+    sql.returning_one<Record>(
+        "INSERT INTO [@name] (@columns) VALUES (@params) RETURNING id, @columns",
+        values(input)?,
+    )?
+}
+
+pub fn update(id: i64, input: Input) -> Record needs { sql.Db } fails { sql.Error } {
+    let params = values(input)?
+    params.push(sql.int(id))
+    sql.returning_one<Record>(
+        "UPDATE [@name] SET @assignments WHERE id = ? RETURNING id, @columns",
+        params,
+    )?
+}
+
+pub fn patch(id: i64, input: Patch) -> Record needs { sql.Db } fails { sql.Error } {
+    if !valid_patch(input) { fail .Constraint }
+    sql.patch_one<Record, Patch, i64>(id, input)?
+}
+
+pub fn destroy(id: i64) needs { sql.Db } fails { sql.Error } {
+    if sql.exec("DELETE FROM [@name] WHERE id = ?", [sql.int(id)])? == 0 { fail .NotFound }
+}
+
+@associations
+"###
+
+priv struct Field {
+    key: str,
+    kind: str,
+    storage: str,
+    bind: str,
+    widget: str,
+    parent: str,
+    unique: bool,
+}
+
+priv fn parse_fields(specs: [str]) -> Vec<Field> fails { std.Malformed } {
+    if specs.len == 0 || specs.len > 100 { fail std.Malformed { at: 0 } }
+    let keys: Vec<str> = []
+    let fields: Vec<Field> = []
+    for spec in specs {
+        let parts = spec.split(":")
+        let unique = parts.len() == 3 && parts[2] == "unique"
+        if parts.len() != 2 && !unique { fail std.Malformed { at: 0 } }
+        let widget = parts[1]
+        let parent = if widget == "references" { parts[0].clone() } else { "" }
+        let key = if parent.is_empty() { parts[0].clone() } else { "${parent}_id" }
+        if !identifier(parts[0]) || !identifier(key) || key == "id" || keys.contains(key) { fail std.Malformed { at: 0 } }
+        let (kind, storage, bind) = match widget {
+            "string" | "text" => ("str", "TEXT", "text"),
+            "integer" | "references" => ("i64", "INTEGER", "int"),
+            "boolean" => ("bool", "INTEGER", "bool"),
+            "float" => ("f64", "REAL", "real"),
+            _ => fail std.Malformed { at: 0 },
+        }
+        keys.push(key.clone())
+        fields.push(Field { key, kind, storage, bind, widget: widget.clone(), parent, unique })
+    }
+    fields
+}
+
+priv struct Code { schema: str, model: str, controller: str, view: str }
+
+priv fn render(name: str, fields: Vec<Field>) -> Code {
+    let members = ""
+    let patches = ""
+    let validate = ""
+    let check_patch = ""
+    let associations = ""
+    let form = ""
+    let controls = ""
+    let pairs = ""
+    let keys: Vec<str> = []
+    let columns: Vec<str> = []
+    let terms: Vec<str> = []
+    let schema: Vec<str> = []
+    let bindings: Vec<str> = []
+    let assignments: Vec<str> = []
+    let params: Vec<str> = []
+    for field in fields {
+        let key = field.key
+        let kind = field.kind
+        let member = "r#$key"
+        members.push("    pub $member: $kind,\n")
+        patches.push("    pub $member: std.FieldPatch<$kind> = .Unchanged,\n")
+        let definition = "[$key] ${field.storage} NOT NULL"
+        if field.unique { definition.push(" UNIQUE") }
+        if !field.parent.is_empty() {
+            let parent = plural(field.parent)
+            definition.push(" REFERENCES [$parent](id)")
+            associations.push("pub fn parent_$key(row: Record) -> app.resource_$parent.Record needs { sql.Db } fails { sql.Error } {\n    app.resource_$parent.find(row.$member)?\n}\n")
+            associations.push("pub fn for_$key(id: i64) -> Vec<Record> needs { sql.Db } fails { sql.Error } {\n    where(\"$key\", sql.int(id))?\n}\n")
+        }
+        if kind == "str" {
+            validate.push("    if input.$member.trim().is_empty() { return false }\n")
+            check_patch.push("    if input.$member is .Set(value) && value.trim().is_empty() { return false }\n")
+        }
+        check_patch.push("    if input.$member is .Clear { return false }\n")
+        keys.push(literal(key))
+        schema.push(definition)
+        columns.push("[$key]")
+        terms.push("instr(lower(CAST([$key] AS TEXT)), lower(?1)) > 0")
+        bindings.push("sql.${field.bind}(input.$member)")
+        assignments.push("[$key] = ?")
+        params.push("?")
+        form.push("        $member: app.read_$kind(pairs, \"$key\")?,\n")
+        controls.push("    body.push(app.control(\"$key\", \"${field.widget}\", pairs))\n")
+        pairs.push("        (\"$key\", std.text.show(row.$member)),\n")
+    }
+    let model = MODEL.replace("@name", name)
+        .replace("@fields", members)
+        .replace("@patch", patches)
+        .replace("@validate_patch", check_patch)
+        .replace("@validate", validate)
+        .replace("@associations", associations)
+        .replace("@search", std.text.join(terms, " OR "))
+        .replace("@keys", std.text.join(keys, ", "))
+        .replace("@columns", std.text.join(columns, ", "))
+        .replace("@bindings", std.text.join(bindings, ", "))
+        .replace("@params", std.text.join(params, ", "))
+        .replace("@assignments", std.text.join(assignments, ", "))
+    Code {
+        schema: "CREATE TABLE [$name] (id INTEGER PRIMARY KEY AUTOINCREMENT, ${std.text.join(schema, ", ")})",
+        model: "${model.trim()}\n",
+        controller: CONTROLLER.replace("@name", name).replace("@form", form),
+        view: VIEW.replace("@name", name).replace("@controls", controls).replace("@pairs", pairs),
+    }
+}

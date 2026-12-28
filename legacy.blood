@@ -1,0 +1,52 @@
+namespace leaves
+
+priv fn registry(names: Vec<str>) -> str {
+    let paths: Vec<str> = []
+    let setup = ""
+    let cases = ""
+    for i in 0..names.len() {
+        let name = names[i]
+        paths.push("\"/$name\"")
+        setup.push("    resource_$name.setup()?\n")
+        cases.push("        $i => resource_$name.handle(req)?,\n")
+    }
+    REGISTRY.replace("@paths", std.text.join(paths, ", "))
+        .replace("@setup", setup)
+        .replace("@cases", cases)
+}
+
+priv fn generate(name: str, fields: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    if !identifier(name) || name.starts_with("sqlite_") {
+        std.sys.Stdio.eprintln("Use a lowercase resource name starting with a letter. The sqlite_ prefix is reserved.")
+        return 2
+    }
+    let .Some(source) = resource(name, fields) else {
+        std.sys.Stdio.eprintln("Invalid field. Use unique lowercase names other than id.\n$USAGE")
+        return 2
+    }
+    let names: Vec<str> = []
+    let suffix = "_resource.blood"
+    for entry in std.sys.Fs.list("resources")? {
+        if entry.name.ends_with(suffix) {
+            let existing = entry.name[0..entry.name.len() - suffix.len()].clone()
+            if !identifier(existing) { fail std.Malformed { at: 0 } }
+            names.push(existing)
+        }
+    }
+    names.sort()
+    if names.contains(name) || std.sys.Fs.read_text("routes.blood")? != registry(names) {
+        std.sys.Stdio.eprintln("Resource exists or routes.blood has changed. No files written.")
+        return 1
+    }
+    names.push(name.clone())
+    names.sort()
+    let path = "resources/${name}_resource.blood"
+    let fd = std.sys.Fs.open(path, .CreateNew)?
+    errdefer { std.sys.Fs.remove(path) ?? () }
+    let result = try std.sys.Fs.write_all(fd, source)
+    std.sys.Fs.close(move fd)?
+    result?
+    std.sys.Fs.write_atomic("routes.blood", registry(names))?
+    std.sys.Stdio.eprintln("Created $path")
+    0
+}

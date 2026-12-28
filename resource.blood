@@ -1,0 +1,35 @@
+namespace leaves
+
+priv fn resource(name: str, fields: [str]) -> Option<str> {
+    let columns: Vec<str> = []
+    let schema: Vec<str> = []
+    let bindings: Vec<str> = []
+    let assignments: Vec<str> = []
+    let params: Vec<str> = []
+    let members = ""
+    for field in fields {
+        let parts = field.split(":")
+        if parts.len() != 2 { return .None }
+        let key = parts[0]
+        if !identifier(key) || key == "id" || columns.contains("[$key]") { return .None }
+        let (kind, storage, bind) = match parts[1] {
+            "string" => ("str", "TEXT", "text"),
+            "integer" => ("i64", "INTEGER", "int"),
+            "boolean" => ("bool", "INTEGER", "bool"),
+            _ => return .None,
+        }
+        members.push("    r#$key: $kind,\n")
+        columns.push("[$key]")
+        schema.push("[$key] $storage NOT NULL")
+        bindings.push("sql.$bind(input.r#$key)")
+        assignments.push("[$key] = ?")
+        params.push("?")
+    }
+    .Some(RESOURCE.replace("@name", name)
+        .replace("@fields", members)
+        .replace("@schema", std.text.join(schema, ", "))
+        .replace("@columns", std.text.join(columns, ", "))
+        .replace("@bindings", std.text.join(bindings, ", "))
+        .replace("@params", std.text.join(params, ", "))
+        .replace("@assignments", std.text.join(assignments, ", ")))
+}

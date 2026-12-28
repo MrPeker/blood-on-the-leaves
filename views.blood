@@ -1,0 +1,82 @@
+namespace leaves
+
+priv const STYLESHEET: str = r#"*{box-sizing:border-box}body{font:17px/1.55 system-ui;color:#181817;margin:auto;padding:6vh 6vw;max-width:1040px}a{color:#ae160f;text-underline-offset:4px}nav,header,footer{display:flex;justify-content:space-between;gap:18px;align-items:center;flex-wrap:wrap}nav{padding-bottom:20px;border-bottom:1px solid #ddd}nav a{font-weight:700;text-decoration:none}h1{font:normal clamp(38px,6vw,72px)/1.1 Georgia;letter-spacing:-.04em;margin:32px 0}button,.button{border:0;border-radius:6px;background:#181817;color:white;padding:11px 18px;text-decoration:none;font:inherit;cursor:pointer}button.danger{color:#ae160f;background:#fff3f2}input,select,textarea{display:block;border:1px solid #bbb;border-radius:5px;padding:10px;width:100%;font:inherit;margin:6px 0 20px}textarea{min-height:140px}label,dt{display:block;text-transform:capitalize;font-weight:600}article,dt{border-top:1px solid #ddd;padding:18px 0 4px}article{display:flex;gap:18px;padding-bottom:18px}dd{white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 20px}article span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}[role=alert]{color:#ae160f}footer{margin:26px 0}"#
+
+
+priv const LAYOUT: str = r###"namespace app
+
+pub fn layout(status: u16, title: str, content: str) -> http.Response {
+    let page = "<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'><title>${html.escape_text(title)}</title><link rel='stylesheet' href='$CSS_PATH'></head><body><nav><a href='/'>Home</a></nav><main>$content</main></body></html>"
+    http.Response.text(status, page).with_content_type("text/html; charset=utf-8")
+        .with_header("Content-Security-Policy", "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+}
+
+priv fn home(paths: Vec<str>) -> http.Response {
+    let body = "<h1>Home</h1>"
+    for path in paths { body.push("<article><a href='$path'>$path</a></article>") }
+    layout(200, "Home", body)
+}
+
+priv fn error_page(status: u16) -> http.Response {
+    let message = if status == 404 { "Record not found" } else { "Could not complete the request" }
+    layout(status, message, "<h1>$message</h1>")
+}
+
+pub fn control(key: str, kind: str, pairs: [(str, str)]) -> str {
+    let raw = http.Form.get_cloned(pairs, key) ?? ""
+    let value = html.escape_attr(raw)
+    let label = key.replace("_", " ")
+    let field = match kind {
+        "boolean" => {
+            let selected = if raw == "true" { " selected" } else { "" }
+            "<select name='$key'><option value='false'>No</option><option value='true'$selected>Yes</option></select>"
+        },
+        "text" => "<textarea required name='$key'>${html.escape_text(raw)}</textarea>",
+        "string" => "<input required name='$key' value='$value'>",
+        _ => {
+            let step = if kind == "float" { "any" } else { "1" }
+            "<input required name='$key' type='number' step='$step' value='$value'>"
+        },
+    }
+    "<label>$label$field</label>"
+}
+"###
+
+priv const VIEW: str = r###"namespace app.resource_@name
+
+priv fn attributes(row: Record) -> Vec<(str, str)> {
+    [
+@pairs    ]
+}
+
+priv fn listing(rows: Vec<Record>, term: str) -> http.Response {
+    let body = "<header><h1>@name</h1><a class='button' href='/@name/new'>New record</a></header>"
+    body.push("<form method='get' action='/@name'><label>Search<input type='search' name='q' value='${html.escape_attr(term)}'></label><button>Search</button></form>")
+    if rows.is_empty() { body.push("<p>No records yet.</p>") }
+    for row in rows {
+        let first = attributes(row)[0].1.clone()
+        body.push("<article><a href='/@name/${row.id}'>#${row.id}</a><span>${html.escape_text(first)}</span></article>")
+    }
+    app.layout(200, "@name", body)
+}
+
+priv fn detail(row: Record) -> http.Response {
+    let path = "/@name/${row.id}"
+    let body = "<header><h1>@name #${row.id}</h1><a class='button' href='$path/edit'>Edit</a></header><dl>"
+    for pair in attributes(row) {
+        body.push("<dt>${pair.0.replace("_", " ")}</dt><dd>${html.escape_text(pair.1)}</dd>")
+    }
+    body.push("</dl><footer><a href='/@name'>Back to @name</a><form method='post' action='$path'><button class='danger' name='_method' value='delete'>Delete</button></form></footer>")
+    app.layout(200, "@name #${row.id}", body)
+}
+
+priv fn editor(id: i64, pairs: [(str, str)], message: str) -> http.Response {
+    let path = if id == 0 { "/@name" } else { "/@name/$id" }
+    let title = if id == 0 { "New record" } else { "Edit record #$id" }
+    let body = "<h1>$title</h1><form method='post' action='$path'>"
+    if id > 0 { body.push("<input type='hidden' name='_method' value='patch'>") }
+    if !message.is_empty() { body.push("<p role='alert'>${html.escape_text(message)}</p>") }
+@controls    body.push("<footer><button>Save</button><a href='$path'>Cancel</a></footer></form>")
+    app.layout(if message.is_empty() { 200 } else { 422 }, title, body)
+}
+"###

@@ -1,0 +1,9 @@
+namespace leaves
+
+priv fn identifier(s: str) -> bool {
+    if s.is_empty() || s.len() > 63 || !std.text.is_ascii_lower(s.byte(0)) { return false }
+    for c in s.chars() {
+        if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_') { return false }
+    }
+    true
+}

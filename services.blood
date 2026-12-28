@@ -1,0 +1,107 @@
+namespace leaves
+
+priv const SESSIONS: str = r###"namespace app
+
+priv fn prepare_sessions() needs { sql.Db } fails { sql.Error } {
+    sql.exec_script("CREATE TABLE IF NOT EXISTS leaves_sessions (digest TEXT PRIMARY KEY, expires INTEGER NOT NULL)")?
+}
+
+priv fn session_key(req: http.Request, auth: str) -> str {
+    for part in (req.header("Cookie") ?? "").split(";") {
+        let pair = part.trim().split("=")
+        if pair.len() == 2 && pair[0] == "leaves_session" && pair[1].len() == 64 {
+            return std.enc.hex_32(std.crypto.sha256("$auth:${pair[1]}"))
+        }
+    }
+    ""
+}
+
+priv fn authorize(req: http.Request, auth: str) -> Option<http.Response> needs { sql.Db, std.sys.Random } {
+    let unauthorized = http.Response.status_json(401).with_header("WWW-Authenticate", "Basic realm=\"Leaves\"")
+    let basic = std.crypto.ct_eq(auth, req.header("Authorization") ?? "")
+    let key = session_key(req, auth)
+    if req.method() != .Get && req.header("Origin") is .Some(origin) && origin != "http://${req.header("Host") ?? ""}" {
+        return .Some(http.Response.status_json(403))
+    }
+    let attrs = "Path=/; HttpOnly; SameSite=Strict"
+    if req.route_id == LOGIN {
+        if !basic { return .Some(unauthorized) }
+        let bytes = std.sys.Random.bytes(32) ?? return .Some(http.Response.status_json(500))
+        let token = std.enc.hex_str(bytes)
+        let digest = std.enc.hex_32(std.crypto.sha256("$auth:$token"))
+        let _ = sql.exec("DELETE FROM leaves_sessions WHERE expires <= unixepoch()", []) ?? return .Some(http.Response.status_json(503))
+        let _ = sql.exec("INSERT INTO leaves_sessions VALUES (?, unixepoch()+3600)", [sql.text(digest)]) ?? return .Some(http.Response.status_json(503))
+        return .Some(http.Response.no_content().with_header("Set-Cookie", "leaves_session=$token; Max-Age=3600; $attrs").with_header("Cache-Control", "no-store"))
+    }
+    if !basic {
+        if key.is_empty() { return .Some(unauthorized) }
+        let valid = sql.scalar<i64>("SELECT count(*) FROM leaves_sessions WHERE digest = ? AND expires > unixepoch()", [sql.text(key)]) ?? return .Some(http.Response.status_json(503))
+        if valid == 0 { return .Some(unauthorized) }
+        if req.method() != .Get && req.header("Origin").is_none() { return .Some(http.Response.status_json(403)) }
+    }
+    if req.route_id == LOGOUT {
+        let _ = sql.exec("DELETE FROM leaves_sessions WHERE digest = ?", [sql.text(key)]) ?? return .Some(http.Response.status_json(503))
+        return .Some(http.Response.no_content().with_header("Set-Cookie", "leaves_session=; Max-Age=0; $attrs"))
+    }
+    .None
+}
+"###
+
+priv const ATTACHMENTS: str = r###"namespace app
+
+priv fn prepare_attachments() needs { sql.Db } fails { sql.Error } {
+    let index: u32 = 0
+    for path in paths() {
+        if index >= RESOURCE_COUNT { break }
+        let name = path[1..path.len()]
+        sql.exec_script("CREATE TABLE IF NOT EXISTS [leaves_files_$name] (record_id INTEGER PRIMARY KEY REFERENCES [$name](id) ON DELETE CASCADE, data BLOB NOT NULL)")?
+        index += 1
+    }
+}
+
+priv fn attachment(req: http.Request) -> http.Response needs { sql.Db } fails { sql.Error, http.Answered } {
+    let path = paths()[(req.route_id - FILE_BASE) / 3].clone()
+    let name = path[1..path.len()]
+    let table = "[leaves_files_$name]"
+    let id = std.num.parse_i64(req.param(0) ?? "") ?? fail .NotFound
+    if id <= 0 { fail .NotFound }
+    if req.method() == .Put {
+        if media(req) != "application/octet-stream" { fail reject(415) }
+        let data = req.body_bytes()
+        if data.len == 0 { fail reject(422) }
+        if data.len > 524288 { fail reject(413) }
+        let saved = sql.exec("INSERT OR REPLACE INTO $table (record_id, data) SELECT id, ? FROM [$name] WHERE id = ?", [sql.bytes(data), sql.int(id)])?
+        if saved == 0 { fail .NotFound }
+        return http.Response.no_content()
+    }
+    if req.method() == .Delete {
+        if sql.exec("DELETE FROM $table WHERE record_id = ?", [sql.int(id)])? == 0 { fail .NotFound }
+        return http.Response.no_content()
+    }
+    let data = sql.scalar<Vec<u8>>("SELECT data FROM $table WHERE record_id = ?", [sql.int(id)])?
+    let tag = "\"${std.enc.hex_32(std.crypto.sha256(data))}\""
+    if req.header("If-None-Match") == .Some(tag.clone()) {
+        return http.Response.empty(304).with_header("ETag", tag)
+    }
+    http.Response.bytes(200, move data).with_content_type("application/octet-stream")
+        .with_header("Content-Disposition", "attachment; filename=$name-$id.bin")
+        .with_header("X-Content-Type-Options", "nosniff")
+        .with_header("Cache-Control", "private, no-cache").with_header("ETag", tag)
+}
+"###
+
+priv const CUSTOM: str = r###"namespace app
+
+// Register routes here with IDs starting at CUSTOM_BASE. The generator preserves this file.
+priv fn custom_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    b.add(.Get, "/up", CUSTOM_BASE)?
+}
+
+priv fn custom_action(req: http.Request) -> http.Response needs { sql.Db } fails { sql.Error } {
+    if req.route_id == CUSTOM_BASE {
+        let ok = sql.scalar<i64>("SELECT 1", []) ?? 0
+        return http.Response.status_json(if ok == 1 { 200 } else { 503 })
+    }
+    fail .NotFound
+}
+"###

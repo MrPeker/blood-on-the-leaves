@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Guides · Leaves</title>
+  <meta name="description" content="Build server-rendered pages and JSON APIs in Blood. Explore Leaves models, controllers, views, migrations and tests.">
+  <link rel="icon" href="leaf.webp">
+  <link rel="stylesheet" href="site.css">
+  <script defer src="site.js"></script>
+</head>
+<body>
+<header>
+  <a href="./" class="brand"><img src="leaf.webp" width="40" height="40" alt="">Leaves</a>
+  <nav aria-label="Main">
+    <a href="docs.html">Guides</a><a href="docs.html#api">API reference</a><a href="docs.html#examples">Examples</a>
+    <a class="button" href="docs.html#start">Get started <span aria-hidden="true">↗</span></a>
+  </nav>
+</header>
+<main class="manual">
+  <aside>
+    <div>
+      <input type="search" placeholder="Find a guide" aria-label="Find a guide" id="search">
+      <nav aria-label="Guides"></nav>
+      <p id="empty" hidden>No matching guides</p>
+    </div>
+  </aside>
+  <div>
+    <article id="start">
+      <h1>Getting started</h1>
+      <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
+      <h2>1. Install Leaves</h2>
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="leaves-0.3.0.zip" download>Leaves source zip</a>. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.3.0.zip
+cd leaves-0.3.0
+blood build -o leaves
+export PATH="$PWD:$PATH"
+leaves --version
+cd ..</pre>
+      <p>The export applies to the current shell. For later sessions, put the executable in a directory on your PATH.</p>
+      <h2>2. Generate a scaffold</h2>
+      <p>A scaffold includes an editable model, a controller, HTML views, a database migration and a test.</p>
+      <pre>leaves new blog
+cd blog
+leaves g scaffold Post title:string body:text
+leaves db:migrate
+leaves server</pre>
+      <p>The first command inside the app that needs Blood packages downloads and locks them. Keep <code>package.lock</code> under version control. The server also applies pending migrations at startup.</p>
+      <h2>3. Write your first post</h2>
+      <p>Open <a href="http://127.0.0.1:3000/posts">/posts</a>. Select <strong>New record</strong>, fill both fields and save. Run the following command in another terminal to read the same post.</p>
+      <pre>curl http://127.0.0.1:3000/posts</pre>
+      <p>Stop the server with Ctrl+C before you change the app. Restart it to compile changes. Use Leaves locally. Blood is in pre-alpha.</p>
+    </article>
+    <article id="models">
+      <h1>Models</h1>
+      <p>Each model maps a table to a typed record. The blog model lives in <code>app/models/posts.blood</code>. Its namespace is <code>app.resource_posts</code>.</p>
+      <h2>Fields and validations</h2>
+      <p>Declare a field as <code>name:type</code>. Append <code>:unique</code> to enforce uniqueness in the database. Leaves assigns a numeric <code>id</code>. Every other field is required on create and replace.</p>
+      <table><tr><th>Type</th><th>Meaning</th></tr>
+      <tr><td>string, text</td><td>Nonblank text. The form uses an input or a multiline text area.</td></tr>
+      <tr><td>integer</td><td>Signed 64-bit integer</td></tr><tr><td>float</td><td>Double precision number</td></tr>
+      <tr><td>boolean</td><td>JSON true or false</td></tr><tr><td>references</td><td>Required foreign key to an existing model</td></tr></table>
+      <p>Use lowercase ASCII names starting with a letter. Digits and underscores can follow. The generator converts simple model names such as <code>BlogPost</code> to <code>blog_posts</code>. Use the exact path form for irregular names.</p>
+      <pre>leaves generate people name:string
+leaves g model Tag name:string:unique</pre>
+      <p>The first command creates a resource at <code>/people</code>. The second creates a table and model without public routes.</p>
+      <h2>Read and write</h2>
+      <p>Use model functions inside a handler with <code>needs { sql.Db }</code> and <code>fails { sql.Error }</code>. Add application validation to <code>valid</code> and <code>valid_patch</code>.</p>
+      <pre>let post = app.resource_posts.create(.{
+    title: "First post", body: "Hello"
+})?
+let saved = app.resource_posts.find(post.id)?
+let matches = app.resource_posts.where(
+    "title", sql.text(saved.title), 10, 0,
+)?</pre>
+      <p>Use <code>count()</code>, <code>all(limit, offset)</code>, <code>update(id, input)</code>, <code>patch(id, changes)</code> and <code>destroy(id)</code> for other operations. Queries bind values as parameters.</p>
+      <h2>Search and sort</h2>
+      <pre>curl 'http://127.0.0.1:3000/posts?q=rain&amp;sort=title&amp;direction=desc&amp;limit=10'</pre>
+      <p>The search field on the collection page uses the same query. A search tests each declared field for a literal substring. SQLite folds ASCII case. Percent signs and underscores match themselves. Sort by a field name or <code>id</code>. Use <code>asc</code> or <code>desc</code>. Invalid sort fields and directions return 400.</p>
+      <pre>let rows = app.resource_posts.search("rain", "title", true, 10, 0)?
+let found = app.resource_posts.exists(1)?</pre>
+      <h2>Related records</h2>
+      <pre>leaves g scaffold Comment post:references body:text
+leaves db:migrate</pre>
+      <p>Generate Post first. A comment requires <code>post_id</code>. Call <code>app.resource_comments.parent_post_id(comment)?</code> to fetch the post. Use <code>app.resource_comments.for_post_id(post.id)?</code> on comments for its replies. Delete the replies before deleting the post.</p>
+    </article>
+    <article id="migrations">
+      <h1>Migrations</h1>
+      <p>Each generated model adds a numbered file under <code>db/migrate</code>. Leaves tracks applied versions and verifies their checksums.</p>
+      <h2>Change a table</h2>
+      <p>Supply an up statement and a down statement. Use trusted SQL. Keep the down direction to one statement. Add a new migration for each change. Keep prior migrations unchanged.</p>
+      <pre>leaves g migration IndexTitles 'CREATE INDEX titles ON posts(title)' 'DROP INDEX titles'
+leaves db:migrate:status
+leaves db:migrate
+leaves db:schema:dump</pre>
+      <p>Run <code>leaves dbconsole</code> to inspect the current database with the sqlite3 command-line tool. The dump writes the current SQLite definitions to <code>db/schema.sql</code>. Update model and view code yourself when a custom migration changes fields.</p>
+      <h2>Undo the last change</h2>
+      <p>Stop the server and back up the database first. Rolling back a table creation drops its records. The next server start reapplies pending changes.</p>
+      <pre>leaves db:rollback
+leaves db:migrate:status</pre>
+      <p>The rollback runs its down statement and updates the version history in one transaction. Use one migration process at a time.</p>
+      <h2>Load seed records</h2>
+      <p>Put SQL in <code>db/seeds.sql</code>. For the sample blog, this statement avoids duplicates when you run <code>leaves db:seed</code> again.</p>
+      <pre>INSERT INTO posts (title, body)
+SELECT 'Hello', 'First post'
+WHERE NOT EXISTS (SELECT 1 FROM posts WHERE title = 'Hello');</pre>
+    </article>
+    <article id="controllers">
+      <h1>Controllers &amp; views</h1>
+      <p>Controllers choose the response format. Browsers request HTML. Other clients receive JSON by default on collection and record paths.</p>
+      <h2>Follow a request</h2>
+      <p>Run <code>leaves routes</code>. The generated index in <code>config/routes.blood</code> connects the router in <code>main.blood</code> to each controller. Keep the index intact. The generator refuses to overwrite manual changes.</p>
+      <p>For the blog, edit <code>app/controllers/posts_controller.blood</code> to change request handling. Edit <code>app/views/posts.blood</code> for the list, detail and form views. Edit the shared layout in <code>app/views/layout.blood</code>.</p>
+      <h2>Style the application</h2>
+      <p>Edit <code>app/assets/stylesheets/application.css</code>. The CLI embeds the stylesheet under a content-based URL. The server, test and build commands refresh it automatically. Run <code>leaves assets:precompile</code> before invoking Blood directly. Leave <code>config/assets.blood</code> unchanged.</p>
+      <h2>Build a standalone page</h2>
+      <pre>leaves g controller About
+leaves server</pre>
+      <p>Edit <code>app/controllers/about_page.blood</code> to change <code>/about</code>. The layout accepts trusted HTML. Use <code>html.escape_text</code> for dynamic text and <code>html.escape_attr</code> for attribute values.</p>
+      <h2>Custom routes</h2>
+      <p>Edit <code>config/custom.blood</code>. The generator preserves this file. Follow the database health check at <code>/up</code>. Add a route in <code>custom_routes</code>. Give each method a distinct ID.</p>
+      <pre>b.add(.Get, "/post-count", CUSTOM_BASE + 1)?</pre>
+      <p>Before the final failure in <code>custom_action</code>, add the handler. Restart the server. Request <code>/post-count</code> to read the current count.</p>
+      <pre>if req.route_id == CUSTOM_BASE + 1 {
+    return http.Response.json(200, resource_posts.count()?)
+}</pre>
+      <p>The route list prints the built-in paths. Add custom paths to <code>list_routes</code> if you need them in that output.</p>
+      <h2>Submit a form</h2>
+      <p>Forms send URL-encoded POST requests. The server checks the origin against the host. Record forms use <code>_method=patch</code> to save all editable fields or <code>_method=delete</code> to delete. Success redirects to the record or list. Invalid forms retain submitted values.</p>
+    </article>
+    <article id="jobs">
+      <h1>Background jobs</h1>
+      <p>Queue database changes for a separate worker. A job has a name and one text payload. The worker selects jobs by due time and then by ID.</p>
+      <h2>Generate a job</h2>
+      <p>For the blog, use a post ID to mark a title for review. The generator expects a statement with one bound parameter.</p>
+      <pre>leaves g job FlagPost "UPDATE posts SET title = '[Review] ' || title WHERE id = ?"
+leaves jobs:enqueue flag_post 1
+leaves jobs:status
+leaves jobs:work</pre>
+      <p>Use an existing post ID. You can also call <code>app.enqueue("flag_post", "1")?</code> from a controller after restarting the app. Edit <code>app/jobs/flag_post_job.blood</code> for custom database operations.</p>
+      <h2>Schedule a job</h2>
+      <pre>leaves jobs:schedule flag_post 1 300
+leaves jobs:status</pre>
+      <p>The last argument gives a delay in seconds, from 0 through 31536000. In application code use <code>app.schedule("flag_post", "1", 300)?</code>. Run <code>leaves jobs:work</code> after the delay. A process scheduler can run this command periodically.</p>
+      <h2>Failure and recovery</h2>
+      <p>The worker exits when no job is due. A failure rolls back the job's database writes and schedules another attempt after 30 seconds, then 60 seconds. Other due jobs can run. The worker exits with an error if a job failed. After three failures the job moves to the failed set. Fix the cause and run <code>leaves jobs:retry</code> to return all failed jobs to the queue. Run <code>leaves jobs:work</code> again.</p>
+    </article>
+    <article id="attachments">
+      <h1>File attachments</h1>
+      <p>Every scaffold accepts one binary file per record. Create a post first. Replace 1 with its ID. The upload replaces the previous file.</p>
+      <pre>printf 'Field notes' &gt; notes.txt
+url=http://127.0.0.1:3000/posts/1/attachment
+curl -i -X PUT "$url" -H 'Content-Type: application/octet-stream' --data-binary @notes.txt
+curl -f "$url" -o copy.txt
+cmp notes.txt copy.txt
+curl -i -X DELETE "$url"</pre>
+      <p>Use raw bytes. Empty files return 422. The limit is 512 KiB. Larger requests return 413. Uploads and deletions return 204. A missing file returns 404. GET sends an attachment response and an ETag. Repeat the request with a matching <code>If-None-Match</code> header to receive 304.</p>
+      <p>SQLite stores the file. Deleting the parent record also deletes its file. All clients with access to the record can change the file. Use trusted local files only.</p>
+    </article>
+    <article id="sessions">
+      <h1>Sessions</h1>
+      <p>Set a temporary <code>LEAVES_BASIC_AUTH</code> value such as <code>user:test</code> before starting the local server. Use a disposable password. Any local client can access an unconfigured application.</p>
+      <pre>base=http://127.0.0.1:3000
+jar=$(mktemp)
+curl -i -u user:test -c "$jar" -X POST "$base/session"
+curl -b "$jar" "$base/posts"
+curl -i -b "$jar" -H "Origin: $base" -X DELETE "$base/session"
+rm "$jar"</pre>
+      <p>The server checks Basic credentials before issuing a random cookie. A session lasts one hour. SQLite stores a digest tied to the configured credentials. Logout revokes the session. Cookie writes require a matching HTTP Origin. The cookie uses HttpOnly and SameSite=Strict. The local server has no TLS, user registration, roles or password recovery.</p>
+    </article>
+    <article id="services">
+      <h1>Mail and cache</h1>
+      <h2>Inspect outgoing messages</h2>
+      <pre>leaves mail:queue reader@example.invalid "New entry" "Open the journal."
+leaves mail:export</pre>
+      <p>Read the exported messages under <code>tmp/mail</code>. Export keeps the messages in the database. Remove old exports when you finish. The queue accepts one simple ASCII address, a subject of 1 to 45 bytes and a plain text body. Command arguments can appear in shell history. Use test data.</p>
+      <pre>app.mail("reader@example.invalid", "New entry", "Open the journal.")?</pre>
+      <p>To deliver all queued messages, set <code>LEAVES_SENDMAIL</code> to the absolute path of a trusted, configured sendmail executable. Run <code>leaves mail:deliver</code>. The adapter writes the message to standard input with <code>-i -t</code>. Exit code zero means the adapter accepted the message. A failed command keeps it in the queue.</p>
+      <p>If the worker stops while sending, check the delivery log before retrying. Inspect <code>SELECT id FROM leaves_mail WHERE claimed=1</code> with <code>leaves dbconsole</code>. Reset <code>claimed</code> only for undelivered messages. An incorrect reset can send duplicates.</p>
+      <h2>Cache text by key</h2>
+      <pre>app.cache_write("intro", "Welcome", 60)?
+let value = app.cache_read("intro")? ?? "Expired"
+app.cache_delete("intro")?</pre>
+      <p>Call these functions from a database handler. The lifetime is in seconds. Expired entries return no value. Use <code>leaves cache:write intro Welcome 60</code>, <code>leaves cache:read intro</code> or <code>leaves cache:delete intro</code> from the command line. Clear the table with <code>leaves cache:clear</code>. Use a separate key for each user when content differs.</p>
+    </article>
+    <article id="examples">
+      <h1>Example projects</h1>
+      <p>Install the CLI from <a href="#start">Getting started</a>. Each example has its own database. Load the seed data once.</p>
+      <h2>Field journal</h2>
+      <p>Browse <a href="https://github.com/MrPeker/leaves-journal">the journal source</a>. The feed renders recent posts with related comments.</p>
+      <pre>git clone https://github.com/MrPeker/leaves-journal.git
+cd leaves-journal
+leaves db:seed
+leaves server -p 3100</pre>
+      <p>Open <a href="http://127.0.0.1:3100/read">the journal</a>. Select Write an entry. Use the entry number when you add a comment.</p>
+      <h2>Project board</h2>
+      <p>Browse <a href="https://github.com/MrPeker/leaves-board">the board source</a>. Use a separate terminal for this example.</p>
+      <pre>git clone https://github.com/MrPeker/leaves-board.git
+cd leaves-board
+leaves db:seed
+leaves server -p 3200</pre>
+      <p>Open <a href="http://127.0.0.1:3200/board">the board</a>. Select a task and change its status. The README shows how to close a project with a queued job.</p>
+      <p>To rebuild both projects from the <a href="https://github.com/MrPeker/blood-on-the-leaves">framework source</a>, see <code>examples/build.sh</code>.</p>
+    </article>
+    <article id="testing">
+      <h1>Testing</h1>
+      <p>Run these commands in a generated application. The tests use an isolated in-memory database.</p>
+      <pre>leaves check
+leaves test
+leaves build</pre>
+      <p>Each scaffold adds a request test under <code>test/</code>. The generated server also checks that the second migration run applies no changes. The release binary is <code>./app-server</code>.</p>
+      <h2>Configuration</h2>
+      <table><tr><th>Variable</th><th>Use</th></tr><tr><td>PORT</td><td>Local port. The default is 3000. Override with <code>leaves server -p 4000</code>.</td></tr>
+      <tr><td>LEAVES_ENV</td><td>development, test or production. Selects the database filename. This setting does not harden the server.</td></tr>
+      <tr><td>LEAVES_DATABASE</td><td>Override the database path. The default is development.sqlite3 in the working directory.</td></tr>
+      <tr><td>LEAVES_BASIC_AUTH</td><td>Optional user and password separated by a colon. Set through the environment. The default is open access on loopback.</td></tr></table>
+      <p>Use <code>leaves about</code> to verify the environment. The local HTTP server has no TLS. Use disposable credentials only.</p>
+      <h2>Test the framework</h2>
+      <p>Run <code>make test</code> in the Leaves source directory. The Python integration test compiles a temporary project and runs it on a local port.</p>
+    </article>
+    <article id="api">
+      <h1>API reference</h1>
+      <p>Replace <code>posts</code> with your resource name. Set <code>Content-Type: application/json</code> on JSON writes. Send <code>Accept: text/html</code> to view the same records as pages.</p>
+      <table><tr><th>Request</th><th>Result</th></tr>
+      <tr><td>GET /</td><td>Mounted paths or the HTML home page</td></tr><tr><td>GET /up</td><td>Database health check</td></tr>
+      <tr><td>GET /posts</td><td>Records ordered by ID. Optional limit from 0 to 1000 and nonnegative offset. All rows by default.</td></tr>
+      <tr><td>GET /posts/:id</td><td>One record</td></tr>
+      <tr><td>GET /posts/new</td><td>Creation form</td></tr><tr><td>GET /posts/:id/edit</td><td>Edit form</td></tr>
+      <tr><td>POST /posts</td><td>201 with the new record and its Location header</td></tr><tr><td>PUT /posts/:id</td><td>Replace all editable fields</td></tr>
+      <tr><td>PATCH /posts/:id</td><td>Change only the supplied fields</td></tr>
+      <tr><td>DELETE /posts/:id</td><td>204 with an empty response</td></tr></table>
+      <p>See <a href="#models">search and sort</a>, <a href="#attachments">file endpoints</a> and <a href="#sessions">session endpoints</a> for other operations.</p>
+      <h2>Write a post</h2>
+      <pre>curl -i http://127.0.0.1:3000/posts \
+  -H 'Content-Type: application/json' \
+  -d '{"title":"Hello","body":"First post"}'</pre>
+      <p>Use the ID from the response to change one field.</p>
+      <pre>curl -X PATCH http://127.0.0.1:3000/posts/1 \
+  -H 'Content-Type: application/json' \
+  -d '{"title":"Revised title"}'</pre>
+      <h2>Error responses</h2>
+      <p>400 indicates invalid pagination. 401 requires credentials. 403 rejects the form origin. 404 indicates an unknown path or ID. 405 means the method is unavailable.</p>
+      <p>409 indicates a database constraint conflict. 415 requires a supported media type. 422 indicates invalid data. A busy database can return 503.</p>
+    </article>
+    <article id="changes">
+      <h1>Changelog</h1>
+      <h2>0.3.0</h2>
+      <p>New projects include file attachments, sessions, editable routes, search, sorting, delayed jobs, retries, caching and outgoing mail. See the <a href="#examples">example projects</a>.</p>
+      <h2>0.2.0</h2>
+      <p>New apps separate models, views and controllers. Scaffolds include HTML forms, JSON updates, database migrations, associations, validation and request tests. A database worker can process queued jobs.</p>
+      <p>The CLI can start the server, show routes, build an executable and manage the database. The server supports optional local HTTP Basic authentication.</p>
+      <h2>0.1.0</h2>
+      <p>The original generator creates JSON APIs with SQLite storage. Use <code>leaves generate posts title:string</code> in a legacy project to keep that layout.</p>
+      <h2>Compatibility</h2>
+      <p>The 0.3 CLI creates new application files. Installing it does not update previously generated servers. Drain the 0.2 job queue before migration. On a backup copy of the database, add the three columns below if the old leaves_jobs table exists. Run this once before starting the 0.3 server.</p>
+      <pre>BEGIN;
+ALTER TABLE leaves_jobs ADD COLUMN run_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE leaves_jobs ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE leaves_jobs ADD COLUMN failed INTEGER NOT NULL DEFAULT 0;
+COMMIT;</pre>
+      <p>There is no automatic conversion of legacy projects. Keep a backup and port custom changes explicitly. The new model rules reject blank strings.</p>
+      <p>Leaves targets local development. See the <a href="docs.html#start">installation guide</a> for the pinned compiler and source archive.</p>
+    </article>
+  </div>
+</main>
+</body>
+</html>

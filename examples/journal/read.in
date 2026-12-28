@@ -1,0 +1,22 @@
+namespace app.page_read
+
+pub fn index() -> http.Response needs { sql.Db } {
+    render() catch {
+        err => http.Response.status_json(app.error_status(err)),
+    }
+}
+
+priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
+    let posts = app.resource_posts.search("", "id", true, 20)?
+    let body = "<header><h1>Field journal</h1><a class='button' href='/posts/new'>Write an entry</a></header>"
+    if posts.is_empty() { body.push("<p>No entries yet.</p>") }
+    for post in posts {
+        body.push("<section><h2><a href='/posts/${post.id}'>${html.escape_text(post.title)}</a></h2><p>${html.escape_text(post.body)}</p>")
+        let replies = app.resource_comments.for_post_id(post.id)?
+        for reply in replies {
+            body.push("<blockquote>${html.escape_text(reply.body)}<cite>${html.escape_text(reply.author)}</cite></blockquote>")
+        }
+        body.push("<a href='/comments/new'>Comment on entry #${post.id}</a></section>")
+    }
+    app.layout(200, "Field journal", body)
+}

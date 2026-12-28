@@ -1,0 +1,10 @@
+.blood/
+/leaves
+*.sqlite3
+*.sqlite3-*
+site/*.zip
+
+.cloudflare/
+.wrangler/
+__pycache__/
+.DS_Store

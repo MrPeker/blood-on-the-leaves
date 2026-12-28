@@ -1,0 +1,157 @@
+namespace leaves
+
+priv fn plural(word: str) -> str {
+    if word == "person" { return "people" }
+    if word == "child" { return "children" }
+    if word.ends_with("y") && word.len() > 1 && !"aeiou".contains(word[word.len()-2..word.len()-1]) {
+        return "${word[0..word.len()-1]}ies"
+    }
+    for suffix in ["s", "x", "ch", "sh", "z"] {
+        if word.ends_with(suffix) { return "${word}es" }
+    }
+    "${word}s"
+}
+
+priv fn snake(name: str) -> str {
+    let out = ""
+    for i in 0..name.len() {
+        if name.byte(i) >= 'A' && name.byte(i) <= 'Z' && i > 0 { out.push("_") }
+        if name.byte(i) >= 128 { return "" }
+        out.push(name[i..i + 1])
+    }
+    std.text.ascii_lower_str(out)
+}
+
+priv fn routes(resources: Vec<str>, pages: Vec<str>, changes: Vec<str>, jobs: Vec<str>) -> str {
+    let paths: Vec<str> = []
+    let cases = ""
+    let history = ""
+    for i in 0..resources.len() {
+        let name = resources[i]
+        paths.push("\"/$name\"")
+        cases.push("        $i => resource_$name.handle(req)?,\n")
+    }
+    for name in pages {
+        cases.push("        ${paths.len()} => page_$name.index(),\n")
+        paths.push("\"/$name\"")
+    }
+    for name in changes { history.push("        $name(),\n") }
+    let labels: Vec<str> = []
+    let handlers = ""
+    for job in jobs {
+        labels.push(literal(job))
+        handlers.push("        \"$job\" => job_$job.perform(payload)?,\n")
+    }
+    ROUTES.replace("@paths", std.text.join(paths, ", "))
+        .replace("@count", "${resources.len()}")
+        .replace("@cases", cases)
+        .replace("@history", history)
+        .replace("@labels", std.text.join(labels, ", "))
+        .replace("@handlers", handlers)
+        .replace("@job_needs", if jobs.is_empty() { "" } else { " needs { sql.Db }" })
+}
+
+priv fn files(dir: str, suffix: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let names: Vec<str> = []
+    for entry in std.sys.Fs.list(dir)? {
+        if entry.name.ends_with(suffix) {
+            let key = entry.name[0..entry.name.len() - suffix.len()].clone()
+            if !identifier(key) { fail std.Malformed { at: 0 } }
+            names.push(key)
+        }
+    }
+    names.sort()
+    names
+}
+
+priv fn install(fileset: Vec<(str, str)>, config: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let created: Vec<str> = []
+    errdefer {
+        for path in created.clone() { std.sys.Fs.remove(path) ?? () }
+    }
+    for item in fileset {
+        let fd = std.sys.Fs.open(item.0, .CreateNew)?
+        created.push(item.0.clone())
+        let result = try std.sys.Fs.write_all(fd, item.1)
+        std.sys.Fs.close(move fd)?
+        result?
+    }
+    std.sys.Fs.write_atomic("config/routes.blood", config)?
+}
+
+priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let mode = match args[1] {
+        "model" | "scaffold" | "controller" | "migration" | "job" => args[1].clone(),
+        _ => "resource",
+    }
+    let pos: u64 = if mode == "resource" { 1 } else { 2 }
+    let base = if pos == 1 { args[pos].clone() } else { snake(args[pos]) }
+    if !identifier(base) || base.len() > 48 { fail std.Malformed { at: 0 } }
+    let name = if mode == "model" || mode == "scaffold" { plural(base) } else { base.clone() }
+    if name.starts_with("sqlite_") || name == "schema_migrations" || name.starts_with("leaves_") || name == "session" || name == "up" { fail std.Malformed { at: 0 } }
+    let resources = files("app/controllers", "_controller.blood")?
+    let pages = files("app/controllers", "_page.blood")?
+    let jobs = files("app/jobs", "_job.blood")?
+    let changes = files("db/migrate", ".blood")?
+    if std.sys.Fs.read_text("config/routes.blood")? != routes(resources, pages, changes, jobs) {
+        std.sys.Stdio.eprintln("The generated route index differs from the project. Restore it before generating files.")
+        return 1
+    }
+    if resources.contains(name) || pages.contains(name) || std.sys.Fs.exists("app/models/$name.blood")? {
+        std.sys.Stdio.eprintln("Name already in use. No files written.")
+        return 1
+    }
+    let pending: Vec<(str, str)> = []
+    let up = ""
+    let down = ""
+    let label = "create_$name"
+    if mode == "job" {
+        if args.len() != 4 || !args[3].contains("?") || jobs.contains(name) { fail std.Malformed { at: 0 } }
+        jobs.push(name.clone())
+        jobs.sort()
+        pending.push(("app/jobs/${name}_job.blood", JOB.replace("@name", name).replace("@sql", literal(args[3]))))
+    } else if mode == "controller" {
+        if args.len() != 3 { fail std.Malformed { at: 0 } }
+        pages.push(name.clone())
+        pages.sort()
+        pending.push(("app/controllers/${name}_page.blood", PAGE.replace("@name", name)))
+    } else if mode == "migration" {
+        if args.len() != 5 || args[3].trim().is_empty() || args[4].trim().is_empty() { fail std.Malformed { at: 0 } }
+        up = args[3].clone()
+        down = args[4].clone()
+        label = name.clone()
+    } else {
+        let fields = parse_fields(args[pos + 1..args.len()])?
+        for field in fields {
+            if !field.parent.is_empty() && !std.sys.Fs.exists("app/models/${plural(field.parent)}.blood")? {
+                std.sys.Stdio.eprintln("Generate the referenced model first.")
+                return 1
+            }
+        }
+        let code = render(name, fields)
+        up = code.schema.clone()
+        down = "DROP TABLE [$name]"
+        pending.push(("app/models/$name.blood", code.model.clone()))
+        if mode != "model" {
+            resources.push(name.clone())
+            resources.sort()
+            pending.push(("app/controllers/${name}_controller.blood", code.controller.clone()))
+            pending.push(("app/views/$name.blood", code.view.clone()))
+            pending.push(("test/${name}_tests.blood", RESOURCE_TEST.replace("@name", name)))
+        }
+    }
+    if mode != "controller" && mode != "job" {
+        let version = changes.len() + 1
+        let key = "m${100000 + version}_$label"
+        let migration = "namespace app\n\npriv fn $key() -> Change {\n    Change {\n        version: $version,\n        name: \"$label\",\n        up: ${literal(up)},\n        down: ${literal(down)},\n    }\n}\n"
+        changes.push(key.clone())
+        pending.push(("db/migrate/$key.blood", migration))
+    }
+    install(pending, routes(resources, pages, changes, jobs))?
+    for item in pending { std.sys.Stdio.eprintln("Created ${item.0}") }
+    0
+}
+
+priv fn literal(text: str) -> str {
+    std.json.encode(text).replace("$$", "$$$$")
+}

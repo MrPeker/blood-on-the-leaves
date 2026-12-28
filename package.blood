@@ -1,0 +1,7 @@
+Package {
+    name: "leaves"
+    version: "0.3.0"
+    toolchain: "0.0.26"
+    entry: "leaves.main"
+    caps: [.Env, .Fs, .Stdio, .Process]
+}
