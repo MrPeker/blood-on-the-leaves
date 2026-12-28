@@ -339,6 +339,17 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         app = Path(tmp) / "blog"
         subprocess.run([CLI, "new", app], check=True)
+        notice = app / "LICENSE.leaves"
+        assert notice.read_bytes() == (CLI.parent / "LICENSE").read_bytes()
+        assert not (app / "LICENSE").exists()
+        notice.write_text("existing project notice")
+        assert (
+            subprocess.run(
+                [CLI, "new", app], check=False, capture_output=True
+            ).returncode
+            != 0
+        )
+        assert notice.read_text() == "existing project notice"
         for resource in (
             "posts title:string:unique views:integer published:boolean",
             "comments body:string",

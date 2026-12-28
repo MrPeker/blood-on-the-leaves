@@ -75,6 +75,13 @@ def build(base):
         subprocess.run(
             [CLI.parent / "examples/build.sh", name, directory], env=env, check=True
         )
+        for notice in ("LICENSE", ".github/PULL_REQUEST_TEMPLATE.md"):
+            assert (directory / notice).read_bytes() == (
+                CLI.parent / notice
+            ).read_bytes()
+        assert (directory / "CONTRIBUTING.md").read_bytes() == (
+            CLI.parent / "examples/CONTRIBUTING.md"
+        ).read_bytes()
         for args in (
             ["blood", "test"],
             ["blood", "build", "--dev", "-o", "app-server"],

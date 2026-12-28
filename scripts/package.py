@@ -1,12 +1,26 @@
 """Build the downloadable source distribution without including local app data."""
 
+import re
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 root = Path(__file__).resolve().parents[1]
-version = "leaves-0.4.0"
+manifest = (root / "package.blood").read_text()
+release = re.search(
+    r'^\s*version: "([0-9]+\.[0-9]+\.[0-9]+)"\s*$', manifest, re.MULTILINE
+)
+if not release:
+    raise SystemExit("Missing release version in package.blood.")
+version = f"leaves-{release[1]}"
 paths = [
     "README.md",
+    "LICENSE",
+    "site/license.txt",
+    "CONTRIBUTING.md",
+    "examples/CONTRIBUTING.md",
+    ".github/PULL_REQUEST_TEMPLATE.md",
+    ".github/ISSUE_TEMPLATE/bug_report.md",
+    ".github/ISSUE_TEMPLATE/feature_request.md",
     "Makefile",
     "scripts/package.py",
     "scripts/database.py",
@@ -36,6 +50,12 @@ for pattern in (
         for path in sorted(root.glob(pattern))
         if path.is_file() and not path.is_symlink()
     )
-with ZipFile(root / "site" / f"{version}.zip", "w", ZIP_DEFLATED) as archive:
+notice = (root / "LICENSE").read_bytes()
+if notice not in (root / "license.blood").read_bytes():
+    raise SystemExit("The generated notice must match LICENSE.")
+if (root / "site/license.txt").read_bytes() != notice:
+    raise SystemExit("The site license must match LICENSE.")
+(root / "dist").mkdir(exist_ok=True)
+with ZipFile(root / "dist" / f"{version}.zip", "w", ZIP_DEFLATED) as archive:
     for path in paths:
         archive.write(root / path, f"{version}/{path}")

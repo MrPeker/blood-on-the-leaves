@@ -44,7 +44,9 @@ pre,code{font-family:"SFMono-Regular",Menlo,Consolas,monospace}
 pre{overflow:auto;font-size:clamp(14px,1.21vw,22px);line-height:1.52}
 .terminal pre{padding:.78em .75em;margin:auto 0}
 pre b{color:#ff5345;font-weight:500}
-footer{border-top:var(--line);font-size:14px;padding-block:16px}
+footer{border-top:var(--line);font-size:14px;padding-block:16px;flex-wrap:wrap;gap:8px 16px}
+footer span{margin-right:auto}
+@media(max-width:600px){footer span{flex-basis:100%}}
 .manual{display:grid;grid-template-columns:clamp(212px,18vw,315px) minmax(0,1fr);padding:3vw var(--pad);gap:3vw;min-height:85vh}
 aside{border-right:var(--line);padding-right:1.5vw}
 aside>div{position:sticky;top:24px;max-height:calc(100vh - 48px);overflow:auto}
@@ -98,6 +100,7 @@ th:first-child,td:first-child{width:32%}
   .tabs{gap:0}
 }
 @media(max-width:385px){
+  footer{font-size:13px;column-gap:8px}
   :root{--pad:16px}
   .actions{gap:8px}
   .command{font-size:12px;gap:.8em}

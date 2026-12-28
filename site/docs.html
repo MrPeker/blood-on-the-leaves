@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="leaves-0.4.0.zip" download>Leaves source zip</a>. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.4.0.zip
-cd leaves-0.4.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.4.1/leaves-0.4.1.zip">Leaves 0.4.1 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.4.1.zip
+cd leaves-0.4.1
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -314,8 +314,35 @@ leaves build</pre>
       <p>400 indicates invalid pagination. 401 requires credentials. 403 rejects the form origin. 404 indicates an unknown path or ID. 405 means the method is unavailable.</p>
       <p>409 indicates a database constraint conflict. 415 requires a supported media type. 422 indicates invalid data. A busy database can return 503.</p>
     </article>
+    <article id="contributing">
+      <h1>Contributing</h1>
+      <p>Start with a small change to a guide, an example or a generator. See the <a href="https://github.com/MrPeker/blood-on-the-leaves/blob/main/CONTRIBUTING.md">contribution guide</a> for the source files and checks.</p>
+      <h2>Build from source</h2>
+      <p>Install the compiler from <a href="#start">Getting started</a> and Python 3. Clone the repository and create a branch.</p>
+      <pre>git clone https://github.com/MrPeker/blood-on-the-leaves.git
+cd blood-on-the-leaves
+git switch -c improve-journal
+make test
+make test-examples</pre>
+      <p>The first test builds a new application and sends HTTP requests to it. The second builds and checks both examples. For gateway changes, also run <a href="#deployment">the HTTPS tests</a>.</p>
+      <h2>Change an example</h2>
+      <p>Edit <code>examples/journal/read.in</code> to change the journal feed. Generate the application in a new directory. Start it with sample records.</p>
+      <pre>export PATH="$PWD:$PATH"
+sh examples/build.sh journal ../journal
+cd ../journal
+leaves db:seed
+leaves server -p 3100</pre>
+      <p>Open <a href="http://127.0.0.1:3100/read">the journal</a>. Add a comment. Restart the server and check that the comment is still there.</p>
+      <h2>Report and review changes</h2>
+      <p>Search <a href="https://github.com/MrPeker/blood-on-the-leaves/issues">existing issues</a> before you <a href="https://github.com/MrPeker/blood-on-the-leaves/issues/new/choose">report a bug or suggest a feature</a>. Include a small example. Remove credentials and personal data.</p>
+      <p>In your pull request, describe the expected behavior, the checks you ran and any upgrade steps. Include a test that reproduces the problem.</p>
+      <h2>License</h2>
+      <p>Leaves, the journal and the board use the <a href="license.txt">MIT + No Capture License (MITNC-1.1)</a>. See Section 2 for exclusions. New applications include the framework notice in <code>LICENSE.leaves</code>. Keep this file with the generated code.</p>
+    </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.4.1</h2>
+      <p>The CLI includes the <a href="license.txt">MITNC-1.1 license</a> with new applications. The source archive and both examples include <a href="#contributing">contribution instructions</a>. The database schema stays the same.</p>
       <h2>0.4.0</h2>
       <p>New applications support chainable queries, batch loading, inline text formatting, recurring jobs, revision updates and explicit database checks. The optional HTTPS gateway adds roles, session notices and live pages. Both examples include service and backup tools.</p>
       <p>For 0.3 projects, generate a new app in a separate directory. Preserve the existing migration sequence and port custom handlers. Use a database copy and run <code>db:migrate</code> once to create the schedules, revision table and triggers. Run <code>db:verify</code> and compare records before switching. The old CLI cannot enable these features in an existing executable.</p>

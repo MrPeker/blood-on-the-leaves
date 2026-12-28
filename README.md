@@ -2,7 +2,7 @@
 
 Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite.
 
-[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.4.0](https://leaves.mrpeker.com/leaves-0.4.0.zip)
+[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.4.1](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.4.1/leaves-0.4.1.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
 
 ## Run a blog
 
@@ -51,7 +51,7 @@ Visit [the journal](http://127.0.0.1:3100/read). Start the board in a second ter
 | db/seeds.sql | SQL for `leaves db:seed` |
 | test | HTTP tests with an isolated database |
 
-See the [guides and HTTP reference](site/docs.html) for commands, examples and configuration. Run `make site` to build a source archive and serve the documentation at <http://127.0.0.1:8000>. The static site does not need a JavaScript build tool.
+See the [guides and HTTP reference](https://leaves.mrpeker.com/docs) for commands, examples and configuration. Run `make site` to serve the documentation at <http://127.0.0.1:8000>. The static site does not need a JavaScript build tool.
 
 ## Development
 
@@ -73,7 +73,15 @@ Run `make test-production` to build the examples, run the database checks, and t
 
 ## Publish the documentation
 
-The site contains static files only. For your own deployment, set your Worker name and domain in `cloudflare.config.ts`. Run `make dist` and check the contents of `site/`. From this repository, run `cf deploy site --dry-run` with the Cloudflare CLI. Review the domain before running `cf deploy site` with your account. The local application server is a separate executable.
+The site contains static files only. For your own deployment, set your Worker name and domain in `cloudflare.config.ts`. Keep source archives in `dist/`. Check the contents of `site/`. From this repository, run `cf deploy site --dry-run` with the Cloudflare CLI. Review the domain before running `cf deploy site` with your account. The local application server is a separate executable.
+
+## Contribute
+
+Start with the [contribution guide](CONTRIBUTING.md). Use [GitHub issues](https://github.com/MrPeker/blood-on-the-leaves/issues) for reproducible bugs and feature requests. Include the generator commands and a test that demonstrates the change.
+
+## License
+
+Leaves and the two examples use the [MIT + No Capture License, version 1.1](LICENSE). Section 2 defines the exclusions. New applications include the framework notice in `LICENSE.leaves`. Keep it with the generated code.
 
 ## Upgrading
 

@@ -1,0 +1,27 @@
+# Contribute to Blood on the Leaves
+
+Use [Getting started](https://leaves.mrpeker.com/docs#start) to build Leaves. Use Blood 0.0.26 and Python 3. The optional HTTPS gateway needs Go 1.26.12 and a C compiler.
+
+## Reproduce a problem
+
+Start with an empty directory. Record the generator commands, the request and the expected and actual results. Include the operating system and tool versions in a [bug report](https://github.com/MrPeker/blood-on-the-leaves/issues/new/choose). Use disposable sample data. Report security problems directly to the maintainer.
+
+## Find the file to change
+
+| Behavior | Source | Check |
+| --- | --- | --- |
+| Commands and file generation | `main.blood`, `scaffold.blood` | `make check` |
+| Models, HTML, HTTP, migrations and jobs | Root Blood templates | `make test` |
+| Journal and board | `examples/`, `tests/examples.py` | `make test-examples` |
+| HTTPS, access control and live updates | `gateway/`, `scripts/` | `make test-production` |
+| Guides and landing page | `site/` | `make site` |
+
+Edit the template when a change applies to every new application. Generate a fresh application to check the result. The CLI leaves existing applications unchanged. Add a regression test that runs the affected path.
+
+For a documentation change, check the links, guide search and code samples on a narrow and a wide screen. The site serves only static files. Keep archives in `dist/`. Run `make dist` and check the extracted files before a release.
+
+## Submit a change
+
+Create a branch from `main`. Keep the change focused. Include the checks you ran and any migration steps. Explain failures and missing checks. Do not include databases, credentials, backups or compiled binaries.
+
+Contribute only material you can share under [MITNC-1.1](LICENSE). Preserve applicable third-party notices. The CLI writes the framework notice to `LICENSE.leaves` in new applications. Keep the embedded notice in `license.blood` and the website copy in `site/license.txt` identical to `LICENSE`.

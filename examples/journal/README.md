@@ -29,3 +29,11 @@ Write `**bold**` text or enclose inline code in backticks. The feed loads commen
 The feed refreshes after committed record changes when served through the Leaves 0.4 gateway. Readers can view records. Editors can change all records. Run one gateway instance per application.
 
 Follow the [deployment guide](https://leaves.mrpeker.com/docs#deployment). Build the gateway from the framework repository. Build this app with `leaves build`. The service launcher and backup utility are in `scripts/`. Use the [recovery guide](https://leaves.mrpeker.com/docs#recovery) before upgrading.
+
+## Contribute
+
+See the [contribution guide](https://github.com/MrPeker/leaves-journal/blob/main/CONTRIBUTING.md) for the source templates and test commands. Report reproducible problems in [GitHub issues](https://github.com/MrPeker/leaves-journal/issues).
+
+## License
+
+The example uses the [MIT + No Capture License, version 1.1](https://leaves.mrpeker.com/license.txt). See Section 2 for exclusions.

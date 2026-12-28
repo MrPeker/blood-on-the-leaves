@@ -5,7 +5,6 @@ endif
 
 BLOOD ?= blood
 SOURCES := $(wildcard *.blood)
-ARCHIVE := site/leaves-0.4.0.zip
 
 .PHONY: all test check site dist test-examples test-production gateway
 all: leaves
@@ -31,10 +30,8 @@ test-production: leaves gateway
 	cd gateway && go vet ./...
 	python3 tests/examples.py --production
 
-dist: $(ARCHIVE)
-
-$(ARCHIVE): $(SOURCES) cloudflare.config.ts .gitignore README.md Makefile $(wildcard gateway/*.go gateway/go.mod gateway/go.sum scripts/*.py tests/*.py examples/*.sh examples/*/*.sql examples/*/*.md examples/*/*.css examples/*/*.in) scripts/package.py $(wildcard site/*.html site/*.js site/*.css site/*.webp)
+dist:
 	python3 scripts/package.py
 
-site: dist
+site:
 	python3 -m http.server 8000 --bind 127.0.0.1 --directory site
