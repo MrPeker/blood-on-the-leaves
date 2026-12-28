@@ -5,6 +5,7 @@ import sys
 import tempfile
 from http.client import HTTPConnection
 from pathlib import Path
+from urllib.parse import urlencode
 
 from integration import CLI, ENV, request, server
 
@@ -18,6 +19,155 @@ def page(port, path):
         return response.read().decode()
     finally:
         client.close()
+
+
+def nested_comments(port):
+    before = request(port, "GET", "/comments", 200)
+    post = {"title": "First light", "body": "At dawn"}
+    note = {"author": "Ela", "body": "One bird"}
+    revision = request(port, "GET", "/_leaves/revision", 200)
+    for invalid in (
+        None,
+        {},
+        [None],
+        [{"author": "missing"}],
+        [{**note, "body": " "}],
+        [{**note, "post_id": 1}],
+        [{**note, "extra": 1}],
+        [{**note, "id": 0}],
+        [{**note, "id": None}],
+        [{**note, "_destroy": True}],
+        [note] * 101,
+    ):
+        request(port, "POST", "/posts", 422, {**post, "comments_attributes": invalid})
+    request(
+        port,
+        "POST",
+        "/posts",
+        404,
+        {
+            **post,
+            "comments_attributes": [
+                note,
+                {"id": before[0]["id"], "body": "wrong parent"},
+            ],
+        },
+    )
+    assert request(port, "GET", "/_leaves/revision", 200) == revision
+    assert request(port, "GET", "/comments", 200) == before
+    assert request(port, "GET", "/posts?q=First%20light", 200) == []
+    created = request(
+        port, "POST", "/posts", 201, {**post, "comments_attributes": [note]}
+    )
+    path = f"/posts/{created['id']}"
+    comment = request(port, "GET", "/comments?q=One%20bird", 200)[0]
+    assert comment["post_id"] == created["id"]
+    edit = {"id": comment["id"], "body": "Two birds"}
+    for invalid in ({"_destroy": True}, {"post_id": 2}, {"_destroy": "true"}):
+        request(
+            port, "PATCH", path, 422, {"comments_attributes": [{**edit, **invalid}]}
+        )
+    request(port, "PUT", path, 200, {**post, "comments_attributes": [edit]})
+    assert request(port, "GET", f"/comments/{comment['id']}", 200) == {
+        **comment,
+        **edit,
+    }
+    assert "Two birds" in page(port, "/read")
+    return path
+
+
+def nested_form(port):
+    client = HTTPConnection("127.0.0.1", port, timeout=5)
+    headers = {
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Origin": f"http://127.0.0.1:{port}",
+        "Accept": "text/html",
+    }
+    data = {
+        "title": "Winter",
+        "body": "Notes",
+        "comments_attributes[0][author]": "Ana",
+        "comments_attributes[0][body]": "Cold",
+        "comments_attributes[4][author]": "<Sam>",
+        "comments_attributes[4][body]": " ",
+    }
+    try:
+        for extra in (
+            {},
+            {"comments_attributes[4][post_id]": "2"},
+            {"unlisted_attributes[0][text]": "omit"},
+        ):
+            client.request("POST", "/posts", urlencode({**data, **extra}), headers)
+            response = client.getresponse()
+            raw = response.read().decode()
+            assert response.status == 422 and "role='alert'" in raw
+            if not extra:
+                assert "Ana" in raw and "&lt;Sam&gt;" in raw and "<Sam>" not in raw
+            assert request(port, "GET", "/posts?q=Winter", 200) == []
+            data["comments_attributes[4][body]"] = "Ice"
+        client.request("POST", "/posts", urlencode(data), headers)
+        response = client.getresponse()
+        response.read()
+        assert response.status == 303
+        saved = request(port, "GET", response.getheader("Location"), 200)
+        assert [
+            row["body"]
+            for row in request(port, "GET", "/comments", 200)
+            if row["post_id"] == saved["id"]
+        ] == ["Cold", "Ice"]
+    finally:
+        client.close()
+
+
+def nested_tasks(port):
+    existing = request(port, "GET", "/tasks", 200)
+    task = {"title": "Plan", "done": False}
+    project = request(
+        port,
+        "POST",
+        "/projects",
+        201,
+        {
+            "name": "Next",
+            "tasks_attributes": [task, {**task, "title": "Review"}, {"_destroy": True}],
+        },
+    )
+    path = f"/projects/{project['id']}"
+    tasks = request(port, "GET", "/tasks", 200)
+    first, second = [t for t in tasks if t["project_id"] == project["id"]]
+    edit = {"id": first["id"], "done": True}
+    remove = {"id": second["id"], "_destroy": True}
+    rev = request(port, "GET", "/_leaves/revision", 200)
+    for code, last in (
+        (422, edit),
+        (422, {"title": "Missing flag"}),
+        (404, {"id": existing[0]["id"], "_destroy": True}),
+        (404, {"id": 99999999, "done": False}),
+    ):
+        request(
+            port,
+            "PATCH",
+            path,
+            code,
+            {"name": "Rejected", "tasks_attributes": [edit, remove, task, last]},
+        )
+        assert request(port, "GET", path, 200) == project
+        assert request(port, "GET", "/tasks", 200) == tasks
+        assert request(port, "GET", "/_leaves/revision", 200) == rev
+    request(
+        port,
+        "PATCH",
+        path,
+        200,
+        {
+            "name": "Final",
+            "tasks_attributes": [edit, remove, {"title": "Print", "done": True}],
+        },
+    )
+    request(port, "GET", f"/tasks/{second['id']}", 404)
+    assert request(port, "GET", f"/tasks/{first['id']}", 200) == {**first, **edit}
+    assert "Print" in page(port, "/board")
+    return project["id"]
 
 
 def verify(base, databases=None):
@@ -47,6 +197,13 @@ def verify(base, databases=None):
             port, "/read"
         )
 
+        post = nested_comments(port)
+        nested_form(port)
+    with server(base / "journal", **journal_options) as port:
+        assert request(port, "GET", post, 200)["title"] == "First light"
+        assert "Two birds" in page(port, "/read")
+        assert "&lt;Sam&gt;" in page(port, "/read")
+
     board = base / "board"
     with server(board, **options) as port:
         assert "Proofread" in page(port, "/board").split("<h3>Done")[0]
@@ -63,7 +220,14 @@ def verify(base, databases=None):
         assert "Empty" in sections[0] and "Proofread" not in sections[0]
         assert "Open (0)" in sections[0] and "Proofread" in sections[1]
         request(port, "DELETE", f"/projects/{empty['id']}", 204)
+        project_id = nested_tasks(port)
     with server(board, **options) as port:
+        assert request(port, "GET", f"/projects/{project_id}", 200)["name"] == "Final"
+        assert [
+            row["title"]
+            for row in request(port, "GET", "/tasks", 200)
+            if row["project_id"] == project_id
+        ] == ["Plan", "Print"]
         assert all(row["done"] for row in request(port, "GET", "/tasks", 200))
     if "LEAVES_DATABASE_URL" in options:
         print("Both PostgreSQL example applications passed")

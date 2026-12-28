@@ -247,7 +247,7 @@ priv fn parse_fields(specs: [str]) -> Vec<Field> fails { std.Malformed } {
 
 priv struct Code { schema: str, pg_schema: str, model: str, controller: str, view: str }
 
-priv fn render(name: str, fields: Vec<Field>) -> Code {
+priv fn render(name: str, fields: Vec<Field>, nested_writes: bool = false) -> Code {
     let members = ""
     let from_row = ""
     let from_input = ""
@@ -258,6 +258,7 @@ priv fn render(name: str, fields: Vec<Field>) -> Code {
     let associations = ""
     let form = ""
     let controls = ""
+    let widgets: Vec<str> = []
     let pairs = ""
     let keys: Vec<str> = []
     let columns: Vec<str> = []
@@ -282,6 +283,7 @@ priv fn render(name: str, fields: Vec<Field>) -> Code {
         if field.unique { definition.push(" UNIQUE") }
         if !field.parent.is_empty() {
             let parent = plural(field.parent)
+            if nested_writes { associations.push(CHILD_WRITER.replace("@ref", key)) }
             definition.push(" REFERENCES [$parent](id)")
             associations.push("pub fn preload_$key(parents: [app.resource_$parent.Record]) -> Map<i64, Vec<Record>> needs { sql.Db } fails { sql.Error } {\n    let ids: Vec<i64> = []\n    for row in parents { ids.push(row.id) }\n    sql.load_many<Record, i64>(\"$name\", \"$key\", ids.view_of(), |row: Record| -> i64 { row.$member })?\n}\n")
             associations.push("pub fn parent_$key(row: Record) -> app.resource_$parent.Record needs { sql.Db } fails { sql.Error } {\n    app.resource_$parent.find(row.$member)?\n}\n")
@@ -308,6 +310,7 @@ priv fn render(name: str, fields: Vec<Field>) -> Code {
         assignments.push("\\\"$key\\\" = ?")
         params.push("?")
         form.push("        $member: app.read_$kind(pairs, \"$key\")?,\n")
+        widgets.push("(\"$key\", \"${field.widget}\")")
         controls.push("    body.push(app.control(\"$key\", \"${field.widget}\", pairs))\n")
         pairs.push("        (\"$key\", std.text.show(row.$member)),\n")
     }
@@ -331,7 +334,15 @@ priv fn render(name: str, fields: Vec<Field>) -> Code {
         pg_schema: "CREATE TABLE \"$name\" (id BIGSERIAL PRIMARY KEY, ${std.text.join(pg_schema, ", ")})",
         schema: "CREATE TABLE [$name] (id INTEGER PRIMARY KEY AUTOINCREMENT, ${std.text.join(schema, ", ")})",
         model: "${model.trim()}\n",
-        controller: CONTROLLER.replace("@name", name).replace("@form", form),
-        view: VIEW.replace("@rich", std.text.join(rich, ", ")).replace("@name", name).replace("@controls", controls).replace("@pairs", pairs),
+        controller: CONTROLLER.replace("@parent_write", if nested_writes { PARENT_WRITE } else { "" })
+            .replace("@submit", if nested_writes { "persist(id, .Full { input }, app.form_collections(\"@name\", pairs)?)?" } else { "if id > 0 { update(id, input)? } else { create(input)? }" })
+            .replace("@invalid", if nested_writes { "        http.Answered { .. } => return editor(id, pairs, \"Check the related records.\"),\n" } else { "" })
+            .replace("@collections", if nested_writes { "    let groups = app.collections(req, \"@name\", [@keys])?\n" } else { "" })
+            .replace("@partial", if nested_writes { "persist(id, .Partial { changes }, groups)?" } else { "patch(id, changes)?" })
+            .replace("@full", if nested_writes { "persist(id, .Full { input }, groups)?" } else { "if id > 0 { update(id, input)? } else { create(input)? }" })
+            .replace("@name", name).replace("@form", form).replace("@keys", std.text.join(keys, ", ")),
+        view: VIEW.replace("@form_fields", if nested_writes { "pub fn form_fields() -> Vec<(str, str)> { [${std.text.join(widgets, ", ")}] }\n\n" } else { "" })
+            .replace("@nested_forms", if nested_writes { "    body.push(app.nested_forms(\"@name\", pairs))\n" } else { "" })
+            .replace("@rich", std.text.join(rich, ", ")).replace("@name", name).replace("@controls", controls).replace("@pairs", pairs),
     }
 }

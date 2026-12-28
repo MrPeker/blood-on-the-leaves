@@ -2,7 +2,7 @@
 
 Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite by default. You can generate a PostgreSQL application for development and testing.
 
-[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.5.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.5.0/leaves-0.5.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
+[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.6.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.6.0/leaves-0.6.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
 
 ## Run a blog
 
@@ -21,6 +21,27 @@ leaves server
 ```
 
 Open <http://127.0.0.1:3000/posts> and create a post. Run `curl http://127.0.0.1:3000/posts` in another terminal to see the same data. Stop the server with Ctrl+C. Restart after editing source files. Commit the generated package.lock file with your app.
+
+## Save related records
+
+Stop the blog server. Run these commands in the blog directory.
+
+```sh
+leaves g nested Post Comment
+leaves server
+```
+
+Open [the post form](http://127.0.0.1:3000/posts/new). Enter a title and body. Select **Add comment** for each new comment. Save the form. Check [the comments](http://127.0.0.1:3000/comments) for the new post ID.
+
+The same operation accepts JSON. A validation error rolls back the post and all comments.
+
+```sh
+curl http://127.0.0.1:3000/posts \
+  -H 'Content-Type: application/json' \
+  -d '{"title":"The lake","body":"A clear morning","comments_attributes":[{"body":"I saw a heron."}]}'
+```
+
+See [Nested writes](https://leaves.mrpeker.com/docs#nested) for updates, deletion controls and limits.
 
 ## Use PostgreSQL in development
 
@@ -60,6 +81,7 @@ Visit [the journal](http://127.0.0.1:3100/read). Start the board in a second ter
 | app/views | Layout, forms and record pages |
 | app/assets/stylesheets | CSS embedded at a content-based URL by the CLI |
 | app/jobs | Persistent queue and job handlers |
+| config/nested.blood | Associations enabled for form and JSON writes |
 | config/custom.blood | Custom routes and their handlers, including the database health check |
 | config/routes.blood | Generated route, job and migration index. Keep it unchanged. |
 | db/migrate | Ordered schema changes. Keep applied versions unchanged. |
@@ -77,7 +99,7 @@ See the [guides and HTTP reference](https://leaves.mrpeker.com/docs) for command
 - `make dist` rebuilds the downloadable source archive from the project. No local databases, executables or credentials are packaged.
 - Run `leaves test` and `leaves build` inside a generated application. The executable is named `app-server`.
 
-The CLI renders application files from the templates in models.blood, controllers.blood, views.blood, jobs.blood, services.blood, delivery.blood and server.blood. The original 0.1 generator remains available to existing projects through `leaves generate RESOURCE FIELD:TYPE ...`. Back up existing data before migrating manually. New applications reject blank text fields.
+The CLI renders application files from the templates in models.blood, nested.blood, controllers.blood, views.blood, jobs.blood, services.blood, delivery.blood and server.blood. The original 0.1 generator remains available to existing projects through `leaves generate RESOURCE FIELD:TYPE ...`. Back up existing data before migrating manually. New applications reject blank text fields.
 
 ## Run behind HTTPS
 
@@ -101,7 +123,7 @@ Leaves and the two examples use the [MIT + No Capture License, version 1.1](LICE
 
 ## Upgrading
 
-Install 0.5 in a new directory. The CLI does not rewrite earlier application templates. Back up the database and port custom changes. Rehearse migrations on a copy. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for queued jobs.
+Install 0.6 in a new directory. The CLI does not rewrite earlier application templates. Back up the database and port custom changes. Rehearse migrations on a copy. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for queued jobs.
 
 ## Scope and limits
 
@@ -111,7 +133,7 @@ The design draws on the [Rails guides](https://guides.rubyonrails.org/). Leaves 
 
 | Area | Available now | Remaining work |
 | --- | --- | --- |
-| Models | Typed CRUD, filters, association preloading, transactional save and destroy callbacks, search, ordering, pagination and constraints | Nested writes, polymorphic associations, after-commit callbacks, multiple database connections per app |
+| Models | Typed CRUD, filters, association preloading, nested collection writes, transactional save and destroy callbacks, search, ordering, pagination and constraints | One-to-one and polymorphic associations, after-commit callbacks, multiple database connections per app |
 | Controllers and views | Resource routes, standalone pages, HTML forms, JSON, PATCH, custom routes, local sessions, origin checks, session notices | Routing DSL, full localization, hot reload |
 | Operations | SQLite and development PostgreSQL migrations, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery and a service launcher | Multi-node orchestration, monitoring, disaster recovery drills at scale |
 | Other Rails components | Shared layout, fingerprinted CSS, binary attachments, outgoing mail queue, sendmail adapter, cache, inline formatting, WebSocket revisions and reader/editor roles | General asset pipeline, inbound mail, visual editor, subscription channels, account recovery, per-record permissions |

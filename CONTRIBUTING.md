@@ -12,6 +12,7 @@ Start with an empty directory. Record the generator commands, the request and th
 | --- | --- | --- |
 | Commands and file generation | `main.blood`, `scaffold.blood` | `make check` |
 | Models, HTML, HTTP, migrations and jobs | Root Blood templates | `make test` |
+| Nested writes | `nested.blood`, `models.blood`, `controllers.blood`, `views.blood`, `live.blood` | `make test-examples` |
 | PostgreSQL, including both examples | Database templates and `tests/postgres.py` | `make test-postgres` |
 | Journal and board | `examples/`, `tests/examples.py` | `make test-examples` |
 | HTTPS, access control and live updates | `gateway/`, `scripts/` | `make test-production` |

@@ -30,6 +30,38 @@ priv fn prepare_live() needs { sql.Db } fails { sql.Error } {
 }
 
 priv const CLIENT: str = r#"
+for (const section of document.querySelectorAll('[data-collection]')) {
+  const add = section.querySelector('[data-add]');
+  const template = section.querySelector('template');
+  const form = add.form;
+  const refresh = () => {
+    const full = form.querySelectorAll('[data-collection] fieldset').length >= 100;
+    form.querySelectorAll('[data-add]').forEach(button => button.disabled = full);
+  };
+  add.hidden = false;
+  refresh();
+  section.addEventListener('click', event => {
+    if (event.target.matches('[data-remove]')) {
+      event.target.closest('fieldset').remove();
+      refresh();
+      add.focus();
+    } else if (event.target === add) {
+      const fields = document.importNode(template.content, true);
+      let index = 0;
+      while (section.querySelector('[name*="[' + index + ']"]')) index++;
+      for (const field of fields.querySelectorAll('[name],[id],[aria-describedby]')) {
+        for (const attr of ['name', 'id', 'aria-describedby']) {
+          if (field.hasAttribute(attr)) field.setAttribute(attr, field.getAttribute(attr).replace('[__index__]', '[' + index + ']'));
+        }
+      }
+      const first = fields.querySelector('input:not([type=hidden]),textarea,select,button');
+      section.insertBefore(fields, template);
+      refresh();
+      first.focus();
+    }
+  });
+}
+
 if (location.protocol === 'https:') {
   const nav = document.querySelector('nav');
   const tr = navigator.language.startsWith('tr');

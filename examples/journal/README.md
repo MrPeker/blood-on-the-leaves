@@ -22,6 +22,20 @@ Edit `app/controllers/read_page.blood` to change the feed. The comments model ha
 
 Use local test data only in development. The server listens on loopback. The default configuration lets any local client change data.
 
+## Publish a post and comments together
+
+Select **Write an entry**. Enter a title and body. Select **Add comment** for each comment. Enter the author and text. Save, then return to the journal.
+
+The same operation accepts JSON.
+
+```sh
+curl http://127.0.0.1:3000/posts \
+  -H 'Content-Type: application/json' \
+  -d '{"title":"At dawn","body":"A quiet lake","comments_attributes":[{"author":"Ela","body":"Two birds"}]}'
+```
+
+The journal enables `leaves g nested Post Comment`. The JSON API can edit comments through their post. It rejects nested deletions. See [Nested writes](https://leaves.mrpeker.com/docs#nested) for the request format.
+
 ## PostgreSQL development
 
 Generate a separate copy from the framework checkout with `sh examples/build.sh journal ../journal-pg --database=postgresql`. Set `LEAVES_DATABASE_URL` to a new database before seeding. See the [PostgreSQL guide](https://leaves.mrpeker.com/docs#postgresql).
@@ -32,7 +46,7 @@ The following instructions apply to SQLite builds.
 
 Write `**bold**` text or enclose inline code in backticks. The feed loads comments for the displayed posts in one query.
 
-The feed refreshes after committed record changes when served through the Leaves 0.5 gateway. Readers can view records. Editors can change all records. Run one gateway instance per application.
+The feed refreshes after committed record changes when served through the Leaves 0.6 gateway. Readers can view records. Editors can change all records. Run one gateway instance per application.
 
 Follow the [deployment guide](https://leaves.mrpeker.com/docs#deployment). Build the gateway from the framework repository. Build this app with `leaves build`. The service launcher and backup utility are in `scripts/`. Use the [recovery guide](https://leaves.mrpeker.com/docs#recovery) before upgrading.
 

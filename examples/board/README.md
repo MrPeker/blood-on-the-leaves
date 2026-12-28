@@ -23,6 +23,20 @@ Refresh the board. Edit `app/controllers/board_page.blood` to change the columns
 
 Use local test data only in development. The server listens on loopback. The default configuration lets any local client change data.
 
+## Create a project with tasks
+
+Select **New project** on the board. Enter a project name. Select **Add task** for each task. Use **Remove** to discard an unsaved task. Select **Save** and return to the board.
+
+To do the same in a second terminal, run this command.
+
+```sh
+curl http://127.0.0.1:3000/projects \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"Next issue","tasks_attributes":[{"title":"Write","done":false},{"title":"Edit","done":false}]}'
+```
+
+The board enables `leaves g nested Project Task --allow-destroy`. The JSON API can update and delete tasks that belong to the selected project. See [Nested writes](https://leaves.mrpeker.com/docs#nested) for the request format.
+
 ## PostgreSQL development
 
 Generate a separate copy from the framework checkout with `sh examples/build.sh board ../board-pg --database=postgresql`. Set `LEAVES_DATABASE_URL` to a new database before seeding. See the [PostgreSQL guide](https://leaves.mrpeker.com/docs#postgresql).
@@ -33,7 +47,7 @@ The following instructions apply to SQLite builds.
 
 The board fetches projects and tasks in two queries. Each column lists tasks in title order. The open count changes when you move tasks.
 
-The board refreshes after committed record changes when served through the Leaves 0.5 gateway. Readers can view records. Editors can change all records. Run one gateway instance per application.
+The board refreshes after committed record changes when served through the Leaves 0.6 gateway. Readers can view records. Editors can change all records. Run one gateway instance per application.
 
 Follow the [deployment guide](https://leaves.mrpeker.com/docs#deployment). Build the gateway from the framework repository. Build this app with `leaves build`. The service launcher and backup utility are in `scripts/`. Use the [recovery guide](https://leaves.mrpeker.com/docs#recovery) before upgrading.
 

@@ -180,6 +180,15 @@ def exercise(directory, **options):
         request(port, "POST", "/posts", 422, {"title": "missing fields"})
         request(port, "POST", "/posts", 422, {**post, "views": "bad"})
         assert request(port, "GET", "/posts", 200) == []
+        # Unregistered collections cannot silently lose child data or create a parent.
+        request(
+            port,
+            "POST",
+            "/posts",
+            422,
+            {**post, "replies_attributes": [{"body": "disabled"}]},
+        )
+        assert request(port, "GET", "/posts", 200) == []
         revision = request(port, "GET", "/_leaves/revision", 200)
         created = request(port, "POST", "/posts", 201, post)
         assert request(port, "GET", "/_leaves/revision", 200) == revision + 1
@@ -210,6 +219,8 @@ def exercise(directory, **options):
         assert updated == {"id": 1, **post}
         request(port, "PUT", "/posts/1", 422, {})
         request(port, "PUT", "/posts/9", 404, post)
+        request(port, "PATCH", "/posts/1", 422, {"views": 1, "replies_attributes": []})
+        assert request(port, "GET", "/posts/1", 200) == updated
         request(port, "GET", "/posts/9223372036854775808", 404)
         request(port, "PATCH", "/posts", 405, post)
         request(port, "PATCH", "/posts/1", 422, {"title": " "})

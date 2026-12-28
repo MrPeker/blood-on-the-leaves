@@ -62,3 +62,28 @@ test "a file collision preserves the existing project" {
         assert std.sys.Fs.read_text("config/routes.blood")? == routes([], [], [], [])
     }
 }
+
+test "nested collections require a real reference and explicit deletion policy" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null } {
+        for dir in ["app/controllers", "app/models", "app/views", "app/jobs", "config", "db/migrate", "test"] {
+            std.sys.Fs.make_dir_all(dir)?
+        }
+        std.sys.write_text("app/nested.blood", NESTED)?
+        std.sys.write_text("config/nested.blood", NESTED_CONFIG)?
+        std.sys.write_text("config/routes.blood", routes([], [], [], []))?
+        assert scaffold(["g", "scaffold", "BlogPost", "title:string"])? == 0
+        assert scaffold(["g", "scaffold", "Reply", "blog_post:references", "body:text"])? == 0
+        assert scaffold(["g", "scaffold", "Tag", "blog_post:references", "name:string"])? == 0
+        assert scaffold(["g", "scaffold", "Note", "blog_post_id:integer"])? == 0
+        assert nested(["g", "nested", "BlogPost", "Note"])? == 1
+        assert nested(["g", "nested", "BlogPost", "Missing"])? == 1
+        assert std.sys.Fs.read_text("config/nested.blood")? == NESTED_CONFIG
+        assert nested(["g", "nested", "BlogPost", "Reply"])? == 0
+        assert nested(["g", "nested", "BlogPost", "Tag", "--allow-destroy"])? == 0
+        let config = std.sys.Fs.read_text("config/nested.blood")?
+        assert config.contains("resource_replies.write_blog_post_id(id, group, false)")
+        assert config.contains("resource_tags.write_blog_post_id(id, group, true)")
+        assert nested(["g", "nested", "BlogPost", "Reply", "--allow-destroy"])? == 1
+        assert std.sys.Fs.read_text("config/nested.blood")? == config
+    }
+}

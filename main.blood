@@ -1,9 +1,10 @@
 namespace leaves
 
-priv const USAGE: str = r#"Blood on the Leaves 0.5.0
+priv const USAGE: str = r#"Blood on the Leaves 0.6.0
   leaves new DIRECTORY [--database=postgresql]
   leaves generate scaffold Post title:string body:text published:boolean
   leaves generate model Comment post:references body:text
+  leaves generate nested Post Comment [--allow-destroy]
   leaves generate controller About
   leaves generate job NAME 'SQL_WITH_ONE_PARAMETER'
   leaves jobs:every NAME PAYLOAD INTERVAL_SECONDS | jobs:cancel NAME
@@ -36,6 +37,8 @@ priv fn create(dir: str, pg: bool) needs { std.sys.Fs } fails { std.sys.IoError,
     std.sys.write_text("$dir/app/jobs/queue.blood", JOBS)?
     std.sys.write_text("$dir/app/sessions.blood", SESSIONS)?
     std.sys.write_text("$dir/app/live.blood", LIVE)?
+    std.sys.write_text("$dir/app/nested.blood", "$NESTED$NESTED_FORMS")?
+    std.sys.write_text("$dir/config/nested.blood", NESTED_CONFIG)?
     std.sys.write_text("$dir/app/attachments.blood", ATTACHMENTS)?
     std.sys.write_text("$dir/app/delivery.blood", DELIVERY)?
     std.sys.write_text("$dir/config/custom.blood", CUSTOM)?
@@ -89,7 +92,7 @@ priv fn execute(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
     }
     let action = args[0]
     if action == "--version" || action == "-v" {
-        std.sys.Stdio.write_out("Leaves 0.5.0\n")?
+        std.sys.Stdio.write_out("Leaves 0.6.0\n")?
         return 0
     }
     if action == "new" && (args.len() == 2 || (args.len() == 3 && args[2] == "--database=postgresql")) {
@@ -109,6 +112,7 @@ priv fn execute(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
         return 1
     }
     if (action == "generate" || action == "g") && args.len() >= 3 {
+        if args[1] == "nested" && args.len() >= 4 && !args[2].contains(":") { return nested(args)? }
         return scaffold(args)?
     }
     if action == "dbconsole" && args.len() == 1 {

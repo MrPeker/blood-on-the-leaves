@@ -1,6 +1,6 @@
 namespace leaves
 
-priv const STYLESHEET: str = r#"*{box-sizing:border-box}body{font:17px/1.55 system-ui;color:#181817;margin:auto;padding:6vh 6vw;max-width:1040px}a{color:#ae160f;text-underline-offset:4px}nav,header,footer{display:flex;justify-content:space-between;gap:18px;align-items:center;flex-wrap:wrap}nav{padding-bottom:20px;border-bottom:1px solid #ddd}nav a{font-weight:700;text-decoration:none}h1{font:normal clamp(38px,6vw,72px)/1.1 Georgia;letter-spacing:-.04em;margin:32px 0}button,.button{border:0;border-radius:6px;background:#181817;color:white;padding:11px 18px;text-decoration:none;font:inherit;cursor:pointer}button.danger{color:#ae160f;background:#fff3f2}input,select,textarea{display:block;border:1px solid #bbb;border-radius:5px;padding:10px;width:100%;font:inherit;margin:6px 0 20px}textarea{min-height:140px}label,dt{display:block;text-transform:capitalize;font-weight:600}article,dt{border-top:1px solid #ddd;padding:18px 0 4px}article{display:flex;gap:18px;padding-bottom:18px}dd{white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 20px}article span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}[role=alert]{color:#ae160f}footer{margin:26px 0}"#
+priv const STYLESHEET: str = r#"*{box-sizing:border-box}body{font:17px/1.55 system-ui;color:#181817;margin:auto;padding:6vh 6vw;max-width:1040px}a{color:#ae160f;text-underline-offset:4px}nav,header,footer{display:flex;justify-content:space-between;gap:18px;align-items:center;flex-wrap:wrap}nav{padding-bottom:20px;border-bottom:1px solid #ddd}nav a{font-weight:700;text-decoration:none}h1{font:normal clamp(38px,6vw,72px)/1.1 Georgia;letter-spacing:-.04em;margin:32px 0}button,.button{border:0;border-radius:6px;background:#181817;color:white;padding:11px 18px;text-decoration:none;font:inherit;cursor:pointer}button.danger{color:#ae160f;background:#fff3f2}input,select,textarea{display:block;border:1px solid #bbb;border-radius:5px;padding:10px;width:100%;font:inherit;margin:6px 0 20px}textarea{min-height:140px}label,dt{display:block;text-transform:capitalize;font-weight:600}article,dt{border-top:1px solid #ddd;padding:18px 0 4px}article{display:flex;gap:18px;padding-bottom:18px}dd{white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 20px}article span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}[role=alert]{color:#ae160f}[data-collection]{margin:20px 0}fieldset{min-inline-size:0;border:1px solid #bbb;border-radius:6px;padding:16px;margin:16px 0}legend{font-weight:600}footer{margin:26px 0}"#
 
 
 priv const LAYOUT: str = r###"namespace app
@@ -46,21 +46,22 @@ priv fn error_page(status: u16) -> http.Response {
     layout(status, message, "<h1>$message</h1>")
 }
 
-pub fn control(key: str, kind: str, pairs: [(str, str)]) -> str {
+pub fn control(key: str, kind: str, pairs: [(str, str)], prefix: str = "") -> str {
+    let name = if prefix.is_empty() { key.clone() } else { "${prefix}[$key]" }
     let raw = http.Form.get_cloned(pairs, key) ?? ""
     let value = html.escape_attr(raw)
     let label = key.replace("_", " ")
     let field = match kind {
         "boolean" => {
             let selected = if raw == "true" { " selected" } else { "" }
-            "<select name='$key'><option value='false'>No</option><option value='true'$selected>Yes</option></select>"
+            "<select name='$name'><option value='false'>No</option><option value='true'$selected>Yes</option></select>"
         },
-        "rich_text" => "<textarea required name='$key' aria-describedby='hint-$key'>${html.escape_text(raw)}</textarea><small id='hint-$key'>Use **bold** or `code`.</small>",
-        "text" => "<textarea required name='$key'>${html.escape_text(raw)}</textarea>",
-        "string" => "<input required name='$key' value='$value'>",
+        "rich_text" => "<textarea required name='$name' aria-describedby='hint-$name'>${html.escape_text(raw)}</textarea><small id='hint-$name'>Use **bold** or `code`.</small>",
+        "text" => "<textarea required name='$name'>${html.escape_text(raw)}</textarea>",
+        "string" => "<input required name='$name' value='$value'>",
         _ => {
             let step = if kind == "float" { "any" } else { "1" }
-            "<input required name='$key' type='number' step='$step' value='$value'>"
+            "<input required name='$name' type='number' step='$step' value='$value'>"
         },
     }
     "<label>$label$field</label>"
@@ -69,7 +70,7 @@ pub fn control(key: str, kind: str, pairs: [(str, str)]) -> str {
 
 priv const VIEW: str = r###"namespace app.resource_@name
 
-priv fn rich_fields() -> Vec<str> { [@rich] }
+@form_fieldspriv fn rich_fields() -> Vec<str> { [@rich] }
 
 priv fn attributes(row: Record) -> Vec<(str, str)> {
     [
@@ -104,7 +105,7 @@ priv fn editor(id: i64, pairs: [(str, str)], message: str) -> http.Response {
     let body = "<h1>$title</h1><form method='post' action='$path'>"
     if id > 0 { body.push("<input type='hidden' name='_method' value='patch'>") }
     if !message.is_empty() { body.push("<p role='alert'>${html.escape_text(message)}</p>") }
-@controls    body.push("<footer><button>Save</button><a href='$path'>Cancel</a></footer></form>")
+@controls@nested_forms    body.push("<footer><button>Save</button><a href='$path'>Cancel</a></footer></form>")
     app.layout(if message.is_empty() { 200 } else { 422 }, title, body)
 }
 "###

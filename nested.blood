@@ -1,0 +1,267 @@
+namespace leaves
+
+priv const NESTED_CONFIG: str = r###"namespace app
+
+// Register collections with leaves g nested Parent Child.
+priv fn relations(parent: str) -> Vec<Relation> {
+    let forms: Vec<Relation> = []
+    return forms
+}
+
+pub fn write_children(parent: str, id: i64, groups: [Collection]) needs { sql.Db } fails { sql.Error, http.Answered } {
+    for group in groups {
+        match "$parent.${group.name}" {
+            _ => fail reject(422),
+        }
+    }
+}
+"###
+
+priv fn nested(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let destroy = args.len() == 5 && args[4] == "--allow-destroy"
+    if args.len() != 4 && !destroy { fail std.Malformed { at: 0 } }
+    let base = snake(args[2])
+    let child_base = snake(args[3])
+    if !identifier(base) || !identifier(child_base) { fail std.Malformed { at: 0 } }
+    let parent = plural(base)
+    let child = plural(child_base)
+    let key = "${base}_id"
+    let path = "config/nested.blood"
+    let resources = files("app/controllers", "_controller.blood")?
+    if !resources.contains(parent) || !resources.contains(child) || !std.sys.Fs.exists(path)? || !std.sys.Fs.exists("app/nested.blood")? {
+        std.sys.Stdio.eprintln("Generate both scaffolds in an application with nested write support.")
+        return 1
+    }
+    let model = std.sys.Fs.read_text("app/models/$child.blood")?
+    let label = "$parent.${child}_attributes"
+    let config = std.sys.Fs.read_text(path)?
+    let marker = "            _ => fail reject(422),"
+    if !model.contains("pub fn write_$key(") || !model.contains("app.resource_$parent.find(row.r#$key)") {
+        std.sys.Stdio.eprintln("The child scaffold needs a ${base}:references field.")
+        return 1
+    }
+    let form_marker = "    return forms"
+    if config.split(form_marker).len() != 2 || config.split(marker).len() != 2 || config.contains("\"$label\"") || std.sys.Fs.read_text("app/models/$parent.blood")?.contains("pub r#${child}_attributes:") {
+        std.sys.Stdio.eprintln("Cannot register $label. Check the parent fields and config/nested.blood.")
+        return 1
+    }
+    let rule = "            \"$label\" => resource_$child.write_$key(id, group, $destroy)?,\n"
+    let form = "    if parent == \"$parent\" { forms.push(Relation { name: \"${child}_attributes\", label: \"$child_base\", owner: \"$key\", fields: resource_$child.form_fields() }) }\n"
+    std.sys.Fs.write_atomic(path, config.replace(marker, "$rule$marker").replace(form_marker, "$form$form_marker"))?
+    std.sys.Stdio.eprintln("Registered $label in $path")
+    0
+}
+
+priv const NESTED: str = r###"namespace app
+
+pub struct Collection {
+    pub name: str,
+    pub items: Vec<std.json.Value>,
+}
+
+pub fn collections(req: http.Request, parent: str, fields: Vec<str>) -> Vec<Collection> fails { http.Answered } {
+    let root = req.json<std.json.Value>()?
+    let .Object { keys, values } = root else { fail reject(422) }
+    let groups: Vec<Collection> = []
+    let seen: Vec<str> = []
+    let total: u64 = 0
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        if !key.ends_with("_attributes") || fields.contains(key) { continue }
+        let allowed = false
+        for rel in relations(parent) {
+            if rel.name == key { allowed = true }
+        }
+        if !allowed || seen.contains(key) || seen.len() >= 100 { fail reject(422) }
+        seen.push(key.clone())
+        let .List { items } = values.get(i) else { fail reject(422) }
+        total += items.len()
+        if total > 100 { fail reject(422) }
+        let rows: Vec<std.json.Value> = []
+        for j in 0..items.len() { rows.push(items.get(j).clone()) }
+        groups.push(Collection { name: key.clone(), items: move rows })
+    }
+    groups
+}
+
+pub struct Child {
+    pub id: i64,
+    pub destroy: bool,
+    pub data: str,
+}
+
+pub fn child(item: std.json.Value, fields: Vec<str>, owner: str, parent: i64, allow_destroy: bool) -> Child fails { http.Answered } {
+    let .Object { keys, values } = item.clone() else { fail reject(422) }
+    let id: i64 = 0
+    let destroy = false
+    let seen: Vec<str> = []
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        if seen.contains(key) || key == owner { fail reject(422) }
+        seen.push(key.clone())
+        match key {
+            "id" => {
+                id = values.get(i).as_i64() ?? fail reject(422)
+                if id <= 0 { fail reject(422) }
+            },
+            "_destroy" => {
+                let .Bool { value } = values.get(i) else { fail reject(422) }
+                destroy = value
+                if destroy && !allow_destroy { fail reject(422) }
+            },
+            _ => if !fields.contains(key) { fail reject(422) },
+        }
+    }
+    if id == 0 {
+        keys.push(owner.clone())
+        values.push(.Number { value: std.json.Number { text: "$parent" } })
+    }
+    let data: std.json.Value = .Object { keys: move keys, values: move values }
+    Child { id, destroy, data: std.json.encode(data) }
+}
+"###
+
+priv const CHILD_WRITER: str = r###"pub fn write_@ref(parent: i64, group: app.Collection, allow_destroy: bool) needs { sql.Db } fails { sql.Error, http.Answered } {
+    let seen: Vec<i64> = []
+    for item in group.items {
+        let edit = app.child(item, [@keys], "@ref", parent, allow_destroy)?
+        if edit.id == 0 {
+            if edit.destroy { continue }
+            let input = std.json.decode<Input>(edit.data) ?? fail app.reject(422)
+            if !valid(input) { fail app.reject(422) }
+            let _ = create(input)?
+        } else {
+            if seen.contains(edit.id) { fail app.reject(422) }
+            seen.push(edit.id)
+            if locked(edit.id)?.r#@ref != parent { fail .NotFound }
+            if edit.destroy {
+                destroy(edit.id)?
+            } else {
+                let changes = std.json.decode<Patch>(edit.data) ?? fail app.reject(422)
+                if !valid_patch(changes) { fail app.reject(422) }
+                let _ = patch(edit.id, changes)?
+            }
+        }
+    }
+}
+"###
+
+priv const PARENT_WRITE: str = r###"priv enum Submission { Full { input: Input }, Partial { changes: Patch } }
+
+priv fn persist(id: i64, submission: Submission, groups: Vec<app.Collection>) -> Record needs { sql.Db } fails { sql.Error, http.Answered } {
+    sql.tx_write(|mut tx: sql.Tx| -> Record {
+        provide { sql.InTx(tx.id()) } {
+            let saved = match submission {
+                .Full { input } => save(id, input)?,
+                .Partial { changes } => change(id, changes)?,
+            }
+            app.write_children("@name", saved.id, groups.view_of())?
+            saved
+        }
+    })?
+}
+"###
+
+priv const NESTED_FORMS: str = r###"
+priv struct Relation {
+    name: str,
+    label: str,
+    owner: str,
+    fields: Vec<(str, str)>,
+}
+
+priv struct FormRow {
+    index: str,
+    pairs: Vec<(str, str)>,
+}
+
+// Accept only registered collections and new child fields on the form path.
+priv fn form_rows(rel: Relation, pairs: [(str, str)]) -> Vec<FormRow> fails { http.Answered } {
+    let rows: Vec<FormRow> = []
+    for pair in pairs {
+        if !pair.0.starts_with("${rel.name}[") { continue }
+        let parts = pair.0.split("[")
+        if parts.len() != 3 || !parts[1].ends_with("]") || !parts[2].ends_with("]") { fail reject(422) }
+        let index = parts[1][0..parts[1].len()-1]
+        if index.len() > 6 || index.is_empty() { fail reject(422) }
+        for c in index.chars() {
+            if c < '0' || c > '9' { fail reject(422) }
+        }
+        let key = parts[2][0..parts[2].len()-1]
+        let known = key == "_new"
+        for field in rel.fields {
+            if field.0 == key && key != rel.owner { known = true }
+        }
+        if !known { fail reject(422) }
+        let pos: u64 = 0
+        while pos < rows.len() && rows[pos].index != index { pos += 1 }
+        if pos == rows.len() {
+            if pos >= 100 { fail reject(422) }
+            rows.push(FormRow { index: index.clone(), pairs: [] })
+        }
+        if http.Form.get_cloned(rows[pos].pairs, key).is_some() { fail reject(422) }
+        rows[pos].pairs.push((key.clone(), pair.1.clone()))
+    }
+    rows
+}
+
+pub fn form_collections(parent: str, pairs: [(str, str)]) -> Vec<Collection> fails { http.Answered } {
+    let forms = relations(parent)
+    for pair in pairs {
+        if !pair.0.contains("_attributes[") { continue }
+        let known = false
+        for rel in forms {
+            if pair.0.starts_with("${rel.name}[") { known = true }
+        }
+        if !known { fail reject(422) }
+    }
+    let groups: Vec<Collection> = []
+    let total: u64 = 0
+    for rel in forms {
+        let items: Vec<std.json.Value> = []
+        for row in form_rows(rel, pairs)? {
+            total += 1
+            if total > 100 { fail reject(422) }
+            let fields: Vec<str> = []
+            for field in rel.fields {
+                let key = field.0
+                if key == rel.owner { continue }
+                let value = match field.1 {
+                    "boolean" => std.json.encode(read_bool(row.pairs, key)?),
+                    "integer" | "references" => std.json.encode(read_i64(row.pairs, key)?),
+                    "float" => std.json.encode(read_f64(row.pairs, key)?),
+                    _ => std.json.encode(read_str(row.pairs, key)?),
+                }
+                fields.push("\"$key\":$value")
+            }
+            let data = "{${std.text.join(fields, ",")}}"
+            items.push(std.json.decode<std.json.Value>(data) ?? fail reject(422))
+        }
+        if !items.is_empty() { groups.push(Collection { name: rel.name.clone(), items: move items }) }
+    }
+    groups
+}
+
+priv fn child_fields(rel: Relation, index: str, pairs: [(str, str)]) -> str {
+    let prefix = "${rel.name}[$index]"
+    let out = "<fieldset><legend>New ${rel.label.replace("_", " ")}</legend><input type='hidden' name='${prefix}[_new]' value='1'>"
+    for field in rel.fields {
+        if field.0 != rel.owner { out.push(control(field.0, field.1, pairs, prefix)) }
+    }
+    out.push("<button type='button' class='danger' data-remove>Remove</button></fieldset>")
+    out
+}
+
+pub fn nested_forms(parent: str, pairs: [(str, str)]) -> str {
+    let out = ""
+    for rel in relations(parent) {
+        out.push("<div data-collection>")
+        for row in form_rows(rel, pairs) ?? [] {
+            out.push(child_fields(rel, row.index, row.pairs))
+        }
+        out.push("<template>${child_fields(rel, "__index__", [])}</template>")
+        out.push("<button type='button' data-add hidden>Add ${rel.label.replace("_", " ")}</button></div>")
+    }
+    out
+}
+"###

@@ -129,7 +129,7 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
                 return 1
             }
         }
-        let code = render(name, fields)
+        let code = render(name, fields, mode != "model" && std.sys.Fs.exists("app/nested.blood")?)
         let modern = std.sys.Fs.exists("app/live.blood")?
         if !modern && mode != "model" {
             for field in fields {

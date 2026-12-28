@@ -167,7 +167,15 @@ func TestBoard(t *testing.T) {
 	request("POST", "/projects", "{}", srv.URL, reader, 403)
 	request("POST", "/projects", "{}", "", editor, 403)
 	request("POST", "/projects", strings.Repeat("x", 1048577), srv.URL, editor, 413)
+	batch := `{"name":"Draft","tasks_attributes":[{"title":"Sketch","done":false}]}`
+	request("POST", "/projects", batch, srv.URL, reader, 403)
+	request("POST", "/projects", batch, "", editor, 403)
 	request("POST", "/projects", `{"name":"Review"}`, srv.URL, editor, 201)
+	request("POST", "/projects", batch, srv.URL, editor, 201)
+	items, _ := request("GET", "/tasks", "", "", reader, 200)
+	if !strings.Contains(items, `"title":"Sketch"`) {
+		t.Fatal("nested task missing")
+	}
 	ws, _, err := websocket.Dial(ctx, "wss://"+gate.host+"/cable", &websocket.DialOptions{HTTPClient: client, HTTPHeader: http.Header{"Origin": {srv.URL}, "Cookie": {reader}}})
 	if err != nil {
 		t.Fatal(err)

@@ -17,12 +17,14 @@ case "$1" in
   journal)
     leaves g scaffold Post title:string:unique body:rich_text
     leaves g scaffold Comment post:references author:string body:text
+    leaves g nested Post Comment
     leaves g controller Read
     cp "$src/read.in" app/controllers/read_page.blood
     ;;
   board)
     leaves g scaffold Project name:string:unique
     leaves g scaffold Task title:string project:references done:boolean
+    leaves g nested Project Task --allow-destroy
     leaves g job CloseProject 'UPDATE tasks SET done=TRUE WHERE project_id=CAST(? AS BIGINT)'
     leaves g controller Board
     cp "$src/board.in" app/controllers/board_page.blood

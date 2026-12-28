@@ -83,6 +83,7 @@ priv fn index(req: http.Request) -> http.Response needs { sql.Db } fails { sql.E
     http.Response.json(200, rows)
 }
 
+@parent_write
 priv fn submit(req: http.Request, id: i64) -> http.Response needs { sql.Db } fails { sql.Error, http.Answered } {
     let pairs = app.form_data(req)?
     if id > 0 {
@@ -98,9 +99,9 @@ priv fn submit(req: http.Request, id: i64) -> http.Response needs { sql.Db } fai
     let input = read_form(pairs) ?? return editor(id, pairs, "Check the field types.")
     if !valid(input) { return editor(id, pairs, "Complete all fields.") }
     let saved = try {
-        if id > 0 { update(id, input)? } else { create(input)? }
+        @submit
     } catch {
-        sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint =>
+@invalid        sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint =>
             return editor(id, pairs, "Check the unique values and related records."),
         _ => ?,
     }
@@ -128,15 +129,15 @@ pub fn handle(req: http.Request) -> http.Response needs { sql.Db } fails { sql.E
     }
     if action == 8 { return http.Response.status_json(405) }
     if app.media(req) != "application/json" { return http.Response.status_json(415) }
-    if action == 6 {
+@collections    if action == 6 {
         let changes = req.json<Patch>()?
         if !valid_patch(changes) { return http.Response.status_json(422) }
-        return http.Response.json(200, patch(id, changes)?)
+        return http.Response.json(200, @partial)
     }
     let input = req.json<Input>()?
     if !valid(input) { return http.Response.status_json(422) }
-    if action == 5 { return http.Response.json(200, update(id, input)?) }
-    let created = create(input)?
+    let created = @full
+    if action == 5 { return http.Response.json(200, created) }
     http.Response.json(201, created).with_header("Location", "/@name/${created.id}")
 }
 "###
