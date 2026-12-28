@@ -4,17 +4,23 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 root = Path(__file__).resolve().parents[1]
-version = "leaves-0.3.0"
+version = "leaves-0.4.0"
 paths = [
     "README.md",
     "Makefile",
     "scripts/package.py",
+    "scripts/database.py",
+    "scripts/serve.py",
+    "gateway/go.mod",
+    "gateway/go.sum",
+    "cloudflare.config.ts",
     "tests/integration.py",
     "tests/examples.py",
     "examples/build.sh",
     ".gitignore",
 ]
 for pattern in (
+    "gateway/*.go",
     "examples/*/*.in",
     "examples/*/*.sql",
     "examples/*/*.css",

@@ -43,6 +43,67 @@ pub fn where(field: str, value: sql.Val, limit: i64 = -1, offset: i64 = 0) -> Ve
         [value.clone(), sql.int(limit), sql.int(offset)])?
 }
 
+pub struct Scope {
+    filters: Vec<str>,
+    params: Vec<sql.Val>,
+    sort: str,
+    size: i64,
+    skip: i64,
+}
+
+pub fn scope() -> Scope {
+    Scope { filters: [], params: [], sort: "id", size: -1, skip: 0 }
+}
+
+priv fn check_column(name: str) fails { sql.Error } {
+    let names: Vec<str> = ["id", @keys]
+    if !names.contains(name) { fail .Usage }
+}
+
+pub fn Scope.filter(move q: Scope, column: str, value: sql.Val) -> Scope fails { sql.Error } {
+    check_column(column)?
+    q.filters.push("[$column] = ?")
+    q.params.push(value.clone())
+    q
+}
+
+pub fn Scope.with_ids(move q: Scope, column: str, ids: Vec<i64>) -> Scope fails { sql.Error } {
+    check_column(column)?
+    if ids.len() > 1000 { fail .Usage }
+    if ids.is_empty() {
+        q.filters.push("0")
+        return q
+    }
+    let slots: Vec<str> = []
+    for id in ids {
+        q.params.push(sql.int(id))
+        slots.push("?")
+    }
+    q.filters.push("[$column] IN (${std.text.join(slots, ", ")})")
+    q
+}
+
+pub fn Scope.order(move q: Scope, column: str, descending: bool = false) -> Scope fails { sql.Error } {
+    check_column(column)?
+    let direction = if descending { "DESC" } else { "ASC" }
+    q.sort = "[$column] $direction, id"
+    q
+}
+
+pub fn Scope.page(move q: Scope, size: i64, offset: i64 = 0) -> Scope fails { sql.Error } {
+    if size < 0 || size > 1000 || offset < 0 { fail .Usage }
+    q.size = size
+    q.skip = offset
+    q
+}
+
+pub fn Scope.load(move q: Scope) -> Vec<Record> needs { sql.Db } fails { sql.Error } {
+    let clause = if q.filters.is_empty() { "" } else { "WHERE ${std.text.join(q.filters, " AND ")}" }
+    q.params.push(sql.int(q.size))
+    q.params.push(sql.int(q.skip))
+    sql.query_as<Record>("SELECT id, @columns FROM [@name] $clause ORDER BY ${q.sort} LIMIT ? OFFSET ?", q.params)?
+}
+
 pub fn search(term: str, order: str = "id", descending: bool = false, limit: i64 = -1, offset: i64 = 0) -> Vec<Record> needs { sql.Db } fails { sql.Error } {
     let allowed: Vec<str> = ["id", @keys]
     if !allowed.contains(order) || offset < 0 || limit < -1 { fail .Usage }
@@ -115,7 +176,7 @@ priv fn parse_fields(specs: [str]) -> Vec<Field> fails { std.Malformed } {
         let key = if parent.is_empty() { parts[0].clone() } else { "${parent}_id" }
         if !identifier(parts[0]) || !identifier(key) || key == "id" || keys.contains(key) { fail std.Malformed { at: 0 } }
         let (kind, storage, bind) = match widget {
-            "string" | "text" => ("str", "TEXT", "text"),
+            "string" | "text" | "rich_text" => ("str", "TEXT", "text"),
             "integer" | "references" => ("i64", "INTEGER", "int"),
             "boolean" => ("bool", "INTEGER", "bool"),
             "float" => ("f64", "REAL", "real"),
@@ -141,6 +202,7 @@ priv fn render(name: str, fields: Vec<Field>) -> Code {
     let keys: Vec<str> = []
     let columns: Vec<str> = []
     let terms: Vec<str> = []
+    let rich: Vec<str> = []
     let schema: Vec<str> = []
     let bindings: Vec<str> = []
     let assignments: Vec<str> = []
@@ -164,6 +226,7 @@ priv fn render(name: str, fields: Vec<Field>) -> Code {
             check_patch.push("    if input.$member is .Set(value) && value.trim().is_empty() { return false }\n")
         }
         check_patch.push("    if input.$member is .Clear { return false }\n")
+        if field.widget == "rich_text" { rich.push(literal(key)) }
         keys.push(literal(key))
         schema.push(definition)
         columns.push("[$key]")
@@ -191,6 +254,6 @@ priv fn render(name: str, fields: Vec<Field>) -> Code {
         schema: "CREATE TABLE [$name] (id INTEGER PRIMARY KEY AUTOINCREMENT, ${std.text.join(schema, ", ")})",
         model: "${model.trim()}\n",
         controller: CONTROLLER.replace("@name", name).replace("@form", form),
-        view: VIEW.replace("@name", name).replace("@controls", controls).replace("@pairs", pairs),
+        view: VIEW.replace("@rich", std.text.join(rich, ", ")).replace("@name", name).replace("@controls", controls).replace("@pairs", pairs),
     }
 }

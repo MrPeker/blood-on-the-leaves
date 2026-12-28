@@ -283,10 +283,22 @@ def verify_tasks(app):
     assert "down  4" in run("db:migrate:status")
     assert "create_replies" in run("db:rollback")
     run("db:migrate")
+    run("db:verify")
     run("db:schema:dump")
     assert "idx_views" in (app / "db/schema.sql").read_text()
     (app / "db/seeds.sql").write_text("INSERT INTO comments (body) VALUES ('seed');")
     run("db:seed")
+    run("jobs:every", "rename_comment", "regular", "0", success=False)
+    run("jobs:every", "rename_comment", "regular", "60")
+    assert "Recurring: 1" in run("jobs:status")
+    with sqlite3.connect(app / "development.sqlite3") as db:
+        db.execute("UPDATE leaves_schedules SET due=0")
+    assert "Completed 1" in run("jobs:work")
+    assert "Completed 0" in run("jobs:work")
+    with sqlite3.connect(app / "development.sqlite3") as db:
+        assert db.execute("SELECT body FROM comments").fetchone() == ("regular",)
+    run("jobs:cancel", "rename_comment")
+    assert "Recurring: 0" in run("jobs:status")
     run("jobs:enqueue", "rename_comment", "new")
     assert "Pending: 1" in run("jobs:status")
     run("jobs:work")
@@ -313,6 +325,7 @@ def verify_tasks(app):
     assert "Retried 1" in run("jobs:retry")
     with sqlite3.connect(app / "development.sqlite3") as db:
         db.execute("UPDATE schema_migrations SET checksum='changed' WHERE version=4")
+    run("db:verify", success=False)
     run("db:rollback", success=False)
     assert "idx_views" in (app / "db/schema.sql").read_text()
     with sqlite3.connect(app / "development.sqlite3") as db:
@@ -348,6 +361,37 @@ if __name__ == "__main__":
         subprocess.run(
             ["blood", "build", "--dev", "-o", "app-server"], cwd=app, check=True
         )
+        production = {
+            "LEAVES_ENV": "production",
+            "LEAVES_DATABASE": str(app / "prod.sqlite3"),
+        }
+        for command in ["server", "db:seed", "db:rollback"]:
+            result = subprocess.run(
+                ["./app-server", command],
+                cwd=app,
+                env={**ENV, **production},
+                check=False,
+                timeout=3,
+                capture_output=True,
+            )
+            assert result.returncode != 0
+        assert not (app / "prod.sqlite3").exists()
+        subprocess.run(
+            ["./app-server", "db:migrate"],
+            cwd=app,
+            env={**ENV, **production},
+            check=True,
+        )
+        for options in [{}, {"LEAVES_BASIC_AUTH": "unavailable:password"}]:
+            result = subprocess.run(
+                ["./app-server"],
+                cwd=app,
+                env={**ENV, **production, **options},
+                check=False,
+                timeout=3,
+                capture_output=True,
+            )
+            assert result.returncode != 0
         exercise(app)
         session_checks(app)
         with tempfile.TemporaryDirectory() as task_dir:

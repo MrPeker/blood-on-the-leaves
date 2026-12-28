@@ -129,6 +129,15 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
             }
         }
         let code = render(name, fields)
+        let modern = std.sys.Fs.exists("app/live.blood")?
+        if !modern && mode != "model" {
+            for field in fields {
+                if field.widget == "rich_text" {
+                    std.sys.Stdio.eprintln("Upgrade the app layout to Leaves 0.4 before using rich_text.")
+                    return 1
+                }
+            }
+        }
         up = code.schema.clone()
         down = "DROP TABLE [$name]"
         pending.push(("app/models/$name.blood", code.model.clone()))
@@ -136,7 +145,7 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
             resources.push(name.clone())
             resources.sort()
             pending.push(("app/controllers/${name}_controller.blood", code.controller.clone()))
-            pending.push(("app/views/$name.blood", code.view.clone()))
+            pending.push(("app/views/$name.blood", if modern { code.view.clone() } else { code.view.replace("app.rich_text(", "html.escape_text(") }))
             pending.push(("test/${name}_tests.blood", RESOURCE_TEST.replace("@name", name)))
         }
     }

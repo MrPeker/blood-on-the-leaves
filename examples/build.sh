@@ -9,7 +9,7 @@ leaves new "$2"
 cd "$2"
 case "$1" in
   journal)
-    leaves g scaffold Post title:string:unique body:text
+    leaves g scaffold Post title:string:unique body:rich_text
     leaves g scaffold Comment post:references author:string body:text
     leaves g controller Read
     cp "$src/read.in" app/controllers/read_page.blood
@@ -24,6 +24,8 @@ case "$1" in
 esac
 cp "$src/seeds.sql" db/seeds.sql
 cp "$src/README.md" README.md
+mkdir -p scripts
+cp "$root/scripts/database.py" "$root/scripts/serve.py" scripts/
 cat "$src/style.css" >> app/assets/stylesheets/application.css
 leaves assets:precompile
 leaves check

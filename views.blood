@@ -5,10 +5,34 @@ priv const STYLESHEET: str = r#"*{box-sizing:border-box}body{font:17px/1.55 syst
 
 priv const LAYOUT: str = r###"namespace app
 
+// Permit emphasis and inline code. Treat all input, including tags, as text.
+pub fn rich_text(text: str) -> str {
+    let lines: Vec<str> = []
+    for line in text.split("\n") {
+        let body = ""
+        let parts = line.split("`")
+        for i in 0..parts.len() {
+            let value = html.escape_text(parts[i])
+            if i % 2 == 1 {
+                if i + 1 < parts.len() { body.push("<code>$value</code>") } else { body.push("`$value") }
+            } else {
+                let spans = value.split("**")
+                for j in 0..spans.len() {
+                    if j % 2 == 0 { body.push(spans[j]) }
+                    else if j + 1 < spans.len() { body.push("<strong>${spans[j]}</strong>") }
+                    else { body.push("**${spans[j]}") }
+                }
+            }
+        }
+        lines.push(body)
+    }
+    std.text.join(lines, "<br>")
+}
+
 pub fn layout(status: u16, title: str, content: str) -> http.Response {
-    let page = "<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'><title>${html.escape_text(title)}</title><link rel='stylesheet' href='$CSS_PATH'></head><body><nav><a href='/'>Home</a></nav><main>$content</main></body></html>"
+    let page = "<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'><title>${html.escape_text(title)}</title><link rel='stylesheet' href='$CSS_PATH'><script defer src='/assets/leaves.js'></script></head><body><nav><a href='/'>Home</a></nav><main>$content</main></body></html>"
     http.Response.text(status, page).with_content_type("text/html; charset=utf-8")
-        .with_header("Content-Security-Policy", "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+        .with_header("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 }
 
 priv fn home(paths: Vec<str>) -> http.Response {
@@ -31,6 +55,7 @@ pub fn control(key: str, kind: str, pairs: [(str, str)]) -> str {
             let selected = if raw == "true" { " selected" } else { "" }
             "<select name='$key'><option value='false'>No</option><option value='true'$selected>Yes</option></select>"
         },
+        "rich_text" => "<textarea required name='$key' aria-describedby='hint-$key'>${html.escape_text(raw)}</textarea><small id='hint-$key'>Use **bold** or `code`.</small>",
         "text" => "<textarea required name='$key'>${html.escape_text(raw)}</textarea>",
         "string" => "<input required name='$key' value='$value'>",
         _ => {
@@ -43,6 +68,8 @@ pub fn control(key: str, kind: str, pairs: [(str, str)]) -> str {
 "###
 
 priv const VIEW: str = r###"namespace app.resource_@name
+
+priv fn rich_fields() -> Vec<str> { [@rich] }
 
 priv fn attributes(row: Record) -> Vec<(str, str)> {
     [
@@ -64,7 +91,8 @@ priv fn detail(row: Record) -> http.Response {
     let path = "/@name/${row.id}"
     let body = "<header><h1>@name #${row.id}</h1><a class='button' href='$path/edit'>Edit</a></header><dl>"
     for pair in attributes(row) {
-        body.push("<dt>${pair.0.replace("_", " ")}</dt><dd>${html.escape_text(pair.1)}</dd>")
+        let value = if rich_fields().contains(pair.0) { app.rich_text(pair.1) } else { html.escape_text(pair.1) }
+        body.push("<dt>${pair.0.replace("_", " ")}</dt><dd>$value</dd>")
     }
     body.push("</dl><footer><a href='/@name'>Back to @name</a><form method='post' action='$path'><button class='danger' name='_method' value='delete'>Delete</button></form></footer>")
     app.layout(200, "@name #${row.id}", body)

@@ -1,0 +1,87 @@
+"""Run one Blood application and its HTTPS gateway under a process manager."""
+
+import argparse
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+
+def stop(process):
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--gateway", default="leaves-gateway")
+    parser.add_argument("--worker-seconds", type=int)
+    args = parser.parse_args()
+    if args.worker_seconds is not None and args.worker_seconds < 1:
+        parser.error("Worker interval must be positive")
+    os.umask(0o077)
+    if os.environ.get("LEAVES_ENV") != "production":
+        parser.error("Set LEAVES_ENV=production")
+    for key in (
+        "LEAVES_DATABASE",
+        "LEAVES_GATE_FILE",
+        "LEAVES_USERS",
+        "LEAVES_CERT",
+        "LEAVES_KEY",
+    ):
+        path = Path(os.environ.get(key, ""))
+        if not path.is_absolute() or not path.is_file():
+            parser.error(f"Set {key} to an absolute file path")
+    if not all(os.environ.get(k) for k in ("LEAVES_LISTEN", "LEAVES_ORIGIN", "PORT")):
+        parser.error("Set LEAVES_LISTEN, LEAVES_ORIGIN and PORT")
+    subprocess.run(
+        [
+            sys.executable,
+            str(Path(__file__).with_name("database.py")),
+            "check",
+            os.environ["LEAVES_DATABASE"],
+        ],
+        check=True,
+    )
+    subprocess.run(["./app-server", "db:verify"], check=True)
+    stopping = False
+
+    def shutdown(*_):
+        nonlocal stopping
+        stopping = True
+
+    signal.signal(signal.SIGTERM, shutdown)
+    signal.signal(signal.SIGINT, shutdown)
+    children = []
+    worker = None
+    try:
+        children.append(subprocess.Popen(["./app-server"]))
+        children.append(subprocess.Popen([args.gateway]))
+        due = time.monotonic()
+        while not stopping:
+            if any(child.poll() is not None for child in children):
+                sys.exit("A server exited. Stopping the service.")
+            if worker is not None and worker.poll() is not None:
+                if worker.returncode:
+                    print("Job worker failed. Check jobs:status.", file=sys.stderr)
+                worker = None
+                due = time.monotonic() + args.worker_seconds
+            if args.worker_seconds and worker is None and time.monotonic() >= due:
+                worker = subprocess.Popen(["./app-server", "jobs:work"])
+            time.sleep(0.25)
+    finally:
+        if worker is not None:
+            stop(worker)
+        for child in reversed(children):
+            stop(child)
+
+
+if __name__ == "__main__":
+    main()

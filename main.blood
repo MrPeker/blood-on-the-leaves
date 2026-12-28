@@ -1,11 +1,12 @@
 namespace leaves
 
-priv const USAGE: str = r#"Blood on the Leaves 0.3.0
+priv const USAGE: str = r#"Blood on the Leaves 0.4.0
   leaves new DIRECTORY
   leaves generate scaffold Post title:string body:text published:boolean
   leaves generate model Comment post:references body:text
   leaves generate controller About
   leaves generate job NAME 'SQL_WITH_ONE_PARAMETER'
+  leaves jobs:every NAME PAYLOAD INTERVAL_SECONDS | jobs:cancel NAME
   leaves jobs:schedule NAME PAYLOAD DELAY_SECONDS | jobs:retry
   leaves jobs:enqueue NAME PAYLOAD | jobs:work | jobs:status
   leaves generate migration NAME 'UP_SQL' 'DOWN_SQL'
@@ -14,8 +15,8 @@ priv const USAGE: str = r#"Blood on the Leaves 0.3.0
   leaves mail:queue TO SUBJECT BODY | mail:export | mail:deliver | cache:clear
   leaves cache:write KEY VALUE SECONDS | cache:read KEY | cache:delete KEY
   leaves dbconsole | assets:precompile
-  leaves db:migrate | db:rollback | db:migrate:status | db:seed | db:schema:dump
-Types: string, text, integer, boolean, float, references. Append :unique for uniqueness."#
+  leaves db:verify | db:migrate | db:rollback | db:migrate:status | db:seed | db:schema:dump
+Types: string, text, rich_text, integer, boolean, float, references. Append :unique for uniqueness."#
 
 priv fn create(dir: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     std.sys.Fs.create_dir(dir)?
@@ -30,13 +31,14 @@ priv fn create(dir: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malfo
     std.sys.write_text("$dir/app/controllers/application.blood", APPLICATION)?
     std.sys.write_text("$dir/app/jobs/queue.blood", JOBS)?
     std.sys.write_text("$dir/app/sessions.blood", SESSIONS)?
+    std.sys.write_text("$dir/app/live.blood", LIVE)?
     std.sys.write_text("$dir/app/attachments.blood", ATTACHMENTS)?
     std.sys.write_text("$dir/app/delivery.blood", DELIVERY)?
     std.sys.write_text("$dir/config/custom.blood", CUSTOM)?
     std.sys.write_text("$dir/db/database.blood", DATABASE)?
     std.sys.write_text("$dir/db/seeds.sql", "-- Insert seed records here. Run leaves db:seed to apply them.\n")?
     std.sys.write_text("$dir/config/routes.blood", routes([], [], [], []))?
-    std.sys.write_text("$dir/.gitignore", ".blood/\n/app-server\n/tmp/\n.env\n*.sqlite3\n*.sqlite3-*\n")?
+    std.sys.write_text("$dir/.gitignore", ".blood/\n/app-server\n/tmp/\n.env\n/secrets/\n/backups/\n*.pem\n*.key\n*.sqlite3\n*.sqlite3-*\n")?
 }
 
 priv fn run_blood(move args: Vec<str>) -> u8 needs { std.sys.Process } fails { std.sys.IoError } {
@@ -54,6 +56,7 @@ priv fn dbconsole() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process } 
     let env = std.sys.Env.var("LEAVES_ENV") ?? "development"
     if env != "development" && env != "test" && env != "production" { fail std.Malformed { at: 0 } }
     let file = std.sys.Env.var("LEAVES_DATABASE") ?? "$env.sqlite3"
+    if env == "production" && !file.starts_with("/") { fail std.Malformed { at: 0 } }
     if file.is_empty() || file.starts_with("-") { fail std.Malformed { at: 0 } }
     let cmd = std.sys.command("sqlite3")
     cmd.args = [file.clone()]
@@ -78,7 +81,7 @@ priv fn execute(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
     }
     let action = args[0]
     if action == "--version" || action == "-v" {
-        std.sys.Stdio.write_out("Leaves 0.3.0\n")?
+        std.sys.Stdio.write_out("Leaves 0.4.0\n")?
         return 0
     }
     if args.len() == 2 && action == "new" {
@@ -102,7 +105,7 @@ priv fn execute(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
     }
     if action == "dbconsole" && args.len() == 1 { return dbconsole()? }
     let port_flag = (action == "server" || action == "s") && args.len() == 3 && args[1] == "-p"
-    let size: u64 = if action == "jobs:schedule" || action == "mail:queue" || action == "cache:write" { 4 } else if action == "cache:read" || action == "cache:delete" { 2 } else if action == "jobs:enqueue" || port_flag { 3 } else { 1 }
+    let size: u64 = if action == "jobs:every" || action == "jobs:schedule" || action == "mail:queue" || action == "cache:write" { 4 } else if action == "jobs:cancel" || action == "cache:read" || action == "cache:delete" { 2 } else if action == "jobs:enqueue" || port_flag { 3 } else { 1 }
     if args.len() != size {
         std.sys.Stdio.eprintln(USAGE)
         return 2
@@ -116,9 +119,9 @@ priv fn execute(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
         },
         "server" | "s" => if port_flag { ["run", "--", "server", args[2].clone()] } else { ["run"] },
         "jobs:enqueue" => ["run", "--", action.clone(), args[1].clone(), args[2].clone()],
-        "cache:read" | "cache:delete" => ["run", "--", action.clone(), args[1].clone()],
-        "cache:write" | "mail:queue" | "jobs:schedule" => ["run", "--", action.clone(), args[1].clone(), args[2].clone(), args[3].clone()],
-        "mail:deliver" | "mail:export" | "cache:clear" | "jobs:retry" | "jobs:work" | "jobs:status" | "routes" | "about" | "db:migrate" | "db:migrate:status" | "db:rollback" | "db:seed" | "db:schema:dump" =>
+        "jobs:cancel" | "cache:read" | "cache:delete" => ["run", "--", action.clone(), args[1].clone()],
+        "jobs:every" | "cache:write" | "mail:queue" | "jobs:schedule" => ["run", "--", action.clone(), args[1].clone(), args[2].clone(), args[3].clone()],
+        "mail:deliver" | "mail:export" | "cache:clear" | "jobs:retry" | "jobs:work" | "jobs:status" | "routes" | "about" | "db:verify" | "db:migrate" | "db:migrate:status" | "db:rollback" | "db:seed" | "db:schema:dump" =>
             ["run", "--", action.clone()],
         _ => {
             std.sys.Stdio.eprintln(USAGE)

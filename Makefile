@@ -5,9 +5,9 @@ endif
 
 BLOOD ?= blood
 SOURCES := $(wildcard *.blood)
-ARCHIVE := site/leaves-0.3.0.zip
+ARCHIVE := site/leaves-0.4.0.zip
 
-.PHONY: all test check site dist test-examples
+.PHONY: all test check site dist test-examples test-production gateway
 all: leaves
 
 leaves: $(SOURCES)
@@ -24,9 +24,16 @@ test: check leaves
 test-examples: leaves
 	python3 tests/examples.py
 
+gateway:
+	cd gateway && go build -o ../leaves-gateway .
+
+test-production: leaves gateway
+	cd gateway && go vet ./...
+	python3 tests/examples.py --production
+
 dist: $(ARCHIVE)
 
-$(ARCHIVE): $(SOURCES) .gitignore README.md Makefile $(wildcard tests/*.py examples/*.sh examples/*/*.sql examples/*/*.md examples/*/*.css examples/*/*.in) scripts/package.py $(wildcard site/*.html site/*.js site/*.css site/*.webp)
+$(ARCHIVE): $(SOURCES) cloudflare.config.ts .gitignore README.md Makefile $(wildcard gateway/*.go gateway/go.mod gateway/go.sum scripts/*.py tests/*.py examples/*.sh examples/*/*.sql examples/*/*.md examples/*/*.css examples/*/*.in) scripts/package.py $(wildcard site/*.html site/*.js site/*.css site/*.webp)
 	python3 scripts/package.py
 
 site: dist

@@ -7,19 +7,26 @@ pub fn index() -> http.Response needs { sql.Db } {
 }
 
 priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
-    let body = "<header><h1>Project board</h1><a class='button' href='/projects/new'>New project</a></header>"
-    let projects = app.resource_projects.all()?
+    let body = "<header data-live><h1>Project board</h1><a class='button' href='/projects/new'>New project</a></header>"
+    let projects = app.resource_projects.scope().order("name")?.load()?
+    let tasks = app.resource_tasks.scope().order("title")?.load()?
     if projects.is_empty() { body.push("<p>Create a project to start.</p>") }
     for project in projects {
-        let tasks = app.resource_tasks.for_project_id(project.id)?
         let open = ""
+        let remaining: u64 = 0
         let closed = ""
         for task in tasks {
+            if task.project_id != project.id { continue }
             let card = "<a class='task' href='/tasks/${task.id}/edit'>${html.escape_text(task.title)}</a>"
-            if task.done { closed.push(card) } else { open.push(card) }
+            if task.done {
+                closed.push(card)
+            } else {
+                open.push(card)
+                remaining += 1
+            }
         }
         body.push("<section><header><h2>${html.escape_text(project.name)}</h2><a href='/tasks/new'>Add task to project #${project.id}</a></header>")
-        body.push("<div class='board'><div><h3>Open</h3>$open</div><div><h3>Done</h3>$closed</div></div></section>")
+        body.push("<div class='board'><div><h3>Open ($remaining)</h3>$open</div><div><h3>Done</h3>$closed</div></div></section>")
     }
     app.layout(200, "Project board", body)
 }

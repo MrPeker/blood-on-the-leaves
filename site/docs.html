@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="leaves-0.3.0.zip" download>Leaves source zip</a>. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.3.0.zip
-cd leaves-0.3.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="leaves-0.4.0.zip" download>Leaves source zip</a>. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.4.0.zip
+cd leaves-0.4.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -58,6 +58,7 @@ leaves server</pre>
       <p>Declare a field as <code>name:type</code>. Append <code>:unique</code> to enforce uniqueness in the database. Leaves assigns a numeric <code>id</code>. Every other field is required on create and replace.</p>
       <table><tr><th>Type</th><th>Meaning</th></tr>
       <tr><td>string, text</td><td>Nonblank text. The form uses an input or a multiline text area.</td></tr>
+      <tr><td>rich_text</td><td>Text with **bold**, inline code between backticks and line breaks. The detail page escapes HTML. JSON stores the original text.</td></tr>
       <tr><td>integer</td><td>Signed 64-bit integer</td></tr><tr><td>float</td><td>Double precision number</td></tr>
       <tr><td>boolean</td><td>JSON true or false</td></tr><tr><td>references</td><td>Required foreign key to an existing model</td></tr></table>
       <p>Use lowercase ASCII names starting with a letter. Digits and underscores can follow. The generator converts simple model names such as <code>BlogPost</code> to <code>blog_posts</code>. Use the exact path form for irregular names.</p>
@@ -79,6 +80,14 @@ let matches = app.resource_posts.where(
       <p>The search field on the collection page uses the same query. A search tests each declared field for a literal substring. SQLite folds ASCII case. Percent signs and underscores match themselves. Sort by a field name or <code>id</code>. Use <code>asc</code> or <code>desc</code>. Invalid sort fields and directions return 400.</p>
       <pre>let rows = app.resource_posts.search("rain", "title", true, 10, 0)?
 let found = app.resource_posts.exists(1)?</pre>
+      <h2>Compose a query</h2>
+      <p>A scope collects conditions until <code>load()</code> runs one query. Use a typed SQL value for each equality filter. The order method accepts a field and a descending flag. A page takes a size from 0 through 1000 and a nonnegative offset.</p>
+      <pre>let recent = app.resource_posts.scope()
+    .filter("title", sql.text("After the rain"))?
+    .order("id", true)?
+    .page(20, 0)?
+    .load()?</pre>
+      <p>Use <code>with_ids("post_id", ids)?</code> on a comments scope to load replies for up to 1000 posts. An empty ID vector returns no rows. See the <a href="https://github.com/MrPeker/leaves-journal/blob/main/app/controllers/read_page.blood">journal feed</a>. It uses two queries even with several posts.</p>
       <h2>Related records</h2>
       <pre>leaves g scaffold Comment post:references body:text
 leaves db:migrate</pre>
@@ -142,6 +151,11 @@ leaves jobs:work</pre>
       <pre>leaves jobs:schedule flag_post 1 300
 leaves jobs:status</pre>
       <p>The last argument gives a delay in seconds, from 0 through 31536000. In application code use <code>app.schedule("flag_post", "1", 300)?</code>. Run <code>leaves jobs:work</code> after the delay. A process scheduler can run this command periodically.</p>
+      <h2>Repeat a job</h2>
+      <pre>leaves jobs:every flag_post 1 3600
+leaves jobs:status
+leaves jobs:cancel flag_post</pre>
+      <p>Use an idempotent job for recurring work. An idempotent job can run twice with the same result. This example changes a title repeatedly if left running. Each name has one schedule. A new schedule replaces its interval and payload. The first run is due after the interval. A worker checks the database when it starts. Missed intervals produce one job. Cancellation keeps already queued jobs.</p>
       <h2>Failure and recovery</h2>
       <p>The worker exits when no job is due. A failure rolls back the job's database writes and schedules another attempt after 30 seconds, then 60 seconds. Other due jobs can run. The worker exits with an error if a job failed. After three failures the job moves to the failed set. Fix the cause and run <code>leaves jobs:retry</code> to return all failed jobs to the queue. Run <code>leaves jobs:work</code> again.</p>
     </article>
@@ -159,6 +173,7 @@ curl -i -X DELETE "$url"</pre>
     </article>
     <article id="sessions">
       <h1>Sessions</h1>
+      <p>This page describes local development. See <a href="#access">HTTPS sessions</a> for the production gateway.</p>
       <p>Set a temporary <code>LEAVES_BASIC_AUTH</code> value such as <code>user:test</code> before starting the local server. Use a disposable password. Any local client can access an unconfigured application.</p>
       <pre>base=http://127.0.0.1:3000
 jar=$(mktemp)
@@ -202,6 +217,63 @@ leaves server -p 3200</pre>
       <p>Open <a href="http://127.0.0.1:3200/board">the board</a>. Select a task and change its status. The README shows how to close a project with a queued job.</p>
       <p>To rebuild both projects from the <a href="https://github.com/MrPeker/blood-on-the-leaves">framework source</a>, see <code>examples/build.sh</code>.</p>
     </article>
+    <article id="deployment">
+      <h1>HTTPS deployment</h1>
+      <p>Use this procedure on one isolated host. Test with disposable data first. Blood is <a href="https://blood-lang.org/">pre-alpha</a>. The optional Go gateway handles TLS and sign-in. The application and its SQLite driver still use Blood. This release has no independent audit.</p>
+      <h2>Build both executables</h2>
+      <p>In the framework source, use Blood 0.0.26 and Go 1.26.12. The release test also needs Python 3, a native C compiler and Go race detector support.</p>
+      <pre>make leaves gateway
+export PATH="$PWD:$PATH"
+make test-production</pre>
+      <p>Use a clean checkout of an <a href="#examples">example project</a>. For a custom app, copy <code>scripts/serve.py</code> and <code>scripts/database.py</code> from the framework into its scripts directory. Run <code>leaves build</code> inside the application. Install the app, the scripts and the two executables on the same host. Run them as a dedicated account.</p>
+      <h2>Prepare credentials</h2>
+      <p>In the app directory, use a fresh private directory. Supply a valid certificate chain and key for your hostname. Use separate secret files for the gateway key and the user list. Replace the sample paths below. Never commit the files.</p>
+      <pre>umask 077
+mkdir secrets
+openssl rand -hex 32 &gt; secrets/gate
+leaves-gateway user ada editor &lt; /run/secrets/ada-password &gt; secrets/users
+leaves-gateway user leo reader &lt; /run/secrets/leo-password &gt;&gt; secrets/users</pre>
+      <p>Each password input contains one line of 14 to 72 bytes. The user command prints a bcrypt hash with the username and role. The gateway requires private file permissions. Restart the gateway after user changes or certificate renewal.</p>
+      <h2>Configure the service</h2>
+      <pre>export LEAVES_ENV=production
+export LEAVES_DATABASE="$PWD/data.sqlite3"
+export LEAVES_GATE_FILE="$PWD/secrets/gate"
+export LEAVES_USERS="$PWD/secrets/users"
+export LEAVES_CERT="/run/secrets/fullchain.pem"
+export LEAVES_KEY="/run/secrets/tls.key"
+export LEAVES_LISTEN="0.0.0.0:8443"
+export LEAVES_ORIGIN="https://app.example.org:8443"
+export PORT=3000
+./app-server db:migrate
+./app-server db:verify
+python3 scripts/serve.py</pre>
+      <p>Use the exact browser origin without a trailing slash. Expose only the HTTPS port. Keep the Blood listener on loopback. A supervisor should restart the launcher after failure. It stops the other server if either process exits. For apps with jobs, add <code>--worker-seconds 30</code> to the launcher. It runs one worker at a time. Mail delivery needs a separate invocation.</p>
+      <p>Production rejects local Basic authentication, automatic migrations, seeding and rollback. An existing database needs a <a href="#recovery">tested backup</a> before migration. A production collection returns at most 100 rows by default. Pass a limit up to 1000 to override it.</p>
+    </article>
+    <article id="access">
+      <h1>Access and live updates</h1>
+      <p>Open <code>/signin</code> over HTTPS. A reader can view all records and attachments. An editor can also create, change and delete them. Use a separate app for each trust boundary. Do not store private data for multiple tenants together.</p>
+      <h2>Session API</h2>
+      <p>POST a URL-encoded <code>user</code> and <code>password</code> to <code>/session</code>. Include the exact HTTPS Origin on all writes. A successful login redirects to the home page. The gateway issues an HttpOnly, Secure, SameSite=Strict cookie for one hour. It limits login attempts by client IP.</p>
+      <p>GET <code>/session</code> returns the username, role and a one-time notice after a successful form redirect. DELETE <code>/session</code> signs out and revokes active sockets. A gateway restart clears sessions. The gateway returns 401 for unauthenticated API requests and 403 for forbidden writes. It caps request bodies at 1 MiB. Attachments retain their smaller limit.</p>
+      <h2>Live pages</h2>
+      <p>The board and journal mark read-only views with <code>data-live</code>. The browser connects to <code>/cable</code> over an authenticated WebSocket. The gateway reads a shared revision once per second while clients are connected. A database trigger advances the revision on committed writes, including jobs. Clients receive a number and reload the view on change.</p>
+      <p>Use this on display pages only. Reloading an editor can discard unsaved input. Each instance accepts up to 256 subscriptions. All readers see the same revision. The service coalesces changes and has no message history or per-record subscriptions.</p>
+    </article>
+    <article id="recovery">
+      <h1>Backup and recovery</h1>
+      <p>The Python utility uses the <a href="https://www.sqlite.org/backup.html">SQLite backup API</a>. Run it on the database host. Protect the backup directory. A snapshot includes file attachments, queued jobs, cache entries and pending mail.</p>
+      <pre>umask 077
+mkdir -p backups
+python3 scripts/database.py check "$LEAVES_DATABASE"
+python3 scripts/database.py backup "$LEAVES_DATABASE" backups/before.sqlite3
+python3 scripts/database.py restore backups/before.sqlite3 restored.sqlite3</pre>
+      <p>Choose a fresh file for each backup and restore. The tool checks database integrity and foreign keys and refuses to overwrite an existing destination. The directory must support hard links. Store an encrypted copy outside the host. The utility does not encrypt files or set a retention policy.</p>
+      <h2>Verify before switching</h2>
+      <pre>LEAVES_DATABASE="$PWD/restored.sqlite3" ./app-server db:verify</pre>
+      <p>Use the executable that created the snapshot. Inspect the restored records in isolation. Review queued jobs and mail before restarting workers. Stop the service before switching to the restored path. Keep the previous file until you verify the restored application.</p>
+      <p>The utility checks for the 0.4 revision table. For 0.3, stop all writers and use SQLite’s backup command before upgrading a copy. Keep the previous executable with its original backup.</p>
+    </article>
     <article id="testing">
       <h1>Testing</h1>
       <p>Run these commands in a generated application. The tests use an isolated in-memory database.</p>
@@ -211,7 +283,7 @@ leaves build</pre>
       <p>Each scaffold adds a request test under <code>test/</code>. The generated server also checks that the second migration run applies no changes. The release binary is <code>./app-server</code>.</p>
       <h2>Configuration</h2>
       <table><tr><th>Variable</th><th>Use</th></tr><tr><td>PORT</td><td>Local port. The default is 3000. Override with <code>leaves server -p 4000</code>.</td></tr>
-      <tr><td>LEAVES_ENV</td><td>development, test or production. Selects the database filename. This setting does not harden the server.</td></tr>
+      <tr><td>LEAVES_ENV</td><td>Use development or test locally. Production requires the <a href="#deployment">gateway configuration</a> and an explicit migration.</td></tr>
       <tr><td>LEAVES_DATABASE</td><td>Override the database path. The default is development.sqlite3 in the working directory.</td></tr>
       <tr><td>LEAVES_BASIC_AUTH</td><td>Optional user and password separated by a colon. Set through the environment. The default is open access on loopback.</td></tr></table>
       <p>Use <code>leaves about</code> to verify the environment. The local HTTP server has no TLS. Use disposable credentials only.</p>
@@ -244,6 +316,9 @@ leaves build</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.4.0</h2>
+      <p>New applications support chainable queries, batch loading, inline text formatting, recurring jobs, revision updates and explicit database checks. The optional HTTPS gateway adds roles, session notices and live pages. Both examples include service and backup tools.</p>
+      <p>For 0.3 projects, generate a new app in a separate directory. Preserve the existing migration sequence and port custom handlers. Use a database copy and run <code>db:migrate</code> once to create the schedules, revision table and triggers. Run <code>db:verify</code> and compare records before switching. The old CLI cannot enable these features in an existing executable.</p>
       <h2>0.3.0</h2>
       <p>New projects include file attachments, sessions, editable routes, search, sorting, delayed jobs, retries, caching and outgoing mail. See the <a href="#examples">example projects</a>.</p>
       <h2>0.2.0</h2>
@@ -259,7 +334,7 @@ ALTER TABLE leaves_jobs ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE leaves_jobs ADD COLUMN failed INTEGER NOT NULL DEFAULT 0;
 COMMIT;</pre>
       <p>There is no automatic conversion of legacy projects. Keep a backup and port custom changes explicitly. The new model rules reject blank strings.</p>
-      <p>Leaves targets local development. See the <a href="docs.html#start">installation guide</a> for the pinned compiler and source archive.</p>
+      <p>The default environment is local development. See the <a href="docs.html#start">installation guide</a> for the pinned compiler and source archive.</p>
     </article>
   </div>
 </main>

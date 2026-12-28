@@ -39,6 +39,8 @@ priv layer Web(auth: str): http.App needs { sql.Db, std.sys.Random } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/", 0)?
         b.add(.Get, CSS_PATH, 2)?
+        b.add(.Get, "/assets/leaves.js", 1)?
+        b.add(.Get, "/_leaves/revision", REVISION)?
         b.add(.Post, "/session", LOGIN)?
         b.add(.Delete, "/session", LOGOUT)?
         custom_routes(mut b)?
@@ -65,7 +67,11 @@ priv layer Web(auth: str): http.App needs { sql.Db, std.sys.Random } {
     }
 
     fn handle(mut req: http.Request) -> http.Response {
-        if !auth.is_empty() {
+        if auth.starts_with("Gateway ") {
+            if (req.header("Authorization") ?? "") != auth { return http.Response.status_json(401) }
+            let role = req.header("X-Leaves-Role") ?? ""
+            if role != "editor" && (role != "reader" || req.method() != .Get) { return http.Response.status_json(403) }
+        } else if !auth.is_empty() {
             if authorize(req, auth) is .Some(response) { return response }
         }
         if http.unmatched_response(req) is .Some(answer) { return answer }
@@ -73,11 +79,17 @@ priv layer Web(auth: str): http.App needs { sql.Db, std.sys.Random } {
             if wants_html(req) { return home(paths()) }
             return http.Response.json(200, paths())
         }
+        if req.route_id == 1 {
+            return http.Response.text(200, CLIENT.clone()).with_content_type("text/javascript; charset=utf-8")
+        }
         if req.route_id == 2 {
             return http.Response.text(200, CSS.clone()).with_content_type("text/css; charset=utf-8")
                 .with_header("Cache-Control", "private, max-age=31536000, immutable")
         }
         try {
+            if req.route_id == REVISION {
+                return http.Response.json(200, sql.scalar<i64>("SELECT seq FROM leaves_revision WHERE id=1", [])?)
+            }
             if req.route_id >= CUSTOM_BASE { return custom_action(req)? }
             if req.route_id == LOGIN || req.route_id == LOGOUT { return http.Response.status_json(404) }
             if req.route_id >= FILE_BASE { return attachment(req)? }
@@ -103,7 +115,7 @@ pub fn error_status(err: sql.Error) -> u16 {
 }
 
 priv fn list_routes() needs { std.sys.Stdio } fails { std.sys.IoError } {
-    std.sys.Stdio.write_out("GET /\nGET /up\nGET $CSS_PATH\nPOST|DELETE /session\n")?
+    std.sys.Stdio.write_out("GET /\nGET /up\nGET $CSS_PATH\nGET /assets/leaves.js\nGET /_leaves/revision\nPOST|DELETE /session\n")?
     let index: u32 = 0
     for path in paths() {
         std.sys.Stdio.write_out("GET $path\n")?
@@ -125,15 +137,36 @@ pub fn main() fails { std.sys.IoError, http.RouteConflict, sql.Error, std.Malfor
         if env != "development" && env != "test" && env != "production" { fail std.Malformed { at: 0 } }
         let file = std.sys.Env.var("LEAVES_DATABASE") ?? "$env.sqlite3"
         if action == "about" {
-            std.sys.Stdio.write_out("Leaves 0.3.0\nEnvironment: $env\nDatabase: $file\n")?
+            std.sys.Stdio.write_out("Leaves 0.4.0\nEnvironment: $env\nDatabase: $file\n")?
             return
         }
+        let production = env == "production"
+        if production {
+            if !file.starts_with("/") || (action != "db:migrate" && !std.sys.Fs.exists(file)?) {
+                std.sys.Stdio.eprintln("Set LEAVES_DATABASE to an absolute path and run db:migrate first.")
+                fail std.Malformed { at: 0 }
+            }
+            if action == "db:seed" || action == "db:rollback" || std.sys.Env.var("LEAVES_BASIC_AUTH").is_some() {
+                std.sys.Stdio.eprintln("Production disables db:seed, db:rollback and local Basic authentication.")
+                fail std.Malformed { at: 0 }
+            }
+        }
         let auth = ""
+        if production && action == "server" {
+            let path = std.sys.Env.var("LEAVES_GATE_FILE") ?? fail std.Malformed { at: 0 }
+            let token = std.sys.Fs.read_text(path)?.trim()
+            if token.len() != 64 { fail std.Malformed { at: 0 } }
+            let _ = std.enc.hex_decode_vec(token)?
+            auth = "Gateway $token"
+        }
         if std.sys.Env.var("LEAVES_BASIC_AUTH") is .Some(pair) {
             if !pair.contains(":") || pair.starts_with(":") || pair.ends_with(":") { fail std.Malformed { at: 0 } }
             auth = "Basic ${std.enc.base64_str(pair, .Standard)}"
         }
         provide { sql.sqlite.Open(file, .{}), Web(auth) } {
+            if production && (action == "server" || action.starts_with("jobs:") || action.starts_with("mail:") || action.starts_with("cache:")) {
+                verify_schema()?
+            }
             if action.starts_with("mail:") || action.starts_with("cache:") {
                 service_task(action)?
                 return
@@ -148,7 +181,7 @@ pub fn main() fails { std.sys.IoError, http.RouteConflict, sql.Error, std.Malfor
             }
             let port = std.num.parse_u16(std.sys.Env.arg(1) ?? std.sys.Env.var("PORT") ?? "3000")?
             if port == 0 { fail std.Malformed { at: 0 } }
-            let _ = migrate()?
+            if !production { let _ = migrate()? }
             let listener = http.listen(port)?
             defer { std.sys.Net.close(move listener) ?? () }
             let signals = std.sys.Signals.open([.Int, .Term])?
@@ -182,6 +215,7 @@ priv fn migrate() -> u64 needs { sql.Db } fails { sql.Error } {
     prepare_sessions()?
     prepare_services()?
     prepare_attachments()?
+    prepare_live()?
     total
 }
 
@@ -200,6 +234,27 @@ priv fn applied() -> Vec<Applied> needs { sql.Db } fails { sql.Error } {
         }
     }
     rows
+}
+
+priv fn verify_schema() needs { sql.Db } fails { sql.Error } {
+    if applied()?.len() != history().len() { fail .Usage }
+    if sql.scalar<i64>("SELECT count(*) FROM leaves_revision WHERE id=1", [])? != 1 { fail .Usage }
+    let required: Vec<str> = ["leaves_cache", "leaves_mail", "leaves_sessions"]
+    if !job_names().is_empty() {
+        required.push("leaves_jobs")
+        required.push("leaves_schedules")
+    }
+    let index: u32 = 0
+    for path in paths() {
+        if index >= RESOURCE_COUNT { break }
+        let name = path[1..path.len()]
+        required.push(name.clone())
+        required.push("leaves_files_$name")
+        index += 1
+    }
+    for table in required {
+        if sql.scalar<i64>("SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?", [sql.text(table)])? != 1 { fail .Usage }
+    }
 }
 
 priv fn rollback() -> str needs { sql.Db } fails { sql.Error } {
@@ -228,6 +283,10 @@ priv struct Definition { statement: str }
 
 priv fn database_task(action: str) needs { sql.Db, std.sys.Fs, std.sys.Stdio } fails { sql.Error, std.sys.IoError, std.Malformed } {
     match action {
+        "db:verify" => {
+            verify_schema()?
+            std.sys.Stdio.write_out("Database checks passed\n")?
+        },
         "db:migrate" => std.sys.Stdio.write_out("Applied ${migrate()?} migration(s)\n")?,
         "db:rollback" => std.sys.Stdio.write_out("${rollback()?}\n")?,
         "db:migrate:status" => {

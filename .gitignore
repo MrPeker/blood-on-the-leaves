@@ -1,5 +1,11 @@
 .blood/
 /leaves
+/leaves-gateway
+/gateway/gateway
+/secrets/
+.env
+*.key
+*.pem
 *.sqlite3
 *.sqlite3-*
 site/*.zip

@@ -20,4 +20,12 @@ curl 'http://127.0.0.1:3000/posts?q=frost&sort=title'
 
 Edit `app/controllers/read_page.blood` to change the feed. The comments model has a foreign key to the posts table.
 
-Use local test data only. The server listens on loopback. The default configuration lets any local client change data.
+Use local test data only in development. The server listens on loopback. The default configuration lets any local client change data.
+
+## HTTPS and live updates
+
+Write `**bold**` text or enclose inline code in backticks. The feed loads comments for the displayed posts in one query.
+
+The feed refreshes after committed record changes when served through the Leaves 0.4 gateway. Readers can view records. Editors can change all records. Run one gateway instance per application.
+
+Follow the [deployment guide](https://leaves.mrpeker.com/docs#deployment). Build the gateway from the framework repository. Build this app with `leaves build`. The service launcher and backup utility are in `scripts/`. Use the [recovery guide](https://leaves.mrpeker.com/docs#recovery) before upgrading.

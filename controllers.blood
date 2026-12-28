@@ -68,7 +68,8 @@ priv fn read_form(pairs: [(str, str)]) -> Input fails { http.Answered } {
 
 priv fn index(req: http.Request) -> http.Response needs { sql.Db } fails { sql.Error, http.Answered } {
     let query = app.query(req)?
-    let limit = app.page_number(query, "limit", -1)?
+    let fallback: i64 = if req.header("X-Leaves-Role").is_some() { 100 } else { -1 }
+    let limit = app.page_number(query, "limit", fallback)?
     let offset = app.page_number(query, "offset", 0)?
     let term = http.Form.get_cloned(query, "q") ?? ""
     let order = http.Form.get_cloned(query, "sort") ?? "id"

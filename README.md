@@ -2,7 +2,7 @@
 
 Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite.
 
-[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.3.0](https://leaves.mrpeker.com/leaves-0.3.0.zip)
+[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.4.0](https://leaves.mrpeker.com/leaves-0.4.0.zip)
 
 ## Run a blog
 
@@ -63,25 +63,33 @@ See the [guides and HTTP reference](site/docs.html) for commands, examples and c
 
 The CLI renders application files from the templates in models.blood, controllers.blood, views.blood, jobs.blood, services.blood, delivery.blood and server.blood. The original 0.1 generator remains available to existing projects through `leaves generate RESOURCE FIELD:TYPE ...`. Back up existing data before migrating manually. New applications reject blank text fields.
 
+## Run behind HTTPS
+
+Build the optional gateway with Go 1.26.12 and `make gateway`. The Blood server handles routes, models, pages, files and jobs on loopback. The gateway terminates HTTPS, authenticates users and sends WebSocket updates. Run one gateway per application. The gateway stores sessions in memory.
+
+Read the [deployment instructions](https://leaves.mrpeker.com/docs#deployment) and the [recovery procedure](https://leaves.mrpeker.com/docs#recovery) before enabling production mode. The example applications include the Python service and database tools. For another app, copy `scripts/database.py` and `scripts/serve.py` to its `scripts/` directory.
+
+Run `make test-production` to build the examples, run the database checks, and test the gateway with a real Blood process over HTTPS. This requires Go with the race detector and a native compiler.
+
 ## Publish the documentation
 
 The site contains static files only. For your own deployment, set your Worker name and domain in `cloudflare.config.ts`. Run `make dist` and check the contents of `site/`. From this repository, run `cf deploy site --dry-run` with the Cloudflare CLI. Review the domain before running `cf deploy site` with your account. The local application server is a separate executable.
 
 ## Upgrading
 
-Install 0.3 in a new directory. The CLI does not rewrite earlier application templates. Back up the database and port custom changes. Rehearse migrations on a copy. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for queued jobs.
+Install 0.4 in a new directory. The CLI does not rewrite earlier application templates. Back up the database and port custom changes. Rehearse migrations on a copy. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for queued jobs.
 
 ## Scope and limits
 
-Leaves 0.3 targets local development. The server binds to loopback. HTTP Basic authentication is optional and unencrypted. Do not use real passwords. Back up data before rollback. A table rollback drops the table. Use only trusted project code, migrations and jobs.
+The default environment is local development. The Blood server binds to loopback in every environment. Use disposable passwords with local Basic authentication. Production requires a separate HTTPS gateway and an explicit migration step. Back up data before rollback. A table rollback drops the table. Use only trusted project code, migrations and jobs.
 
 The design draws on the [Rails guides](https://guides.rubyonrails.org/). Leaves does not implement the Rails API or run Ruby applications.
 
 | Area | Available now | Remaining work |
 | --- | --- | --- |
-| Models | Typed CRUD, literal search, ordered queries, pagination, required fields, uniqueness and foreign keys | Lazy query chains, rich associations, callbacks, polymorphism, multiple databases |
-| Controllers and views | Resource routes, standalone pages, HTML forms, JSON, PATCH, custom routes, local sessions, origin checks | Routing DSL, flash messages, localization, hot reload |
-| Operations | SQLite migrations, seed scripts, schema dump, test generation, delayed jobs and retries | Recurring jobs, application deployment tooling, production hardening |
-| Other Rails components | Shared layout, fingerprinted CSS, binary attachments, outgoing mail queue, sendmail adapter and cache | General asset pipeline, inbound mail, rich text, WebSockets, full authentication and authorization |
+| Models | Typed CRUD, chainable filters, batch loading, literal search, ordering, pagination, required fields, uniqueness and foreign keys | Automatic eager loading, rich associations, callbacks, polymorphism, multiple databases |
+| Controllers and views | Resource routes, standalone pages, HTML forms, JSON, PATCH, custom routes, local sessions, origin checks, session notices | Routing DSL, full localization, hot reload |
+| Operations | SQLite migrations, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery and a service launcher | Multi-node orchestration, monitoring, disaster recovery drills at scale |
+| Other Rails components | Shared layout, fingerprinted CSS, binary attachments, outgoing mail queue, sendmail adapter, cache, inline formatting, WebSocket revisions and reader/editor roles | General asset pipeline, inbound mail, visual editor, subscription channels, account recovery, per-record permissions |
 
-Only the tested compiler version is supported. The Blood project describes its runtime as pre-alpha. See the [upstream notes](https://github.com/anomalyco/blood/tree/v0.0.26) before using it.
+This release is experimental. It has no independent security audit, load certification or high-availability guarantee. Only the tested compiler version is supported. The Blood project describes its runtime as pre-alpha. See the [upstream notes](https://github.com/anomalyco/blood/tree/v0.0.26) before using it.

@@ -23,6 +23,7 @@ def page(port, path):
 def verify(base):
     with server(base / "journal") as port:
         feed = page(port, "/read")
+        assert "<strong>twelve</strong>" in feed
         assert "The first frost" in feed and "north shore" in feed
         request(
             port,
@@ -36,6 +37,10 @@ def verify(base):
         rows = request(port, "GET", "/posts?sort=title&direction=desc", 200)
         assert [row["id"] for row in rows] == [1, 2]
         request(port, "DELETE", "/posts/2", 409)
+        request(port, "PATCH", "/posts/2", 200, {"body": "**bold** and `<example>`"})
+        assert "<strong>bold</strong> and <code>&lt;example&gt;</code>" in page(
+            port, "/read"
+        )
 
     board = base / "board"
     with server(board) as port:
@@ -45,6 +50,21 @@ def verify(base):
         assert "Proofread" in page(port, "/board").split("<h3>Done")[1]
     with server(board) as port:
         assert all(row["done"] for row in request(port, "GET", "/tasks", 200))
+    with tempfile.TemporaryDirectory() as folder:
+        backup = Path(folder) / "saved.sqlite3"
+        restored = Path(folder) / "restored.sqlite3"
+        source = board / "development.sqlite3"
+        tool = [sys.executable, str(board / "scripts/database.py")]
+        subprocess.run([*tool, "backup", source, backup], check=True)
+        subprocess.run([*tool, "restore", backup, restored], check=True)
+        assert (
+            subprocess.run(
+                [*tool, "restore", backup, restored], check=False, capture_output=True
+            ).returncode
+            != 0
+        )
+        with server(board, LEAVES_DATABASE=str(restored)) as port:
+            assert all(row["done"] for row in request(port, "GET", "/tasks", 200))
     print("Both example applications passed")
 
 
@@ -64,9 +84,16 @@ def build(base):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 2:
+    if len(sys.argv) == 2 and sys.argv[1] != "--production":
         verify(Path(sys.argv[1]))
     else:
         with tempfile.TemporaryDirectory() as tmp:
             build(Path(tmp))
             verify(Path(tmp))
+            if "--production" in sys.argv:
+                subprocess.run(
+                    ["go", "test", "-race", "-count=1", "./..."],
+                    cwd=CLI.parent / "gateway",
+                    env={**ENV, "LEAVES_TEST_BOARD": str(Path(tmp) / "board")},
+                    check=True,
+                )

@@ -1,0 +1,212 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+)
+
+func TestAccounts(t *testing.T) {
+	for _, line := range []string{"", "user:admin:invalid", "user:reader:invalid"} {
+		if _, err := newAccounts([]byte(line)); err == nil {
+			t.Fatal("accepted malformed accounts")
+		}
+	}
+	if userLine("a", "reader", strings.NewReader("short"), io.Discard) == nil {
+		t.Fatal("accepted short password")
+	}
+	a := accounts{attempts: map[string]window{}}
+	now := time.Now()
+	for i := 0; i < 10; i++ {
+		if !a.allow("client", now) {
+			t.Fatal("unexpected limit")
+		}
+	}
+	if a.allow("client", now) || !a.allow("client", now.Add(time.Minute)) {
+		t.Fatal("login limit failed")
+	}
+}
+
+func TestBoard(t *testing.T) {
+	dir := os.Getenv("LEAVES_TEST_BOARD")
+	if dir == "" {
+		t.Skip("use make test-production to build the board")
+	}
+	tmp := t.TempDir()
+	buf := make([]byte, 32)
+	rand.Read(buf)
+	key := hex.EncodeToString(buf)
+	file := filepath.Join(tmp, "gate")
+	if err := os.WriteFile(file, []byte(key), 0600); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := listener.Addr().String()
+	listener.Close()
+	_, port, _ := net.SplitHostPort(host)
+	target, _ := url.Parse("http://" + host)
+	env := []string{"LEAVES_ENV=production", "LEAVES_DATABASE=" + filepath.Join(tmp, "board.sqlite3"), "LEAVES_GATE_FILE=" + file, "PORT=" + port}
+	app := func(args ...string) *exec.Cmd {
+		cmd := exec.Command(filepath.Join(dir, "app-server"), args...)
+		cmd.Dir = dir
+		cmd.Env = env
+		return cmd
+	}
+	if out, err := app("db:migrate").CombinedOutput(); err != nil {
+		t.Fatalf("migrate: %s %v", out, err)
+	}
+	child := app()
+	child.Stderr = os.Stderr
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		child.Process.Signal(os.Interrupt)
+		if err := child.Wait(); err != nil {
+			t.Error(err)
+		}
+	}()
+	for i := 0; ; i++ {
+		res, err := http.Get(target.String() + "/up")
+		if err == nil {
+			res.Body.Close()
+			if res.StatusCode != 401 {
+				t.Fatal("backend open")
+			}
+			break
+		}
+		if i > 80 {
+			t.Fatal(err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	var users bytes.Buffer
+	password := rand.Text()
+	for _, role := range []string{"reader", "editor"} {
+		if err := userLine(role, role, strings.NewReader(password), &users); err != nil {
+			t.Fatal(err)
+		}
+	}
+	auth, err := newAccounts(users.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate := newGateway("", key, target, auth)
+	srv := httptest.NewUnstartedServer(gate)
+	gate.host = srv.Listener.Addr().String()
+	srv.StartTLS()
+	defer srv.Close()
+	client := srv.Client()
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	defer cancel()
+	go gate.watch(ctx)
+	request := func(method, path, body, origin, cookie string, status int) (string, string) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, method, srv.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if path == "/session" || strings.HasPrefix(body, "title=") {
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		}
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		req.Header.Set("Cookie", cookie)
+		req.Header.Set("X-Leaves-Role", "editor")
+		res, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		data, _ := io.ReadAll(res.Body)
+		if res.StatusCode != status {
+			t.Fatalf("%s %s got %d, want %d: %.80s", method, path, res.StatusCode, status, data)
+		}
+		if res.Header.Get("Referrer-Policy") != "same-origin" {
+			t.Fatal("form submissions must preserve the same-site origin")
+		}
+		if res.Header.Get("Cache-Control") != "private, no-store" {
+			t.Fatal("cache policy missing")
+		}
+		if path == "/session" && status == 303 {
+			c := res.Cookies()[0]
+			if !c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode {
+				t.Fatal("invalid session cookie")
+			}
+			return string(data), c.Name + "=" + c.Value
+		}
+		return string(data), ""
+	}
+	request("GET", "/board", "", "", "", 401)
+	request("POST", "/session", "user=reader&password=x", srv.URL, "", 401)
+	request("POST", "/session", "user=reader&password=x", "https://elsewhere.invalid", "", 403)
+	_, reader := request("POST", "/session", "user=reader&password="+password, srv.URL, "", 303)
+	_, editor := request("POST", "/session", "user=editor&password="+password, srv.URL, "", 303)
+	request("GET", "/board", "", "", reader, 200)
+	request("POST", "/projects", "{}", srv.URL, reader, 403)
+	request("POST", "/projects", "{}", "", editor, 403)
+	request("POST", "/projects", strings.Repeat("x", 1048577), srv.URL, editor, 413)
+	request("POST", "/projects", `{"name":"Review"}`, srv.URL, editor, 201)
+	ws, _, err := websocket.Dial(ctx, "wss://"+gate.host+"/cable", &websocket.DialOptions{HTTPClient: client, HTTPHeader: http.Header{"Origin": {srv.URL}, "Cookie": {reader}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.CloseNow()
+	revision := func() int64 {
+		var state struct{ Revision int64 }
+		if err := wsjson.Read(ctx, ws, &state); err != nil {
+			t.Fatal(err)
+		}
+		return state.Revision
+	}
+	initial := revision()
+	request("POST", "/tasks", "title=Review&project_id=1&done=false", srv.URL, editor, 303)
+	if revision() <= initial {
+		t.Fatal("no WebSocket update")
+	}
+	for _, state := range []string{"true", "false"} {
+		result, _ := request("GET", "/session", "", "", editor, 200)
+		if !strings.Contains(result, `"notice":`+state) {
+			t.Fatal("flash lifetime")
+		}
+	}
+	if out, err := app("jobs:enqueue", "close_project", "1").CombinedOutput(); err != nil {
+		t.Fatalf("enqueue: %s %v", out, err)
+	}
+	if out, err := app("jobs:work").CombinedOutput(); err != nil {
+		t.Fatalf("work: %s %v", out, err)
+	}
+	if revision() <= initial+1 {
+		t.Fatal("no job update")
+	}
+	result, _ := request("GET", "/tasks", "", "", reader, 200)
+	if !strings.Contains(result, `"done":true`) {
+		t.Fatal("job did not persist")
+	}
+	request("DELETE", "/session", "", srv.URL, reader, 204)
+	request("GET", "/board", "", "", reader, 401)
+	if _, _, err := ws.Read(ctx); err == nil {
+		t.Fatal("socket survived revocation")
+	}
+}
