@@ -129,7 +129,8 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
                 return 1
             }
         }
-        let code = render(name, fields, mode != "model" && std.sys.Fs.exists("app/nested.blood")?)
+        let routing = mode != "model" && std.sys.Fs.exists("app/routing.blood")?
+        let code = render(name, fields, mode != "model" && std.sys.Fs.exists("app/nested.blood")?, routing)
         let modern = std.sys.Fs.exists("app/live.blood")?
         if !modern && mode != "model" {
             for field in fields {
@@ -151,7 +152,8 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
             resources.sort()
             pending.push(("app/controllers/${name}_controller.blood", code.controller.clone()))
             pending.push(("app/views/$name.blood", if modern { code.view.clone() } else { code.view.replace("app.rich_text(", "html.escape_text(") }))
-            pending.push(("test/${name}_tests.blood", RESOURCE_TEST.replace("@name", name)))
+            let test_code = if routing { MOUNT_TEST } else { RESOURCE_TEST }
+            pending.push(("test/${name}_tests.blood", test_code.replace("@name", name)))
         }
     }
     if mode != "controller" && mode != "job" {

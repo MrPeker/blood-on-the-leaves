@@ -10,7 +10,7 @@ leaves db:seed
 leaves server
 ```
 
-Open [the journal](http://127.0.0.1:3000/read). Create a post. Select Comment on entry under a post. The form already contains its post ID. Return to the journal to see the latest 20 entries and their comments.
+Open [the journal](http://127.0.0.1:3000/read). Create a post. Select Comment on entry under a post. The URL identifies the post. Enter the author and comment, then save. Return to the journal to see the latest 20 entries and their comments.
 
 Search posts from [the collection page](http://127.0.0.1:3000/posts) or request JSON.
 
@@ -21,6 +21,19 @@ curl 'http://127.0.0.1:3000/posts?q=frost&sort=title'
 Edit `app/controllers/read_page.blood` to change the feed. The comments model has a foreign key to the posts table.
 
 Use local test data only in development. The server listens on loopback. The default configuration lets any local client change data.
+
+## Comments for one post
+
+Open [comments on the second post](http://127.0.0.1:3000/posts/2/comments). Select **New record**. The post ID comes from the URL. Submit only the author and body.
+
+```sh
+curl http://127.0.0.1:3000/posts/2/comments \
+  -H 'Content-Type: application/json' \
+  -d '{"author":"Kai","body":"Two birds in the trees"}'
+curl 'http://127.0.0.1:3000/posts/2/comments?q=birds'
+```
+
+The feed uses `app.route_post_comments(post.id).new_path()`. See [Resource routes](https://leaves.mrpeker.com/docs#routing). A comment requested through a different post returns 404.
 
 ## Publish a post and comments together
 
@@ -46,7 +59,7 @@ The following instructions apply to SQLite builds.
 
 Write `**bold**` text or enclose inline code in backticks. The feed loads comments for the displayed posts in one query.
 
-The feed refreshes after committed record changes when served through the Leaves 0.6 gateway. Readers can view records. Editors can change all records. Run one gateway instance per application.
+The feed refreshes after committed record changes when served through the Leaves 0.7 gateway. Readers can view records. Editors can change all records. Run one gateway instance per application.
 
 Follow the [deployment guide](https://leaves.mrpeker.com/docs#deployment). Build the gateway from the framework repository. Build this app with `leaves build`. The service launcher and backup utility are in `scripts/`. Use the [recovery guide](https://leaves.mrpeker.com/docs#recovery) before upgrading.
 

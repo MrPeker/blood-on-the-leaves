@@ -44,25 +44,8 @@ priv layer Web(auth: str): http.App needs { sql.Db, std.sys.Random } {
         b.add(.Post, "/session", LOGIN)?
         b.add(.Delete, "/session", LOGOUT)?
         custom_routes(mut b)?
-        let index: u32 = 0
-        for path in paths() {
-            let start = 3 + index * ACTIONS
-            b.add(.Get, path, start)?
-            if index < RESOURCE_COUNT {
-                b.add(.Post, path, start + 1)?
-                b.add(.Get, "$path/new", start + 2)?
-                b.add(.Get, "$path/{id}", start + 3)?
-                b.add(.Get, "$path/{id}/edit", start + 4)?
-                b.add(.Put, "$path/{id}", start + 5)?
-                b.add(.Patch, "$path/{id}", start + 6)?
-                b.add(.Delete, "$path/{id}", start + 7)?
-                b.add(.Post, "$path/{id}", start + 8)?
-                let file_id = FILE_BASE + index * 3
-                b.add(.Put, "$path/{id}/attachment", file_id)?
-                b.add(.Get, "$path/{id}/attachment", file_id + 1)?
-                b.add(.Delete, "$path/{id}/attachment", file_id + 2)?
-            }
-            index += 1
+        for endpoint in endpoints() {
+            b.add(endpoint.method, endpoint.path, endpoint.id)?
         }
     }
 
@@ -76,8 +59,8 @@ priv layer Web(auth: str): http.App needs { sql.Db, std.sys.Random } {
         }
         if http.unmatched_response(req) is .Some(answer) { return answer }
         if req.route_id == 0 {
-            if wants_html(req) { return home(paths()) }
-            return http.Response.json(200, paths())
+            if wants_html(req) { return home(home_paths()) }
+            return http.Response.json(200, home_paths())
         }
         if req.route_id == 1 {
             return http.Response.text(200, CLIENT.clone()).with_content_type("text/javascript; charset=utf-8")
@@ -93,7 +76,7 @@ priv layer Web(auth: str): http.App needs { sql.Db, std.sys.Random } {
             if req.route_id >= CUSTOM_BASE { return custom_action(req)? }
             if req.route_id == LOGIN || req.route_id == LOGOUT { return http.Response.status_json(404) }
             if req.route_id >= FILE_BASE { return attachment(req)? }
-            dispatch((req.route_id - 3) / ACTIONS, req)?
+            dispatch(controller_index((req.route_id - 3) / ACTIONS)?, req)?
         } catch {
             http.Answered { answer } => answer,
             err => {
@@ -116,13 +99,13 @@ pub fn error_status(err: sql.Error) -> u16 {
 
 priv fn list_routes() needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out("GET /\nGET /up\nGET $CSS_PATH\nGET /assets/leaves.js\nGET /_leaves/revision\nPOST|DELETE /session\n")?
-    let index: u32 = 0
-    for path in paths() {
-        std.sys.Stdio.write_out("GET $path\n")?
-        if index < RESOURCE_COUNT {
-            std.sys.Stdio.write_out("POST $path\nGET $path/new\nGET $path/:id/edit\nGET|PUT|PATCH|DELETE|POST $path/:id\nGET|PUT|DELETE $path/:id/attachment\n")?
+    for endpoint in endpoints() {
+        let method = match endpoint.method {
+            .Get => "GET", .Post => "POST", .Put => "PUT", .Patch => "PATCH", .Delete => "DELETE",
+            _ => continue,
         }
-        index += 1
+        let path = describe(endpoint)
+        std.sys.Stdio.write_out("$method $path\n")?
     }
 }
 
@@ -355,6 +338,22 @@ priv fn database_task(action: str) needs { sql.Db, std.sys.Fs, std.sys.Stdio } f
 }
 "###
 
+priv const MOUNT_TEST: str = r###"namespace app
+
+test "route @name and reject unknown records" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory, Web("") } {
+        let _ = migrate()?
+        let route = standard("@name")
+        let index = http.call(.Get, "/@name").status
+        if route.allows(.Index) { assert index == 200 } else { assert index == 404 || index == 405 }
+        let form = http.call(.Get, "/@name/new").status
+        if route.allows(.New) { assert form == 200 } else { assert form == 404 || form == 405 }
+        let missing = http.call(.Get, "/@name/0").status
+        if route.allows(.Show) { assert missing == 404 } else { assert missing == 404 || missing == 405 }
+    }
+}
+"###
+
 priv const RESOURCE_TEST: str = r###"namespace app
 
 test "list @name and reject unknown records" {
@@ -376,7 +375,7 @@ pub fn index() -> http.Response {
 
 priv const SQLITE: str = r###"        let file = std.sys.Env.var("LEAVES_DATABASE") ?? "$env.sqlite3"
         if action == "about" {
-            std.sys.Stdio.write_out("Leaves 0.6.0\nEnvironment: $env\nDatabase: $file\n")?
+            std.sys.Stdio.write_out("Leaves 0.7.0\nEnvironment: $env\nDatabase: $file\n")?
             return
         }
         if production {
@@ -391,7 +390,7 @@ priv const SQLITE: str = r###"        let file = std.sys.Env.var("LEAVES_DATABAS
 "###
 
 priv const POSTGRES: str = r###"        if action == "about" {
-            std.sys.Stdio.write_out("Leaves 0.6.0\nEnvironment: $env\nDatabase: PostgreSQL\n")?
+            std.sys.Stdio.write_out("Leaves 0.7.0\nEnvironment: $env\nDatabase: PostgreSQL\n")?
             return
         }
         if production {

@@ -108,13 +108,20 @@ pub fn Scope.load(move q: Scope) -> Vec<Record> needs { sql.Db } fails { sql.Err
     sql.query_as<Record>("SELECT id, @columns FROM \"@name\" $clause ORDER BY ${q.sort} LIMIT ? OFFSET ?", q.params)?
 }
 
-pub fn search(term: str, order: str = "id", descending: bool = false, limit: i64 = -1, offset: i64 = 0) -> Vec<Record> needs { sql.Db } fails { sql.Error } {
+pub fn search(term: str, order: str = "id", descending: bool = false, limit: i64 = -1, offset: i64 = 0, owner: str = "", parent_id: i64 = 0) -> Vec<Record> needs { sql.Db } fails { sql.Error } {
     let allowed: Vec<str> = ["id", @keys]
     if !allowed.contains(order) || offset < 0 || limit < -1 { fail .Usage }
     let direction = if descending { "DESC" } else { "ASC" }
-    let filter = if term.is_empty() { "" } else if sql.Db.dialect() is .Postgres { "WHERE @pg_search" } else { "WHERE @search" }
+    let filter = if term.is_empty() { "" } else if sql.Db.dialect() is .Postgres { "@pg_search" } else { "@search" }
     let args: Vec<sql.Val> = []
     if !term.is_empty() { args.push(sql.text(term)) }
+    if !owner.is_empty() {
+        check_column(owner)?
+        if parent_id <= 0 { fail .Usage }
+        filter = if term.is_empty() { "\"$owner\" = ?1" } else { "($filter) AND \"$owner\" = ?2" }
+        args.push(sql.int(parent_id))
+    }
+    if !filter.is_empty() { filter = "WHERE $filter" }
     args.push(sql.int(bound(limit)))
     args.push(sql.int(offset))
     sql.query_as<Record>("SELECT id, @columns FROM \"@name\" $filter ORDER BY \"$order\" $direction, id LIMIT ? OFFSET ?", args)?
@@ -247,7 +254,7 @@ priv fn parse_fields(specs: [str]) -> Vec<Field> fails { std.Malformed } {
 
 priv struct Code { schema: str, pg_schema: str, model: str, controller: str, view: str }
 
-priv fn render(name: str, fields: Vec<Field>, nested_writes: bool = false) -> Code {
+priv fn render(name: str, fields: Vec<Field>, nested_writes: bool = false, routing: bool = false) -> Code {
     let members = ""
     let from_row = ""
     let from_input = ""
@@ -256,6 +263,8 @@ priv fn render(name: str, fields: Vec<Field>, nested_writes: bool = false) -> Co
     let validate = ""
     let check_patch = ""
     let associations = ""
+    let parents = ""
+    let owners = ""
     let form = ""
     let controls = ""
     let widgets: Vec<str> = []
@@ -283,6 +292,8 @@ priv fn render(name: str, fields: Vec<Field>, nested_writes: bool = false) -> Co
         if field.unique { definition.push(" UNIQUE") }
         if !field.parent.is_empty() {
             let parent = plural(field.parent)
+            parents.push("        \"$key\" => app.resource_$parent.exists(links.parent_id)?,\n")
+            owners.push("        \"$key\" => row.$member == links.parent_id,\n")
             if nested_writes { associations.push(CHILD_WRITER.replace("@ref", key)) }
             definition.push(" REFERENCES [$parent](id)")
             associations.push("pub fn preload_$key(parents: [app.resource_$parent.Record]) -> Map<i64, Vec<Record>> needs { sql.Db } fails { sql.Error } {\n    let ids: Vec<i64> = []\n    for row in parents { ids.push(row.id) }\n    sql.load_many<Record, i64>(\"$name\", \"$key\", ids.view_of(), |row: Record| -> i64 { row.$member })?\n}\n")
@@ -334,15 +345,26 @@ priv fn render(name: str, fields: Vec<Field>, nested_writes: bool = false) -> Co
         pg_schema: "CREATE TABLE \"$name\" (id BIGSERIAL PRIMARY KEY, ${std.text.join(pg_schema, ", ")})",
         schema: "CREATE TABLE [$name] (id INTEGER PRIMARY KEY AUTOINCREMENT, ${std.text.join(schema, ", ")})",
         model: "${model.trim()}\n",
-        controller: CONTROLLER.replace("@parent_write", if nested_writes { PARENT_WRITE } else { "" })
+        controller: if routing {
+            SCOPED_CONTROLLER.replace("@name", name).replace("@form", form)
+                .replace("@parent_needs", if parents.is_empty() { "" } else { " needs { sql.Db }" })
+                .replace("@keys", std.text.join(keys, ", ")).replace("@parents", parents).replace("@owners", owners)
+        } else {
+            CONTROLLER.replace("@parent_write", if nested_writes { PARENT_WRITE } else { "" })
             .replace("@submit", if nested_writes { "persist(id, .Full { input }, app.form_collections(\"@name\", pairs)?)?" } else { "if id > 0 { update(id, input)? } else { create(input)? }" })
             .replace("@invalid", if nested_writes { "        http.Answered { .. } => return editor(id, pairs, \"Check the related records.\"),\n" } else { "" })
             .replace("@collections", if nested_writes { "    let groups = app.collections(req, \"@name\", [@keys])?\n" } else { "" })
             .replace("@partial", if nested_writes { "persist(id, .Partial { changes }, groups)?" } else { "patch(id, changes)?" })
             .replace("@full", if nested_writes { "persist(id, .Full { input }, groups)?" } else { "if id > 0 { update(id, input)? } else { create(input)? }" })
-            .replace("@name", name).replace("@form", form).replace("@keys", std.text.join(keys, ", ")),
-        view: VIEW.replace("@form_fields", if nested_writes { "pub fn form_fields() -> Vec<(str, str)> { [${std.text.join(widgets, ", ")}] }\n\n" } else { "" })
+            .replace("@name", name).replace("@form", form).replace("@keys", std.text.join(keys, ", "))
+        },
+        view: if routing {
+            SCOPED_VIEW.replace("@name", name).replace("@widgets", std.text.join(widgets, ", "))
+                .replace("@rich", std.text.join(rich, ", ")).replace("@pairs", pairs)
+        } else {
+            VIEW.replace("@form_fields", if nested_writes { "pub fn form_fields() -> Vec<(str, str)> { [${std.text.join(widgets, ", ")}] }\n\n" } else { "" })
             .replace("@nested_forms", if nested_writes { "    body.push(app.nested_forms(\"@name\", pairs))\n" } else { "" })
-            .replace("@rich", std.text.join(rich, ", ")).replace("@name", name).replace("@controls", controls).replace("@pairs", pairs),
+            .replace("@rich", std.text.join(rich, ", ")).replace("@name", name).replace("@controls", controls).replace("@pairs", pairs)
+        },
     }
 }

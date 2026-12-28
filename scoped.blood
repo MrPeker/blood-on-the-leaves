@@ -1,0 +1,204 @@
+namespace leaves
+
+priv const SCOPED_CONTROLLER: str = r###"namespace app.resource_@name
+
+priv fn read_form(pairs: [(str, str)]) -> Input fails { http.Answered } {
+    Input {
+@form    }
+}
+
+priv fn check_parent(links: app.Links)@parent_needs fails { sql.Error } {
+    let found = match links.route.owner {
+        "" => true,
+@parents        _ => false,
+    }
+    if !found { fail .NotFound }
+}
+
+priv fn owned(row: Record, links: app.Links) fails { sql.Error } {
+    let matches = match links.route.owner {
+        "" => true,
+@owners        _ => false,
+    }
+    if !matches { fail .NotFound }
+}
+
+priv fn index(req: http.Request, links: app.Links) -> http.Response needs { sql.Db } fails { sql.Error, http.Answered } {
+    let query = app.query(req)?
+    let fallback: i64 = if req.header("X-Leaves-Role").is_some() { 100 } else { -1 }
+    let limit = app.page_number(query, "limit", fallback)?
+    let offset = app.page_number(query, "offset", 0)?
+    let term = http.Form.get_cloned(query, "q") ?? ""
+    let order = http.Form.get_cloned(query, "sort") ?? "id"
+    let direction = http.Form.get_cloned(query, "direction") ?? "asc"
+    if direction != "asc" && direction != "desc" { fail app.reject(400) }
+    let rows = search(term, order, direction == "desc", limit, offset, links.route.owner, links.parent_id) catch {
+        sql.Error.Usage => fail app.reject(400),
+        _ => ?,
+    }
+    if app.wants_html(req) { return listing(rows, term, links) }
+    http.Response.json(200, rows)
+}
+
+priv enum Submission { Full { input: Input }, Partial { changes: Patch } }
+
+priv fn persist(id: i64, submission: Submission, groups: Vec<app.Collection>, links: app.Links) -> Record needs { sql.Db } fails { sql.Error, http.Answered } {
+    sql.tx_write(|mut tx: sql.Tx| -> Record {
+        provide { sql.InTx(tx.id()) } {
+            if links.parent_id > 0 && id > 0 { owned(locked(id)?, links)? }
+            let saved = match submission {
+                .Full { input } => save(id, input)?,
+                .Partial { changes } => change(id, changes)?,
+            }
+            app.write_children("@name", saved.id, groups.view_of())?
+            saved
+        }
+    })?
+}
+
+priv fn remove(id: i64, links: app.Links) needs { sql.Db } fails { sql.Error } {
+    if links.parent_id == 0 { return destroy(id)? }
+    sql.tx_write(|mut tx: sql.Tx| -> () {
+        provide { sql.InTx(tx.id()) } {
+            owned(locked(id)?, links)?
+            destroy(id)?
+        }
+    })?
+}
+
+priv fn submit(req: http.Request, id: i64, links: app.Links) -> http.Response needs { sql.Db } fails { sql.Error, http.Answered } {
+    let pairs = app.form_data(req)?
+    if links.parent_id > 0 {
+        if http.Form.get_cloned(pairs, links.route.owner).is_some() { fail app.reject(422) }
+        pairs.push((links.route.owner.clone(), "${links.parent_id}"))
+    }
+    if id > 0 {
+        match http.Form.get_cloned(pairs, "_method") ?? "" {
+            "delete" => {
+                if !links.allows(.Destroy) { fail app.reject(405) }
+                remove(id, links)?
+                return app.redirect(links.back())
+            },
+            "patch" => if !links.allows(.Update) { fail app.reject(405) },
+            _ => return http.Response.status_json(405),
+        }
+    }
+    let input = read_form(pairs) ?? return editor(id, pairs, "Check the field types.", links)
+    if !valid(input) { return editor(id, pairs, "Complete all fields.", links) }
+    let saved = try {
+        persist(id, .Full { input }, app.form_collections("@name", pairs)?, links)?
+    } catch {
+        http.Answered { .. } => return editor(id, pairs, "Check the related records.", links),
+        sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint =>
+            return editor(id, pairs, "Check the unique values and related records.", links),
+        _ => ?,
+    }
+    app.redirect(if links.allows(.Show) { links.member(saved.id) } else { links.back() })
+}
+
+pub fn handle(req: http.Request) -> http.Response needs { sql.Db } fails { sql.Error, http.Answered } {
+    let action = (req.route_id - 3) % app.ACTIONS
+    let links = app.links_for(req, "@name")?
+    check_parent(links)?
+    if action == 0 { return index(req, links)? }
+    if action == 2 { return editor(0, app.query(req)?, "", links) }
+    let position: u64 = if links.parent_id > 0 { 1 } else { 0 }
+    let id = std.num.parse_i64(req.param(position) ?? "") ?? 0
+    if action != 1 && id <= 0 { fail .NotFound }
+    if action == 3 || action == 4 {
+        let row = find(id)?
+        owned(row, links)?
+        if action == 4 { return editor(id, attributes(row), "", links) }
+        if app.wants_html(req) { return detail(row, links) }
+        return http.Response.json(200, row)
+    }
+    if action == 7 {
+        remove(id, links)?
+        return http.Response.no_content()
+    }
+    if req.method() == .Post && app.media(req) == "application/x-www-form-urlencoded" {
+        return submit(req, id, links)?
+    }
+    if action == 8 { return http.Response.status_json(405) }
+    if app.media(req) != "application/json" { return http.Response.status_json(415) }
+    let groups = app.collections(req, "@name", [@keys])?
+    if action == 6 {
+        let changes = app.scoped_json<Patch>(req, links, true)?
+        if !valid_patch(changes) { return http.Response.status_json(422) }
+        return http.Response.json(200, persist(id, .Partial { changes }, groups, links)?)
+    }
+    let input = app.scoped_json<Input>(req, links, false)?
+    if !valid(input) { return http.Response.status_json(422) }
+    let created = persist(id, .Full { input }, groups, links)?
+    if action == 5 { return http.Response.json(200, created) }
+    let response = http.Response.json(201, created)
+    if !links.allows(.Show) { return response }
+    response.with_header("Location", links.member(created.id))
+}
+"###
+
+priv const SCOPED_VIEW: str = r###"namespace app.resource_@name
+
+pub fn form_fields() -> Vec<(str, str)> { [@widgets] }
+
+priv fn rich_fields() -> Vec<str> { [@rich] }
+
+priv fn attributes(row: Record) -> Vec<(str, str)> {
+    [
+@pairs    ]
+}
+
+priv fn listing(rows: Vec<Record>, term: str, links: app.Links) -> http.Response {
+    let body = "<header><h1>@name</h1>"
+    if links.allows(.New) && links.allows(.Create) {
+        body.push("<a class='button' href='${links.new_path()}'>New record</a>")
+    }
+    body.push("</header><form method='get' action='${links.base}'><label>Search<input type='search' name='q' value='${html.escape_attr(term)}'></label><button>Search</button></form>")
+    if rows.is_empty() { body.push("<p>No records yet.</p>") }
+    for row in rows {
+        let first = attributes(row)[0].1.clone()
+        let label = if links.allows(.Show) { "<a href='${links.member(row.id)}'>#${row.id}</a>" } else { "#${row.id}" }
+        body.push("<article>$label<span>${html.escape_text(first)}</span></article>")
+    }
+    app.layout(200, "@name", body)
+}
+
+priv fn detail(row: Record, links: app.Links) -> http.Response {
+    let path = links.member(row.id)
+    let body = "<header><h1>@name #${row.id}</h1>"
+    if links.allows(.Edit) && links.allows(.Update) {
+        body.push("<a class='button' href='${links.edit_path(row.id)}'>Edit</a>")
+    }
+    body.push("</header><dl>")
+    for pair in attributes(row) {
+        let value = if rich_fields().contains(pair.0) { app.rich_text(pair.1) } else { html.escape_text(pair.1) }
+        body.push("<dt>${pair.0.replace("_", " ")}</dt><dd>$value</dd>")
+    }
+    body.push("</dl><footer>")
+    if links.allows(.Index) { body.push("<a href='${links.base}'>Back to @name</a>") }
+    if links.allows(.Destroy) {
+        body.push("<form method='post' action='$path'><button class='danger' name='_method' value='delete'>Delete</button></form>")
+    }
+    body.push("</footer>")
+    app.layout(200, "@name #${row.id}", body)
+}
+
+priv fn editor(id: i64, pairs: [(str, str)], message: str, links: app.Links) -> http.Response {
+    let path = if id == 0 { links.base.clone() } else { links.member(id) }
+    let title = if id == 0 { "New record" } else { "Edit record #$id" }
+    let body = "<h1>$title</h1><form method='post' action='$path'>"
+    if id > 0 { body.push("<input type='hidden' name='_method' value='patch'>") }
+    if !message.is_empty() { body.push("<p role='alert'>${html.escape_text(message)}</p>") }
+    for field in form_fields() {
+        if field.0 != links.route.owner { body.push(app.control(field.0, field.1, pairs)) }
+    }
+    body.push(app.nested_forms("@name", pairs))
+    let back = if id > 0 && links.allows(.Show) { path.clone() } else { links.back() }
+    body.push("<footer>")
+    if (id == 0 && links.allows(.Create)) || (id > 0 && links.allows(.Update)) {
+        body.push("<button>Save</button>")
+    }
+    body.push("<a href='$back'>Cancel</a></footer></form>")
+    app.layout(if message.is_empty() { 200 } else { 422 }, title, body)
+}
+"###

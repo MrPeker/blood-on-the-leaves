@@ -1,0 +1,267 @@
+namespace leaves
+
+priv const RESOURCE_ROUTES: str = r###"namespace app
+
+// Edit the default action set for a resource here.
+priv fn standard(resource: str) -> Mount {
+    Mount { resource: resource.clone() }
+}
+
+priv fn mounts() -> Vec<Mount> {
+    let routes: Vec<Mount> = []
+    return routes
+}
+"###
+
+priv fn action_names(option: str) -> str fails { std.Malformed } {
+    let selected: Vec<str> = []
+    for part in option.split(",") {
+        let action = match part {
+            "index" => ".Index",
+            "show" => ".Show",
+            "new" => ".New",
+            "create" => ".Create",
+            "edit" => ".Edit",
+            "update" => ".Update",
+            "destroy" => ".Destroy",
+            _ => fail std.Malformed { at: 0 },
+        }
+        if selected.contains(action) { fail std.Malformed { at: 0 } }
+        selected.push(action)
+    }
+    if selected.is_empty() { fail std.Malformed { at: 0 } }
+    std.text.join(selected, ", ")
+}
+
+priv fn mount_resource(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let nested_route = args.len() > 3 && !args[3].starts_with("--")
+    let first = snake(args[2])
+    let child = if nested_route { snake(args[3]) } else { first.clone() }
+    if !identifier(first) || !identifier(child) { fail std.Malformed { at: 0 } }
+    let resource = plural(child)
+    let parent = if nested_route { plural(first) } else { "" }
+    let owner = if nested_route { "${first}_id" } else { "" }
+    let prefix = ""
+    let alias = ""
+    let filter = ""
+    let shallow = false
+    let start: u64 = if nested_route { 4 } else { 3 }
+    for arg in args[start..args.len()] {
+        if arg == "--shallow" && nested_route && !shallow {
+            shallow = true
+        } else if arg.starts_with("--prefix=/") && prefix.is_empty() {
+            prefix = arg[9..arg.len()].clone()
+            for segment in prefix[1..prefix.len()].clone().split("/") {
+                if !identifier(segment) { fail std.Malformed { at: 0 } }
+            }
+        } else if arg.starts_with("--as=") && alias.is_empty() {
+            alias = arg[5..arg.len()].clone()
+            if !identifier(alias) { fail std.Malformed { at: 0 } }
+        } else if arg.starts_with("--only=") && filter.is_empty() {
+            filter = "only: [${action_names(arg[7..arg.len()])?}], "
+        } else if arg.starts_with("--except=") && filter.is_empty() {
+            filter = "except: [${action_names(arg[9..arg.len()])?}], "
+        } else { fail std.Malformed { at: 0 } }
+    }
+    let standard_route = !nested_route && prefix.is_empty()
+    if standard_route && filter.is_empty() { fail std.Malformed { at: 0 } }
+    if shallow && (filter.contains(".Show") || filter.contains(".Edit") || filter.contains(".Update") || filter.contains(".Destroy")) { fail std.Malformed { at: 0 } }
+    let path = "config/resources.blood"
+    let resources = files("app/controllers", "_controller.blood")?
+    if !std.sys.Fs.exists(path)? || !resources.contains(resource) || (nested_route && !resources.contains(parent)) {
+        std.sys.Stdio.eprintln("Generate the required scaffolds in an application with resource routing.")
+        return 1
+    }
+    if !std.sys.Fs.read_text("app/controllers/${resource}_controller.blood")?.contains("app.links_for(req, \"$resource\")") {
+        std.sys.Stdio.eprintln("Upgrade the resource controller before adding routes.")
+        return 1
+    }
+    if nested_route && !std.sys.Fs.read_text("app/models/$resource.blood")?.contains("app.resource_$parent.find(row.r#$owner)") {
+        std.sys.Stdio.eprintln("The child scaffold needs a ${first}:references field.")
+        return 1
+    }
+    if alias.is_empty() {
+        let stem = if nested_route { "${first}_$resource" } else { resource.clone() }
+        alias = if prefix.is_empty() { stem.clone() } else { "${prefix[1..prefix.len()].clone().replace("/", "_")}_$stem" }
+    }
+    let spec = "resource: \"$resource\", parent: \"$parent\", prefix: \"$prefix\","
+    let config = std.sys.Fs.read_text(path)?
+    let marker = if standard_route { "    Mount { resource: resource.clone() }" } else { "    return routes" }
+    if config.split(marker).len() != 2 || config.contains(spec) || config.contains("fn mount_$alias(") {
+        std.sys.Stdio.eprintln("Cannot register route. Check the path, helper name and config/resources.blood.")
+        return 1
+    }
+    let param = if nested_route { "parent_id: i64" } else { "" }
+    let id = if nested_route { "parent_id" } else { "0" }
+    let registration = if standard_route { "    if resource == \"$resource\" { return mount_$alias() }\n" } else { "    routes.push(mount_$alias())\n" }
+    let code = "\npriv fn mount_$alias() -> Mount {\n    Mount { $spec owner: \"$owner\", ${filter}shallow: $shallow }\n}\n\npub fn route_$alias($param) -> Links {\n    mount_$alias().links($id)\n}\n"
+    let updated = config.replace(marker, "$registration$marker")
+    updated.push(code)
+    std.sys.Fs.write_atomic(path, updated)?
+    std.sys.Stdio.eprintln("Registered route_$alias in $path")
+    0
+}
+
+priv const ROUTING: str = r###"namespace app
+
+@derive(Copy, Eq)
+pub enum Action { Index, Create, New, Show, Edit, Update, Destroy, Attachment }
+
+pub struct Mount {
+    pub resource: str,
+    pub parent: str = "",
+    pub owner: str = "",
+    pub prefix: str = "",
+    pub shallow: bool = false,
+    pub only: Vec<Action> = [],
+    pub except: Vec<Action> = [],
+}
+
+pub fn Mount.allows(route: Mount, action: Action) -> bool {
+    (route.only.is_empty() || route.only.contains(action)) && !route.except.contains(action)
+}
+
+pub struct Links {
+    pub route: Mount,
+    pub parent_id: i64,
+    pub base: str,
+}
+
+priv fn Mount.collection(route: Mount, id: str) -> str {
+    if route.parent.is_empty() { return "${route.prefix}/${route.resource}" }
+    "${route.prefix}/${route.parent}/$id/${route.resource}"
+}
+
+pub fn Mount.links(route: Mount, id: i64) -> Links {
+    Links { route: route.clone(), parent_id: id, base: route.collection("$id") }
+}
+
+pub fn Links.allows(links: Links, action: Action) -> bool {
+    if links.route.shallow && action != .Index && action != .Create && action != .New {
+        return standard(links.route.resource).allows(action)
+    }
+    links.route.allows(action)
+}
+
+pub fn Links.new_path(links: Links) -> str { "${links.base}/new" }
+
+pub fn Links.member(links: Links, id: i64) -> str {
+    if links.route.shallow { return "/${links.route.resource}/$id" }
+    "${links.base}/$id"
+}
+
+pub fn Links.edit_path(links: Links, id: i64) -> str { "${links.member(id)}/edit" }
+
+pub fn Links.back(links: Links) -> str {
+    if links.allows(.Index) { links.base.clone() } else { "/" }
+}
+
+priv struct Endpoint {
+    method: http.Method,
+    path: str,
+    id: u32,
+}
+
+priv fn home_paths() -> Vec<str> {
+    let visible: Vec<str> = []
+    let index: u32 = 0
+    for path in paths() {
+        if index >= RESOURCE_COUNT || standard(path[1..path.len()].clone()).allows(.Index) {
+            visible.push(path.clone())
+        }
+        index += 1
+    }
+    visible
+}
+
+priv fn describe(endpoint: Endpoint) -> str {
+    let slot = ((endpoint.id - 3)/ACTIONS).to_u64()
+    let count = paths().len()
+    if endpoint.id < FILE_BASE && slot >= count {
+        let route = mounts()[slot-count].clone()
+        if !route.owner.is_empty() {
+            return endpoint.path.replace("{id}", ":${route.owner}").replace("{child_id}", ":id")
+        }
+    }
+    endpoint.path.replace("{id}", ":id")
+}
+
+priv fn endpoints() -> Vec<Endpoint> {
+    let entries: Vec<Endpoint> = []
+    let routes: Vec<Mount> = []
+    for path in paths() { routes.push(standard(path[1..path.len()].clone())) }
+    let count = routes.len()
+    for route in mounts() { routes.push(route.clone()) }
+    let slot: u32 = 0
+    for route in routes {
+        let start = 3 + slot * ACTIONS
+        let base = route.collection("{id}")
+        if slot >= RESOURCE_COUNT && slot.to_u64() < count {
+            entries.push(Endpoint { method: .Get, path: base.clone(), id: start })
+            slot += 1
+            continue
+        }
+        if route.allows(.Index) { entries.push(Endpoint { method: .Get, path: base.clone(), id: start }) }
+        if route.allows(.Create) { entries.push(Endpoint { method: .Post, path: base.clone(), id: start+1 }) }
+        if route.allows(.New) { entries.push(Endpoint { method: .Get, path: "$base/new", id: start+2 }) }
+        if !route.shallow {
+            let path = if route.parent.is_empty() { "$base/{id}" } else { "$base/{child_id}" }
+            if route.allows(.Show) { entries.push(Endpoint { method: .Get, path: path.clone(), id: start+3 }) }
+            if route.allows(.Edit) { entries.push(Endpoint { method: .Get, path: "$path/edit", id: start+4 }) }
+            if route.allows(.Update) {
+                entries.push(Endpoint { method: .Put, path: path.clone(), id: start+5 })
+                entries.push(Endpoint { method: .Patch, path: path.clone(), id: start+6 })
+            }
+            if route.allows(.Destroy) { entries.push(Endpoint { method: .Delete, path: path.clone(), id: start+7 }) }
+            if route.allows(.Update) || route.allows(.Destroy) {
+                entries.push(Endpoint { method: .Post, path: path.clone(), id: start+8 })
+            }
+            if slot < RESOURCE_COUNT && route.allows(.Attachment) {
+                let file_id = FILE_BASE + slot * 3
+                entries.push(Endpoint { method: .Put, path: "$path/attachment", id: file_id })
+                entries.push(Endpoint { method: .Get, path: "$path/attachment", id: file_id+1 })
+                entries.push(Endpoint { method: .Delete, path: "$path/attachment", id: file_id+2 })
+            }
+        }
+        slot += 1
+    }
+    entries
+}
+
+priv fn controller_index(slot: u32) -> u32 fails { sql.Error } {
+    let names = paths()
+    if slot.to_u64() < names.len() { return slot }
+    let route = mounts()[slot.to_u64()-names.len()].clone()
+    let index: u32 = 0
+    for path in names {
+        if index < RESOURCE_COUNT && path == "/${route.resource}" { return index }
+        index += 1
+    }
+    fail .NotFound
+}
+
+pub fn links_for(req: http.Request, resource: str) -> Links fails { sql.Error } {
+    let slot = ((req.route_id-3)/ACTIONS).to_u64()
+    let count = paths().len()
+    let route = if slot < count { standard(resource) } else { mounts()[slot-count].clone() }
+    if route.owner.is_empty() { return route.links(0) }
+    let id = std.num.parse_i64(req.param(0) ?? "") ?? fail .NotFound
+    if id <= 0 { fail .NotFound }
+    route.links(id)
+}
+
+pub fn scoped_json<T: std.Json>(req: http.Request, links: Links, partial: bool) -> T fails { http.Answered } {
+    let key = links.route.owner
+    if key.is_empty() { return req.json<T>()? }
+    let .Object { keys, values } = req.json<std.json.Value>()? else { fail reject(422) }
+    for i in 0..keys.len() {
+        if keys.get(i) == key { fail reject(422) }
+    }
+    if !partial {
+        keys.push(key.clone())
+        values.push(.Number { value: std.json.Number { text: "${links.parent_id}" } })
+    }
+    let data: std.json.Value = .Object { keys: move keys, values: move values }
+    std.json.decode<T>(std.json.encode(data)) ?? fail reject(422)
+}
+"###

@@ -241,6 +241,7 @@ def exercise(directory, **options):
         )
         request(port, "DELETE", "/posts/1", 409)
         request(port, "DELETE", f"/replies/{reply['id']}", 204)
+        check_reply_routes(port)
         request(
             port,
             "POST",
@@ -276,6 +277,48 @@ def exercise(directory, **options):
     ), events
 
 
+def check_reply_routes(port):
+    nested = "/posts/1/replies"
+    request(port, "GET", "/replies/new", 404)
+    assert request(port, "GET", nested, 200) == []
+    request(port, "POST", nested, 422, {"post_id": 1, "body": "duplicate owner"})
+    request(port, "POST", "/posts/998/replies", 404, {"body": "unbound"})
+    client = HTTPConnection("127.0.0.1", port, timeout=5)
+    headers = {
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Origin": f"http://127.0.0.1:{port}",
+    }
+    try:
+        client.request("GET", nested + "/new", headers={"Accept": "text/html"})
+        response = client.getresponse()
+        assert (
+            response.status == 200 and "name='post_id'" not in response.read().decode()
+        )
+        client.request("POST", nested, urlencode({"body": "A reply"}), headers)
+        response = client.getresponse()
+        response.read()
+        location = response.getheader("Location")
+        assert response.status == 303 and location.startswith("/replies/")
+        created = request(port, "GET", location, 200)
+        assert created["post_id"] == 1 and created["body"] == "A reply"
+        child = f"{nested}/{created['id']}"
+        request(port, "GET", child, 404)
+        request(port, "GET", location + "/edit", 404)
+        request(port, "DELETE", "/review" + child, 405)
+        client.request(
+            "POST", "/review" + child, urlencode({"_method": "delete"}), headers
+        )
+        response = client.getresponse()
+        response.read()
+        assert response.status == 405
+        assert request(port, "GET", "/review" + child, 200) == created
+        request(port, "PATCH", "/review" + child, 200, {"body": "Edited"})
+        assert request(port, "GET", location, 200)["body"] == "Edited"
+        request(port, "DELETE", location, 204)
+    finally:
+        client.close()
+
+
 def verify_tasks(app):
     def run(*args, success=True, **options):
         result = subprocess.run(
@@ -309,7 +352,13 @@ def verify_tasks(app):
     assert (app / "received.eml").read_bytes() == message
     with sqlite3.connect(app / "development.sqlite3") as db:
         assert db.execute("SELECT count(*) FROM leaves_mail").fetchone()[0] == 0
-    assert "GET /posts" in run("routes")
+    routes = run("routes")
+    assert "GET /posts" in routes
+    assert "GET /posts/:post_id/replies/new" in routes
+    assert "GET /posts/:post_id/replies/:id" not in routes
+    assert "PATCH /review/posts/:post_id/replies/:id" in routes
+    assert "DELETE /review/posts/:post_id/replies/:id" not in routes
+    assert "GET /replies/new" not in routes
     assert "down" in run("db:migrate:status")
     assert "Applied 4" in run("db:migrate")
     assert "Applied 0" in run("db:migrate")
@@ -394,6 +443,9 @@ def build_app(app, *flags):
         "posts title:string:unique views:integer published:boolean",
         "comments body:string",
         "scaffold Reply post:references body:text",
+        "routes Post Reply --shallow",
+        "routes Post Reply --prefix=/review --as=review_replies --except=destroy",
+        "routes Reply --except=edit,new",
         "controller About",
     ):
         subprocess.run([CLI, "generate", *resource.split()], cwd=app, check=True)

@@ -18,7 +18,7 @@ priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
         for reply in comments {
             body.push("<blockquote>${html.escape_text(reply.body)}<cite>${html.escape_text(reply.author)}</cite></blockquote>")
         }
-        body.push("<a href='/comments/new?post_id=${post.id}'>Comment on entry #${post.id}</a></section>")
+        body.push("<a href='${app.route_post_comments(post.id).new_path()}'>Comment on entry #${post.id}</a></section>")
     }
     app.layout(200, "Field journal", body)
 }

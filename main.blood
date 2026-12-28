@@ -1,10 +1,11 @@
 namespace leaves
 
-priv const USAGE: str = r#"Blood on the Leaves 0.6.0
+priv const USAGE: str = r#"Blood on the Leaves 0.7.0
   leaves new DIRECTORY [--database=postgresql]
   leaves generate scaffold Post title:string body:text published:boolean
   leaves generate model Comment post:references body:text
   leaves generate nested Post Comment [--allow-destroy]
+  leaves generate routes [Parent] Resource [--prefix=/api/v1] [--as=name] [--shallow] [--only=index,show | --except=destroy]
   leaves generate controller About
   leaves generate job NAME 'SQL_WITH_ONE_PARAMETER'
   leaves jobs:every NAME PAYLOAD INTERVAL_SECONDS | jobs:cancel NAME
@@ -41,6 +42,8 @@ priv fn create(dir: str, pg: bool) needs { std.sys.Fs } fails { std.sys.IoError,
     std.sys.write_text("$dir/config/nested.blood", NESTED_CONFIG)?
     std.sys.write_text("$dir/app/attachments.blood", ATTACHMENTS)?
     std.sys.write_text("$dir/app/delivery.blood", DELIVERY)?
+    std.sys.write_text("$dir/app/routing.blood", ROUTING)?
+    std.sys.write_text("$dir/config/resources.blood", RESOURCE_ROUTES)?
     std.sys.write_text("$dir/config/custom.blood", CUSTOM)?
     std.sys.write_text("$dir/db/database.blood", DATABASE)?
     std.sys.write_text("$dir/db/seeds.sql", "-- Insert seed records here. Run leaves db:seed to apply them.\n")?
@@ -92,7 +95,7 @@ priv fn execute(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
     }
     let action = args[0]
     if action == "--version" || action == "-v" {
-        std.sys.Stdio.write_out("Leaves 0.6.0\n")?
+        std.sys.Stdio.write_out("Leaves 0.7.0\n")?
         return 0
     }
     if action == "new" && (args.len() == 2 || (args.len() == 3 && args[2] == "--database=postgresql")) {
@@ -113,6 +116,7 @@ priv fn execute(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
     }
     if (action == "generate" || action == "g") && args.len() >= 3 {
         if args[1] == "nested" && args.len() >= 4 && !args[2].contains(":") { return nested(args)? }
+        if args[1] == "routes" && !args[2].contains(":") { return mount_resource(args)? }
         return scaffold(args)?
     }
     if action == "dbconsole" && args.len() == 1 {

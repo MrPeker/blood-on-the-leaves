@@ -18,7 +18,7 @@ priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
         let tasks = by_project.remove(project.id) ?? []
         tasks.sort_by { a, b => if a.title == b.title { a.id.cmp(b.id) } else { a.title.cmp(b.title) } }
         for task in tasks {
-            let card = "<a class='task' href='/tasks/${task.id}/edit'>${html.escape_text(task.title)}</a>"
+            let card = "<a class='task' href='${app.route_project_tasks(project.id).edit_path(task.id)}'>${html.escape_text(task.title)}</a>"
             if task.done {
                 closed.push(card)
             } else {
@@ -26,7 +26,7 @@ priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
                 remaining += 1
             }
         }
-        body.push("<section><header><h2>${html.escape_text(project.name)}</h2><a href='/tasks/new?project_id=${project.id}'>Add task to project #${project.id}</a></header>")
+        body.push("<section><header><h2>${html.escape_text(project.name)}</h2><a href='${app.route_project_tasks(project.id).new_path()}'>Add task to project #${project.id}</a></header>")
         body.push("<div class='board'><div><h3>Open ($remaining)</h3>$open</div><div><h3>Done</h3>$closed</div></div></section>")
     }
     app.layout(200, "Project board", body)

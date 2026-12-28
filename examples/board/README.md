@@ -10,7 +10,7 @@ leaves db:seed
 leaves server
 ```
 
-Open [the board](http://127.0.0.1:3000/board). Select a task, change Done to Yes, and save it. Return to the board to see the task in its new column. Select Add task under a project. The form already contains its project ID.
+Open [the board](http://127.0.0.1:3000/board). Select a task, change Done to Yes, and save it. Return to the board to see the task in its new column. Select Add task under a project. The URL identifies the project. Enter the task details and save.
 
 To close all the tasks for project 1, run these commands from another terminal in the same directory.
 
@@ -22,6 +22,20 @@ leaves jobs:work
 Refresh the board. Edit `app/controllers/board_page.blood` to change the columns. Edit `app/jobs/close_project_job.blood` to change the job.
 
 Use local test data only in development. The server listens on loopback. The default configuration lets any local client change data.
+
+## Work with one project
+
+Open [tasks for project 1](http://127.0.0.1:3000/projects/1/tasks). New tasks use the project ID in the URL. The board builds edit links with `app.route_project_tasks(project.id).edit_path(task.id)`.
+
+```sh
+curl http://127.0.0.1:3000/projects/1/tasks \
+  -H 'Content-Type: application/json' \
+  -d '{"title":"Mark the trail","done":false}'
+curl 'http://127.0.0.1:3000/projects/1/tasks?sort=title'
+curl http://127.0.0.1:3000/api/v1/tasks
+```
+
+The `api/v1` routes permit list and detail requests only. The ordinary task routes still allow changes. See [Resource routes](https://leaves.mrpeker.com/docs#routing).
 
 ## Create a project with tasks
 
@@ -47,7 +61,7 @@ The following instructions apply to SQLite builds.
 
 The board fetches projects and tasks in two queries. Each column lists tasks in title order. The open count changes when you move tasks.
 
-The board refreshes after committed record changes when served through the Leaves 0.6 gateway. Readers can view records. Editors can change all records. Run one gateway instance per application.
+The board refreshes after committed record changes when served through the Leaves 0.7 gateway. Readers can view records. Editors can change all records. Run one gateway instance per application.
 
 Follow the [deployment guide](https://leaves.mrpeker.com/docs#deployment). Build the gateway from the framework repository. Build this app with `leaves build`. The service launcher and backup utility are in `scripts/`. Use the [recovery guide](https://leaves.mrpeker.com/docs#recovery) before upgrading.
 

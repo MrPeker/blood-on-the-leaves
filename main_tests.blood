@@ -87,3 +87,43 @@ test "nested collections require a real reference and explicit deletion policy" 
         assert std.sys.Fs.read_text("config/nested.blood")? == config
     }
 }
+
+priv fn invalid_route(args: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let _ = mount_resource(args) catch {
+        std.Malformed { .. } => return true,
+        _ => ?,
+    }
+    false
+}
+
+test "resource routes validate registration, references and action selection" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null } {
+        for dir in ["app/controllers", "app/models", "app/views", "app/jobs", "config", "db/migrate", "test"] {
+            std.sys.Fs.make_dir_all(dir)?
+        }
+        std.sys.write_text("app/routing.blood", ROUTING)?
+        std.sys.write_text("app/nested.blood", NESTED)?
+        std.sys.write_text("config/resources.blood", RESOURCE_ROUTES)?
+        std.sys.write_text("config/routes.blood", routes([], [], [], []))?
+        assert scaffold(["g", "scaffold", "Post", "title:string"])? == 0
+        assert scaffold(["g", "scaffold", "Comment", "post:references", "body:text"])? == 0
+        assert mount_resource(["g", "routes", "Comment", "Post"])? == 1
+        for flag in ["--only=delete", "--only=index,index", "--as=../notes", "--prefix=/../api", "--shallow=true"] {
+            assert invalid_route(["g", "routes", "Post", "Comment", flag.clone()])?
+        }
+        assert invalid_route(["g", "routes", "Comment", "--only=index", "--except=show"])?
+        assert invalid_route(["g", "routes", "Post", "Comment", "--shallow", "--only=show"])?
+        assert std.sys.Fs.read_text("config/resources.blood")? == RESOURCE_ROUTES
+        assert mount_resource(["g", "routes", "Comment", "--only=index,show"])? == 0
+        assert mount_resource(["g", "routes", "Post", "Comment", "--as=notes", "--except=destroy"])? == 0
+        let config = std.sys.Fs.read_text("config/resources.blood")?
+        assert config.contains("pub fn route_notes(parent_id: i64)")
+        assert config.contains("only: [.Index, .Show]")
+        assert config.contains("except: [.Destroy]")
+        assert mount_resource(["g", "routes", "Post", "Comment"])? == 1
+        assert mount_resource(["g", "routes", "Post", "Comment", "--prefix=/api", "--as=notes"])? == 1
+        assert std.sys.Fs.read_text("config/resources.blood")? == config
+        assert scaffold(["g", "scaffold", "Book", "title:string"])? == 0
+        assert std.sys.Fs.read_text("config/resources.blood")? == config
+    }
+}

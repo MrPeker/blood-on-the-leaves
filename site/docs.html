@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.6.0/leaves-0.6.0.zip">Leaves 0.6.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.6.0.zip
-cd leaves-0.6.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.7.0/leaves-0.7.0.zip">Leaves 0.7.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.7.0.zip
+cd leaves-0.7.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -109,7 +109,7 @@ for post in posts {
       <h1>Nested writes</h1>
       <p>Save a post and its comments in one transaction. If any change fails, the database rolls back the entire request.</p>
       <h2>Enable a collection</h2>
-      <p>Start in a new directory with Leaves 0.6. Generate the parent first. The child needs a reference to the parent.</p>
+      <p>Start in a new directory with Leaves 0.7. Generate the parent first. The child needs a reference to the parent.</p>
       <pre>leaves new notebook
 cd notebook
 leaves g scaffold Post title:string body:text
@@ -212,6 +212,56 @@ sh examples/build.sh board ../board-pg --database=postgresql
 (cd ../journal-pg &amp;&amp; leaves db:seed &amp;&amp; leaves server -p 3100)</pre>
       <p>In a second terminal, set the board URL. Run <code>leaves db:seed</code> and <code>leaves server -p 3200</code> in <code>../board-pg</code>. Visit <a href="#examples">the example pages</a>. These builds omit the SQLite service and backup scripts.</p>
     </article>
+    <article id="routing">
+      <h1>Resource routes</h1>
+      <p>A scaffold creates paths for a collection, its records and their forms. Use <code>leaves routes</code> to list the registered resource methods and paths.</p>
+      <h2>Put comments under a post</h2>
+      <p>Start with a fresh application. The child needs a reference to the parent. Generate both scaffolds before registering their routes.</p>
+      <pre>leaves new journal
+cd journal
+leaves g scaffold Post title:string body:text
+leaves g scaffold Comment post:references body:text
+leaves g routes Post Comment
+leaves routes
+leaves server</pre>
+      <p>Create a post in another terminal. Use the returned post ID for the next requests.</p>
+      <pre>curl http://127.0.0.1:3000/posts \
+  -H 'Content-Type: application/json' \
+  -d '{"title":"Lake","body":"At dawn"}'
+curl -i http://127.0.0.1:3000/posts/1/comments \
+  -H 'Content-Type: application/json' \
+  -d '{"body":"The shore is quiet"}'
+curl 'http://127.0.0.1:3000/posts/1/comments?q=shore&amp;limit=10'</pre>
+      <p>Open <a href="http://127.0.0.1:3000/posts/1/comments/new">the comment form</a>. The URL supplies the post ID. Do not send <code>post_id</code> in the body. The server rejects an explicit parent field with 422.</p>
+      <table><tr><th>Path</th><th>Methods</th></tr>
+      <tr><td>/posts/:post_id/comments</td><td>GET lists the post’s comments. POST creates one.</td></tr>
+      <tr><td>/posts/:post_id/comments/new</td><td>GET opens the creation form.</td></tr>
+      <tr><td>/posts/:post_id/comments/:id</td><td>GET, PUT, PATCH and DELETE operate on one comment. POST handles browser submissions.</td></tr>
+      <tr><td>/posts/:post_id/comments/:id/edit</td><td>GET opens the edit form.</td></tr></table>
+      <p>A missing post or a comment that belongs to a different post returns 404. Search, sort and pagination apply to the selected post. The original comment routes remain available.</p>
+      <p>Use <a href="#nested">nested writes</a> when one request must save the parent and several children. The two generators work independently.</p>
+      <h2>Build paths in Blood</h2>
+      <p>The generator adds a named helper to <code>config/resources.blood</code>. Use it in a controller or view. The journal and board use these helpers.</p>
+      <pre>let links = app.route_post_comments(post.id)
+let list = links.base
+let form = links.new_path()
+let detail = links.member(comment.id)
+let edit = links.edit_path(comment.id)</pre>
+      <p>Use <code>--as=notes</code> to name the helper <code>app.route_notes(post.id)</code>. The helper name does not change the URL.</p>
+      <h2>Prefixes and action filters</h2>
+      <p>Stop the server before changing routes. This example adds list and detail paths under <code>/api/v1</code>. The original routes keep their actions.</p>
+      <pre>leaves g routes Comment --prefix=/api/v1 --only=index,show
+leaves g routes Post Comment --prefix=/review --except=destroy
+leaves routes</pre>
+      <p>Use one filter per declaration. Choose <code>index</code>, <code>show</code>, <code>new</code>, <code>create</code>, <code>edit</code>, <code>update</code> or <code>destroy</code>. PUT and PATCH both use <code>update</code>. A browser method override follows the same restrictions.</p>
+      <p>To limit the original routes, omit the prefix and parent. For example, <code>leaves g routes Comment --only=index,show</code> permits only list and detail requests on the original paths. This also omits the attachment routes. Other declarations and parent writes keep their own permissions.</p>
+      <p>Each route group has one declaration. Change an existing declaration in <code>config/resources.blood</code>. Restart the server after editing. Apply access controls to every path that can change the data.</p>
+      <h2>Shallow routes</h2>
+      <p>Use this option when the parent is required only for list, new and create actions. This example uses a separate prefix.</p>
+      <pre>leaves g routes Post Comment --prefix=/team --shallow</pre>
+      <p>List comments at <code>/team/posts/1/comments</code>. Read and change individual records at <code>/comments/:id</code>. The individual routes use the original resource permissions. Restrict shallow routes only by collection actions.</p>
+      <p>Generated routes support one parent level. Use <a href="#controllers">custom routes</a> for other URL patterns.</p>
+    </article>
     <article id="controllers">
       <h1>Controllers &amp; views</h1>
       <p>Controllers choose the response format. Browsers request HTML. Other clients receive JSON by default on collection and record paths.</p>
@@ -224,6 +274,7 @@ sh examples/build.sh board ../board-pg --database=postgresql
       <pre>leaves g controller About
 leaves server</pre>
       <p>Edit <code>app/controllers/about_page.blood</code> to change <code>/about</code>. The layout accepts trusted HTML. Use <code>html.escape_text</code> for dynamic text and <code>html.escape_attr</code> for attribute values.</p>
+      <p>See <a href="#routing">Resource routes</a> for generated parent paths and action filters.</p>
       <h2>Custom routes</h2>
       <p>Edit <code>config/custom.blood</code>. The generator preserves this file. Follow the database health check at <code>/up</code>. Add a route in <code>custom_routes</code>. Give each method a distinct ID.</p>
       <pre>b.add(.Get, "/post-count", CUSTOM_BASE + 1)?</pre>
@@ -305,14 +356,14 @@ app.cache_delete("intro")?</pre>
 cd leaves-journal
 leaves db:seed
 leaves server -p 3100</pre>
-      <p>Open <a href="http://127.0.0.1:3100/read">the journal</a>. Select Write an entry, then Add comment. Save the post and comments together. To comment on an existing post, select Comment on entry.</p>
+      <p>Open <a href="http://127.0.0.1:3100/read">the journal</a>. Select Write an entry, then Add comment. Save the post and comments together. To comment on an existing post, select Comment on entry. The URL sets the post ID.</p>
       <h2>Project board</h2>
       <p>Browse <a href="https://github.com/MrPeker/leaves-board">the board source</a>. Use a separate terminal for this example.</p>
       <pre>git clone https://github.com/MrPeker/leaves-board.git
 cd leaves-board
 leaves db:seed
 leaves server -p 3200</pre>
-      <p>Open <a href="http://127.0.0.1:3200/board">the board</a>. Select New project and use Add task for each new task. Save them together. Select an existing task to change its status. The README shows how to close a project with a queued job.</p>
+      <p>Open <a href="http://127.0.0.1:3200/board">the board</a>. Select New project and use Add task for each new task. Save them together. Select an existing task to change its status. The project URL identifies which tasks you can edit there. Try the read-only <a href="http://127.0.0.1:3200/api/v1/tasks">task list</a>. The README shows how to close a project with a queued job.</p>
       <p>To rebuild both projects from the <a href="https://github.com/MrPeker/blood-on-the-leaves">framework source</a>, see <code>examples/build.sh</code>.</p>
     </article>
     <article id="deployment">
@@ -400,7 +451,7 @@ leaves build</pre>
       <tr><td>POST /posts</td><td>201 with the new record and its Location header</td></tr><tr><td>PUT /posts/:id</td><td>Replace all editable fields</td></tr>
       <tr><td>PATCH /posts/:id</td><td>Change only the supplied fields</td></tr>
       <tr><td>DELETE /posts/:id</td><td>204 with an empty response</td></tr></table>
-      <p>See <a href="#models">search and sort</a>, <a href="#nested">nested writes</a>, <a href="#attachments">file endpoints</a> and <a href="#sessions">session endpoints</a> for other operations.</p>
+      <p>See <a href="#models">search and sort</a>, <a href="#routing">resource routes</a>, <a href="#nested">nested writes</a>, <a href="#attachments">file endpoints</a> and <a href="#sessions">session endpoints</a> for other operations.</p>
       <h2>Write a post</h2>
       <pre>curl -i http://127.0.0.1:3000/posts \
   -H 'Content-Type: application/json' \
@@ -440,6 +491,9 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.7.0</h2>
+      <p>New applications support <a href="#routing">resource routes</a> with a parent, named path helpers, prefixes, action filters and shallow routing. The journal and board now set the parent ID from the URL. The board also includes a read-only task API under <code>/api/v1</code>.</p>
+      <p>Generate a new application and scaffolds to use the routing templates. Port custom controllers and views. Keep applied migration files and test on a database copy. Route registration does not change the schema.</p>
       <h2>0.6.0</h2>
       <p>Use <a href="#nested">nested writes</a> to save a parent and its children together. Both examples let you add children on the parent form. The board also accepts task deletion through the project API.</p>
       <p>Generate a fresh app and both scaffolds with 0.6. Port your custom code and keep the original migration files. Register each collection. Test on a database copy before switching. Registering a collection does not change the schema.</p>

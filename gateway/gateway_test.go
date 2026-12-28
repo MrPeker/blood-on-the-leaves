@@ -176,6 +176,16 @@ func TestBoard(t *testing.T) {
 	if !strings.Contains(items, `"title":"Sketch"`) {
 		t.Fatal("nested task missing")
 	}
+	childPath := "/projects/1/tasks"
+	request("POST", childPath, `{"title":"Print","done":false}`, srv.URL, reader, 403)
+	request("POST", childPath, `{"title":"Print","done":false}`, srv.URL, editor, 201)
+	request("GET", childPath+"/1", "", "", reader, 404)
+	request("DELETE", childPath+"/1", "", srv.URL, editor, 404)
+	request("POST", "/api/v1/tasks", `{"title":"Ship","done":false}`, srv.URL, editor, 405)
+	visible, _ := request("GET", childPath+"?q=Print", "", "", reader, 200)
+	if !strings.Contains(visible, `"title":"Print"`) || strings.Contains(visible, `"title":"Sketch"`) {
+		t.Fatal("nested list returned the wrong tasks")
+	}
 	ws, _, err := websocket.Dial(ctx, "wss://"+gate.host+"/cable", &websocket.DialOptions{HTTPClient: client, HTTPHeader: http.Header{"Origin": {srv.URL}, "Cookie": {reader}}})
 	if err != nil {
 		t.Fatal(err)

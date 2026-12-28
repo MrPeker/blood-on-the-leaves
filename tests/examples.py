@@ -21,6 +21,95 @@ def page(port, path):
         client.close()
 
 
+def comment_routes(port):
+    collection = "/posts/2/comments"
+    other = "/posts/1/comments"
+    before = request(port, "GET", other, 200)
+    data = {"body": "North shore", "author": "Kai"}
+    created = request(port, "POST", collection, 201, data)
+    assert created["post_id"] == 2
+    record = f"{collection}/{created['id']}"
+    wrong = f"{other}/{created['id']}"
+    assert request(
+        port, "GET", collection + "?q=shore&sort=author&direction=desc", 200
+    ) == [created]
+    assert request(port, "GET", collection + "?q=shore&limit=1&offset=1", 200) == []
+    assert request(port, "GET", other, 200) == before
+    assert f"href='{record}'" in page(port, collection)
+    assert f"action='{record}'" in page(port, record + "/edit")
+    for path in (
+        "/posts/0/comments",
+        "/posts/abc/comments",
+        "/posts/999/comments/new",
+        wrong,
+        wrong + "/edit",
+    ):
+        request(port, "GET", path, 404)
+    for method, values in (
+        ("PUT", data),
+        ("PATCH", {"body": "Moved"}),
+        ("DELETE", None),
+    ):
+        request(port, method, wrong, 404, values)
+    for method, path in (("POST", collection), ("PUT", record), ("PATCH", record)):
+        request(port, method, path, 422, {**data, "post_id": 1})
+    assert request(port, "GET", record, 200) == created
+    updated = request(port, "PUT", record, 200, {"author": "Sam", "body": "Replaced"})
+    assert updated["post_id"] == 2
+    assert request(port, "PATCH", record, 200, {"body": "Changed"}) == {
+        **updated,
+        "body": "Changed",
+    }
+    client = HTTPConnection("127.0.0.1", port, timeout=5)
+    headers = {
+        "Accept": "text/html",
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Origin": f"http://127.0.0.1:{port}",
+    }
+    try:
+        for fields, status in (
+            ({**data, "post_id": 1}, 422),
+            ({**data, "body": " "}, 422),
+            (data, 303),
+        ):
+            client.request(
+                "POST", record, urlencode({**fields, "_method": "patch"}), headers
+            )
+            response = client.getresponse()
+            raw = response.read().decode()
+            assert response.status == status
+            if status == 303:
+                assert response.getheader("Location") == record
+            if fields["body"] == " ":
+                assert "role='alert'" in raw and f"action='{record}'" in raw
+        assert request(port, "GET", record, 200) == created
+    finally:
+        client.close()
+    request(port, "DELETE", record, 204)
+    request(port, "GET", record, 404)
+
+
+def task_routes(port, project):
+    api = "/api/v1/tasks"
+    rows = request(port, "GET", api, 200)
+    assert rows == request(port, "GET", "/tasks", 200)
+    task = next(row for row in rows if row["project_id"] == project)
+    path = f"{api}/{task['id']}"
+    assert request(port, "GET", path, 200) == task
+    assert "New record" not in page(port, api)
+    detail = page(port, path)
+    assert "Delete" not in detail and "Edit" not in detail
+    request(port, "POST", api, 405, task)
+    request(port, "PATCH", path, 405, {"done": False})
+    request(port, "DELETE", path, 405)
+    assert request(port, "GET", path, 200) == task
+    grouped = f"/projects/{project}/tasks"
+    assert request(port, "GET", grouped, 200) == [
+        row for row in rows if row["project_id"] == project
+    ]
+    assert f"href='{grouped}/{task['id']}/edit'" in page(port, "/board")
+
+
 def nested_comments(port):
     before = request(port, "GET", "/comments", 200)
     post = {"title": "First light", "body": "At dawn"}
@@ -176,7 +265,8 @@ def verify(base, databases=None):
     with server(base / "journal", **journal_options) as port:
         feed = page(port, "/read")
         assert "<strong>twelve</strong>" in feed
-        assert "/comments/new?post_id=2" in feed
+        assert "/posts/2/comments/new" in feed
+        assert "name='post_id'" not in page(port, "/posts/2/comments/new")
         assert "value='2'" in page(port, "/comments/new?post_id=2")
         assert "<img" not in page(port, "/comments/new?author=%3Cimg%3E")
         assert "The first frost" in feed and "north shore" in feed
@@ -197,6 +287,7 @@ def verify(base, databases=None):
             port, "/read"
         )
 
+        comment_routes(port)
         post = nested_comments(port)
         nested_form(port)
     with server(base / "journal", **journal_options) as port:
@@ -207,7 +298,8 @@ def verify(base, databases=None):
     board = base / "board"
     with server(board, **options) as port:
         assert "Proofread" in page(port, "/board").split("<h3>Done")[0]
-        assert "/tasks/new?project_id=1" in page(port, "/board")
+        assert "/projects/1/tasks/new" in page(port, "/board")
+        assert "name='project_id'" not in page(port, "/projects/1/tasks/new")
         assert "value='1'" in page(port, "/tasks/new?project_id=1")
         for args in (["jobs:enqueue", "close_project", "1"], ["jobs:work"]):
             subprocess.run(
@@ -221,6 +313,7 @@ def verify(base, databases=None):
         assert "Open (0)" in sections[0] and "Proofread" in sections[1]
         request(port, "DELETE", f"/projects/{empty['id']}", 204)
         project_id = nested_tasks(port)
+        task_routes(port, project_id)
     with server(board, **options) as port:
         assert request(port, "GET", f"/projects/{project_id}", 200)["name"] == "Final"
         assert [
