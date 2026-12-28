@@ -114,8 +114,8 @@ def file_request(port, method, expected, data=None, **headers):
         client.close()
 
 
-def session_checks(directory):
-    options = {"LEAVES_BASIC_AUTH": "user:test"}
+def session_checks(directory, **options):
+    options["LEAVES_BASIC_AUTH"] = "user:test"
     token = base64.b64encode(b"user:test").decode()
     with server(directory, **options) as port:
         request(port, "GET", "/posts", 401)
@@ -137,11 +137,21 @@ def session_checks(directory):
         cookie = header.split(";")[0]
         client.close()
         assert request(port, "GET", "/posts", 200, Authorization="Basic " + token) == []
-        with sqlite3.connect(directory / "development.sqlite3") as db:
-            assert (
-                db.execute("SELECT digest FROM leaves_sessions").fetchone()[0]
-                != cookie.split("=")[1]
+        if "LEAVES_DATABASE_URL" in options:
+            result = subprocess.run(
+                [CLI, "dbconsole"],
+                cwd=directory,
+                env={**ENV, **options},
+                input="SELECT digest FROM leaves_sessions;\n",
+                capture_output=True,
+                text=True,
+                check=True,
             )
+            digest = result.stdout.splitlines()[2].strip()
+        else:
+            with sqlite3.connect(directory / "development.sqlite3") as db:
+                digest = db.execute("SELECT digest FROM leaves_sessions").fetchone()[0]
+        assert len(digest) == 64 and digest != cookie.split("=")[1]
     with server(directory, **options) as port:
         request(port, "GET", "/posts", 401, Cookie=cookie[:-2])
         request(port, "GET", "/posts", 200, Cookie=cookie)
@@ -157,9 +167,9 @@ def session_checks(directory):
         request(port, "GET", "/posts", 401, Cookie=cookie)
 
 
-def exercise(directory):
+def exercise(directory, **options):
     post = {"title": "İlk 'yaprak' 🍂", "views": 0, "published": False}
-    with server(directory) as port:
+    with server(directory, **options) as port:
         assert request(port, "GET", "/", 200) == [
             "/comments",
             "/posts",
@@ -170,7 +180,9 @@ def exercise(directory):
         request(port, "POST", "/posts", 422, {"title": "missing fields"})
         request(port, "POST", "/posts", 422, {**post, "views": "bad"})
         assert request(port, "GET", "/posts", 200) == []
+        revision = request(port, "GET", "/_leaves/revision", 200)
         created = request(port, "POST", "/posts", 201, post)
+        assert request(port, "GET", "/_leaves/revision", 200) == revision + 1
         assert created == {"id": 1, **post}
         request(port, "POST", "/session", 404)
         file_request(port, "GET", 404)
@@ -204,13 +216,20 @@ def exercise(directory):
         request(port, "PATCH", "/posts/1", 422, {"title": None})
         updated["views"] = 41
         assert request(port, "PATCH", "/posts/1", 200, {"views": 41}) == updated
+        revision = request(port, "GET", "/_leaves/revision", 200)
+        request(port, "PATCH", "/posts/1", 409, {"views": 13})
+        assert request(port, "GET", "/posts/1", 200) == updated
+        assert request(port, "PATCH", "/posts/1", 200, {}) == updated
+        assert request(port, "GET", "/_leaves/revision", 200) == revision
         assert request(port, "GET", "/posts?limit=1&offset=1", 200) == []
         request(port, "GET", "/posts?limit=1001", 400)
         request(port, "POST", "/posts", 409, post)
         request(port, "POST", "/replies", 409, {"post_id": 44, "body": "not found"})
-        request(port, "POST", "/replies", 201, {"post_id": 1, "body": "related"})
+        reply = request(
+            port, "POST", "/replies", 201, {"post_id": 1, "body": "related"}
+        )
         request(port, "DELETE", "/posts/1", 409)
-        request(port, "DELETE", "/replies/1", 204)
+        request(port, "DELETE", f"/replies/{reply['id']}", 204)
         request(
             port,
             "POST",
@@ -220,7 +239,7 @@ def exercise(directory):
             "application/x-www-form-urlencoded",
             Origin="http://example.com",
         )
-    with server(directory) as port:
+    with server(directory, **options) as port:
         assert request(port, "GET", "/posts/1", 200) == updated
         assert file_request(port, "GET", 200)[0] == b"saved"
         request(port, "DELETE", "/posts/1", 204)
@@ -230,6 +249,20 @@ def exercise(directory):
         request(port, "GET", "/posts/1", 404)
         assert request(port, "GET", "/comments/1", 200)["body"] == "hello"
         check_forms(port)
+    events = subprocess.run(
+        ["./app-server", "cache:read", "events"],
+        cwd=directory,
+        env={**ENV, **options},
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    assert events == (
+        "save create created saved "
+        "save update updated saved "
+        "save update updated saved "
+        "destroy destroyed"
+    ), events
 
 
 def verify_tasks(app):
@@ -335,43 +368,65 @@ def verify_tasks(app):
         assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
 
 
+def build_app(app, *flags):
+    subprocess.run([CLI, "new", app, *flags], check=True)
+    notice = app / "LICENSE.leaves"
+    assert notice.read_bytes() == (CLI.parent / "LICENSE").read_bytes()
+    assert not (app / "LICENSE").exists()
+    notice.write_text("existing project notice")
+    assert (
+        subprocess.run([CLI, "new", app], check=False, capture_output=True).returncode
+        != 0
+    )
+    assert notice.read_text() == "existing project notice"
+    for resource in (
+        "posts title:string:unique views:integer published:boolean",
+        "comments body:string",
+        "scaffold Reply post:references body:text",
+        "controller About",
+    ):
+        subprocess.run([CLI, "generate", *resource.split()], cwd=app, check=True)
+    for args in [
+        [
+            "migration",
+            "IndexViews",
+            "CREATE INDEX idx_views ON posts(views)",
+            "DROP INDEX idx_views",
+        ],
+        ["job", "RenameComment", "UPDATE comments SET body = ?"],
+        ["job", "Broken", "UPDATE absent_table SET body = ?"],
+    ]:
+        subprocess.run([CLI, "g", *args], cwd=app, check=True)
+    # Exercise a real model extension through the generated controller.
+    model = app / "app/models/posts.blood"
+    marker = "    if phase == .BeforeSave"
+    assert model.read_text().count(marker) == 1
+    hook = """    let event = match phase {
+        .BeforeSave => "save", .BeforeCreate => "create", .AfterCreate => "created",
+        .BeforeUpdate => "update", .AfterUpdate => "updated", .AfterSave => "saved",
+        .BeforeDestroy => "destroy", .AfterDestroy => "destroyed",
+    }
+    let previous = app.cache_read("events")? ?? ""
+    app.cache_write("events", "$previous $event", 3600)?
+    if phase == .AfterUpdate && row.views == 13 { fail .Constraint }
+    if phase == .AfterCreate && row.id <= 0 { fail .Constraint }
+"""
+    model.write_text(
+        model.read_text()
+        .replace(
+            "on_change(phase: Phase, row: Record) fails",
+            "on_change(phase: Phase, row: Record) needs { sql.Db } fails",
+        )
+        .replace(marker, hook + marker)
+    )
+    subprocess.run([CLI, "check"], cwd=app, check=True)
+    subprocess.run(["blood", "build", "--dev", "-o", "app-server"], cwd=app, check=True)
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         app = Path(tmp) / "blog"
-        subprocess.run([CLI, "new", app], check=True)
-        notice = app / "LICENSE.leaves"
-        assert notice.read_bytes() == (CLI.parent / "LICENSE").read_bytes()
-        assert not (app / "LICENSE").exists()
-        notice.write_text("existing project notice")
-        assert (
-            subprocess.run(
-                [CLI, "new", app], check=False, capture_output=True
-            ).returncode
-            != 0
-        )
-        assert notice.read_text() == "existing project notice"
-        for resource in (
-            "posts title:string:unique views:integer published:boolean",
-            "comments body:string",
-            "scaffold Reply post:references body:text",
-            "controller About",
-        ):
-            subprocess.run([CLI, "generate", *resource.split()], cwd=app, check=True)
-        for args in [
-            [
-                "migration",
-                "IndexViews",
-                "CREATE INDEX idx_views ON posts(views)",
-                "DROP INDEX idx_views",
-            ],
-            ["job", "RenameComment", "UPDATE comments SET body = ?"],
-            ["job", "Broken", "UPDATE absent_table SET body = ?"],
-        ]:
-            subprocess.run([CLI, "g", *args], cwd=app, check=True)
-        subprocess.run([CLI, "check"], cwd=app, check=True)
-        subprocess.run(
-            ["blood", "build", "--dev", "-o", "app-server"], cwd=app, check=True
-        )
+        build_app(app)
         production = {
             "LEAVES_ENV": "production",
             "LEAVES_DATABASE": str(app / "prod.sqlite3"),

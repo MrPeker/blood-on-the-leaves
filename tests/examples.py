@@ -20,10 +20,15 @@ def page(port, path):
         client.close()
 
 
-def verify(base):
-    with server(base / "journal") as port:
+def verify(base, databases=None):
+    journal_options = databases["journal"] if databases else {}
+    options = databases["board"] if databases else {}
+    with server(base / "journal", **journal_options) as port:
         feed = page(port, "/read")
         assert "<strong>twelve</strong>" in feed
+        assert "/comments/new?post_id=2" in feed
+        assert "value='2'" in page(port, "/comments/new?post_id=2")
+        assert "<img" not in page(port, "/comments/new?author=%3Cimg%3E")
         assert "The first frost" in feed and "north shore" in feed
         request(
             port,
@@ -43,13 +48,26 @@ def verify(base):
         )
 
     board = base / "board"
-    with server(board) as port:
+    with server(board, **options) as port:
         assert "Proofread" in page(port, "/board").split("<h3>Done")[0]
+        assert "/tasks/new?project_id=1" in page(port, "/board")
+        assert "value='1'" in page(port, "/tasks/new?project_id=1")
         for args in (["jobs:enqueue", "close_project", "1"], ["jobs:work"]):
-            subprocess.run(["./app-server", *args], cwd=board, check=True, env=ENV)
+            subprocess.run(
+                ["./app-server", *args], cwd=board, check=True, env={**ENV, **options}
+            )
         assert "Proofread" in page(port, "/board").split("<h3>Done")[1]
-    with server(board) as port:
+        empty = request(port, "POST", "/projects", 201, {"name": "Empty"})
+        sections = page(port, "/board").split("<section>")[1:]
+        assert len(sections) == 2
+        assert "Empty" in sections[0] and "Proofread" not in sections[0]
+        assert "Open (0)" in sections[0] and "Proofread" in sections[1]
+        request(port, "DELETE", f"/projects/{empty['id']}", 204)
+    with server(board, **options) as port:
         assert all(row["done"] for row in request(port, "GET", "/tasks", 200))
+    if "LEAVES_DATABASE_URL" in options:
+        print("Both PostgreSQL example applications passed")
+        return
     with tempfile.TemporaryDirectory() as folder:
         backup = Path(folder) / "saved.sqlite3"
         restored = Path(folder) / "restored.sqlite3"
@@ -68,12 +86,16 @@ def verify(base):
     print("Both example applications passed")
 
 
-def build(base):
-    env = {**ENV, "PATH": f"{CLI.parent}:{ENV['PATH']}"}
+def build(base, databases=None):
+    flags = ["--database=postgresql"] if databases else []
     for name in ("journal", "board"):
+        options = databases[name] if databases else {}
+        env = {**ENV, **options, "PATH": f"{CLI.parent}:{ENV['PATH']}"}
         directory = base / name
         subprocess.run(
-            [CLI.parent / "examples/build.sh", name, directory], env=env, check=True
+            [CLI.parent / "examples/build.sh", name, directory, *flags],
+            env=env,
+            check=True,
         )
         for notice in ("LICENSE", ".github/PULL_REQUEST_TEMPLATE.md"):
             assert (directory / notice).read_bytes() == (

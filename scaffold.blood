@@ -103,6 +103,7 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
     }
     let pending: Vec<(str, str)> = []
     let up = ""
+    let extra = ""
     let down = ""
     let label = "create_$name"
     if mode == "job" {
@@ -139,6 +140,10 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
             }
         }
         up = code.schema.clone()
+        if std.sys.Fs.exists("config/database")? {
+            let pg_down = "DROP TABLE \"$name\""
+            extra = "        pg_up: ${literal(code.pg_schema)},\n        pg_down: ${literal(pg_down)},\n"
+        }
         down = "DROP TABLE [$name]"
         pending.push(("app/models/$name.blood", code.model.clone()))
         if mode != "model" {
@@ -152,7 +157,7 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
     if mode != "controller" && mode != "job" {
         let version = changes.len() + 1
         let key = "m${100000 + version}_$label"
-        let migration = "namespace app\n\npriv fn $key() -> Change {\n    Change {\n        version: $version,\n        name: \"$label\",\n        up: ${literal(up)},\n        down: ${literal(down)},\n    }\n}\n"
+        let migration = "namespace app\n\npriv fn $key() -> Change {\n    Change {\n        version: $version,\n        name: \"$label\",\n        up: ${literal(up)},\n        down: ${literal(down)},\n$extra    }\n}\n"
         changes.push(key.clone())
         pending.push(("db/migrate/$key.blood", migration))
     }

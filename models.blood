@@ -25,22 +25,26 @@ pub fn valid_patch(input: Patch) -> bool {
 }
 
 pub fn find(id: i64) -> Record needs { sql.Db } fails { sql.Error } {
-    sql.query_one<Record>("SELECT id, @columns FROM [@name] WHERE id = ?", [sql.int(id)])?
+    sql.query_one<Record>("SELECT id, @columns FROM \"@name\" WHERE id = ?", [sql.int(id)])?
 }
 
 pub fn count() -> i64 needs { sql.Db } fails { sql.Error } {
-    sql.scalar<i64>("SELECT count(*) FROM [@name]", [])?
+    sql.scalar<i64>("SELECT count(*) FROM \"@name\"", [])?
+}
+
+priv fn bound(limit: i64) -> i64 {
+    if limit < 0 { 9223372036854775807 } else { limit }
 }
 
 pub fn all(limit: i64 = -1, offset: i64 = 0) -> Vec<Record> needs { sql.Db } fails { sql.Error } {
-    sql.query_as<Record>("SELECT id, @columns FROM [@name] ORDER BY id LIMIT ? OFFSET ?", [sql.int(limit), sql.int(offset)])?
+    sql.query_as<Record>("SELECT id, @columns FROM \"@name\" ORDER BY id LIMIT ? OFFSET ?", [sql.int(bound(limit)), sql.int(offset)])?
 }
 
 pub fn where(field: str, value: sql.Val, limit: i64 = -1, offset: i64 = 0) -> Vec<Record> needs { sql.Db } fails { sql.Error } {
     let allowed: Vec<str> = ["id", @keys]
     if !allowed.contains(field) { fail .Usage }
-    sql.query_as<Record>("SELECT id, @columns FROM [@name] WHERE [$field] = ? ORDER BY id LIMIT ? OFFSET ?",
-        [value.clone(), sql.int(limit), sql.int(offset)])?
+    sql.query_as<Record>("SELECT id, @columns FROM \"@name\" WHERE \"$field\" = ? ORDER BY id LIMIT ? OFFSET ?",
+        [value.clone(), sql.int(bound(limit)), sql.int(offset)])?
 }
 
 pub struct Scope {
@@ -62,7 +66,7 @@ priv fn check_column(name: str) fails { sql.Error } {
 
 pub fn Scope.filter(move q: Scope, column: str, value: sql.Val) -> Scope fails { sql.Error } {
     check_column(column)?
-    q.filters.push("[$column] = ?")
+    q.filters.push("\"$column\" = ?")
     q.params.push(value.clone())
     q
 }
@@ -71,7 +75,7 @@ pub fn Scope.with_ids(move q: Scope, column: str, ids: Vec<i64>) -> Scope fails 
     check_column(column)?
     if ids.len() > 1000 { fail .Usage }
     if ids.is_empty() {
-        q.filters.push("0")
+        q.filters.push("1=0")
         return q
     }
     let slots: Vec<str> = []
@@ -79,14 +83,14 @@ pub fn Scope.with_ids(move q: Scope, column: str, ids: Vec<i64>) -> Scope fails 
         q.params.push(sql.int(id))
         slots.push("?")
     }
-    q.filters.push("[$column] IN (${std.text.join(slots, ", ")})")
+    q.filters.push("\"$column\" IN (${std.text.join(slots, ", ")})")
     q
 }
 
 pub fn Scope.order(move q: Scope, column: str, descending: bool = false) -> Scope fails { sql.Error } {
     check_column(column)?
     let direction = if descending { "DESC" } else { "ASC" }
-    q.sort = "[$column] $direction, id"
+    q.sort = "\"$column\" $direction, id"
     q
 }
 
@@ -99,55 +103,108 @@ pub fn Scope.page(move q: Scope, size: i64, offset: i64 = 0) -> Scope fails { sq
 
 pub fn Scope.load(move q: Scope) -> Vec<Record> needs { sql.Db } fails { sql.Error } {
     let clause = if q.filters.is_empty() { "" } else { "WHERE ${std.text.join(q.filters, " AND ")}" }
-    q.params.push(sql.int(q.size))
+    q.params.push(sql.int(bound(q.size)))
     q.params.push(sql.int(q.skip))
-    sql.query_as<Record>("SELECT id, @columns FROM [@name] $clause ORDER BY ${q.sort} LIMIT ? OFFSET ?", q.params)?
+    sql.query_as<Record>("SELECT id, @columns FROM \"@name\" $clause ORDER BY ${q.sort} LIMIT ? OFFSET ?", q.params)?
 }
 
 pub fn search(term: str, order: str = "id", descending: bool = false, limit: i64 = -1, offset: i64 = 0) -> Vec<Record> needs { sql.Db } fails { sql.Error } {
     let allowed: Vec<str> = ["id", @keys]
     if !allowed.contains(order) || offset < 0 || limit < -1 { fail .Usage }
     let direction = if descending { "DESC" } else { "ASC" }
-    let filter = if term.is_empty() { "" } else { "WHERE @search" }
+    let filter = if term.is_empty() { "" } else if sql.Db.dialect() is .Postgres { "WHERE @pg_search" } else { "WHERE @search" }
     let args: Vec<sql.Val> = []
     if !term.is_empty() { args.push(sql.text(term)) }
-    args.push(sql.int(limit))
+    args.push(sql.int(bound(limit)))
     args.push(sql.int(offset))
-    sql.query_as<Record>("SELECT id, @columns FROM [@name] $filter ORDER BY [$order] $direction, id LIMIT ? OFFSET ?", args)?
+    sql.query_as<Record>("SELECT id, @columns FROM \"@name\" $filter ORDER BY \"$order\" $direction, id LIMIT ? OFFSET ?", args)?
 }
 
 pub fn exists(id: i64) -> bool needs { sql.Db } fails { sql.Error } {
-    sql.scalar<i64>("SELECT EXISTS(SELECT 1 FROM [@name] WHERE id=?)", [sql.int(id)])? != 0
+    sql.scalar<i64>("SELECT count(*) FROM \"@name\" WHERE id=?", [sql.int(id)])? != 0
 }
 
-priv fn values(input: Input) -> Vec<sql.Val> fails { sql.Error } {
-    if !valid(input) { fail .Constraint }
-    [@bindings]
+@derive(Copy, Eq)
+pub enum Phase {
+    BeforeSave, BeforeCreate, AfterCreate, BeforeUpdate, AfterUpdate, AfterSave,
+    BeforeDestroy, AfterDestroy,
+}
+
+// Add model callbacks here. An error rolls back the write and all callback queries.
+priv fn on_change(phase: Phase, row: Record) fails { sql.Error } {
+    if phase == .BeforeSave && !valid(Input {
+@from_row    }) { fail .Constraint }
+}
+
+priv fn locked(id: i64) -> Record needs { sql.Db } fails { sql.Error } {
+    let lock = if sql.Db.dialect() is .Postgres { " FOR UPDATE" } else { "" }
+    sql.query_one<Record>("SELECT id, @columns FROM \"@name\" WHERE id = ?$lock", [sql.int(id)])?
+}
+
+priv fn save(id: i64, input: Input) -> Record needs { sql.Db } fails { sql.Error } {
+    let draft = Record {
+        id,
+@from_input    }
+    if id != 0 { let _ = locked(id)? }
+    on_change(.BeforeSave, draft)?
+    on_change(if id == 0 { .BeforeCreate } else { .BeforeUpdate }, draft)?
+    let params: Vec<sql.Val> = [@bindings]
+    let saved = if id == 0 {
+        sql.returning_one<Record>(
+            "INSERT INTO \"@name\" (@columns) VALUES (@params) RETURNING id, @columns", params,
+        )?
+    } else {
+        params.push(sql.int(id))
+        sql.returning_one<Record>(
+            "UPDATE \"@name\" SET @assignments WHERE id = ? RETURNING id, @columns", params,
+        )?
+    }
+    on_change(if id == 0 { .AfterCreate } else { .AfterUpdate }, saved)?
+    on_change(.AfterSave, saved)?
+    saved
 }
 
 pub fn create(input: Input) -> Record needs { sql.Db } fails { sql.Error } {
-    sql.returning_one<Record>(
-        "INSERT INTO [@name] (@columns) VALUES (@params) RETURNING id, @columns",
-        values(input)?,
-    )?
+    sql.tx_write(|mut tx: sql.Tx| -> Record {
+        provide { sql.InTx(tx.id()) } { save(0, input)? }
+    })?
 }
 
 pub fn update(id: i64, input: Input) -> Record needs { sql.Db } fails { sql.Error } {
-    let params = values(input)?
-    params.push(sql.int(id))
-    sql.returning_one<Record>(
-        "UPDATE [@name] SET @assignments WHERE id = ? RETURNING id, @columns",
-        params,
-    )?
+    if id <= 0 { fail .NotFound }
+    sql.tx_write(|mut tx: sql.Tx| -> Record {
+        provide { sql.InTx(tx.id()) } { save(id, input)? }
+    })?
+}
+
+priv fn change(id: i64, input: Patch) -> Record needs { sql.Db } fails { sql.Error } {
+    let draft = locked(id)?
+    let changed = false
+@apply_patch    if !changed { return draft }
+    on_change(.BeforeSave, draft)?
+    on_change(.BeforeUpdate, draft)?
+    let saved = sql.patch_one<Record, Patch, i64>(id, input)?
+    on_change(.AfterUpdate, saved)?
+    on_change(.AfterSave, saved)?
+    saved
 }
 
 pub fn patch(id: i64, input: Patch) -> Record needs { sql.Db } fails { sql.Error } {
     if !valid_patch(input) { fail .Constraint }
-    sql.patch_one<Record, Patch, i64>(id, input)?
+    sql.tx_write(|mut tx: sql.Tx| -> Record {
+        provide { sql.InTx(tx.id()) } { change(id, input)? }
+    })?
 }
 
 pub fn destroy(id: i64) needs { sql.Db } fails { sql.Error } {
-    if sql.exec("DELETE FROM [@name] WHERE id = ?", [sql.int(id)])? == 0 { fail .NotFound }
+    sql.tx_write(|mut tx: sql.Tx| -> () {
+        provide { sql.InTx(tx.id()) } {
+            let row = locked(id)?
+            on_change(.BeforeDestroy, row)?
+            if sql.exec("DELETE FROM \"@name\" WHERE id = ?", [sql.int(id)])? == 0 { fail sql.Error.NotFound }
+            on_change(.AfterDestroy, row)?
+        }
+    })?
 }
 
 @associations
@@ -188,10 +245,13 @@ priv fn parse_fields(specs: [str]) -> Vec<Field> fails { std.Malformed } {
     fields
 }
 
-priv struct Code { schema: str, model: str, controller: str, view: str }
+priv struct Code { schema: str, pg_schema: str, model: str, controller: str, view: str }
 
 priv fn render(name: str, fields: Vec<Field>) -> Code {
     let members = ""
+    let from_row = ""
+    let from_input = ""
+    let apply_patch = ""
     let patches = ""
     let validate = ""
     let check_patch = ""
@@ -204,6 +264,7 @@ priv fn render(name: str, fields: Vec<Field>) -> Code {
     let terms: Vec<str> = []
     let rich: Vec<str> = []
     let schema: Vec<str> = []
+    let pg_schema: Vec<str> = []
     let bindings: Vec<str> = []
     let assignments: Vec<str> = []
     let params: Vec<str> = []
@@ -213,11 +274,16 @@ priv fn render(name: str, fields: Vec<Field>) -> Code {
         let member = "r#$key"
         members.push("    pub $member: $kind,\n")
         patches.push("    pub $member: std.FieldPatch<$kind> = .Unchanged,\n")
+        let copy = if kind == "str" { ".clone()" } else { "" }
+        from_row.push("        $member: row.$member$copy,\n")
+        from_input.push("        $member: input.$member$copy,\n")
+        apply_patch.push("    if input.$member is .Set(value) {\n        draft.$member = value$copy\n        changed = true\n    }\n")
         let definition = "[$key] ${field.storage} NOT NULL"
         if field.unique { definition.push(" UNIQUE") }
         if !field.parent.is_empty() {
             let parent = plural(field.parent)
             definition.push(" REFERENCES [$parent](id)")
+            associations.push("pub fn preload_$key(parents: [app.resource_$parent.Record]) -> Map<i64, Vec<Record>> needs { sql.Db } fails { sql.Error } {\n    let ids: Vec<i64> = []\n    for row in parents { ids.push(row.id) }\n    sql.load_many<Record, i64>(\"$name\", \"$key\", ids.view_of(), |row: Record| -> i64 { row.$member })?\n}\n")
             associations.push("pub fn parent_$key(row: Record) -> app.resource_$parent.Record needs { sql.Db } fails { sql.Error } {\n    app.resource_$parent.find(row.$member)?\n}\n")
             associations.push("pub fn for_$key(id: i64) -> Vec<Record> needs { sql.Db } fails { sql.Error } {\n    where(\"$key\", sql.int(id))?\n}\n")
         }
@@ -228,11 +294,18 @@ priv fn render(name: str, fields: Vec<Field>) -> Code {
         check_patch.push("    if input.$member is .Clear { return false }\n")
         if field.widget == "rich_text" { rich.push(literal(key)) }
         keys.push(literal(key))
+        let pg_type = match kind {
+            "i64" => "BIGINT",
+            "f64" => "DOUBLE PRECISION",
+            "bool" => "BOOLEAN",
+            _ => "TEXT",
+        }
+        pg_schema.push(definition.replace(field.storage, pg_type).replace("[", "\"").replace("]", "\""))
         schema.push(definition)
-        columns.push("[$key]")
-        terms.push("instr(lower(CAST([$key] AS TEXT)), lower(?1)) > 0")
+        columns.push("\\\"$key\\\"")
+        terms.push("instr(lower(CAST(\\\"$key\\\" AS TEXT)), lower(?1)) > 0")
         bindings.push("sql.${field.bind}(input.$member)")
-        assignments.push("[$key] = ?")
+        assignments.push("\\\"$key\\\" = ?")
         params.push("?")
         form.push("        $member: app.read_$kind(pairs, \"$key\")?,\n")
         controls.push("    body.push(app.control(\"$key\", \"${field.widget}\", pairs))\n")
@@ -241,9 +314,13 @@ priv fn render(name: str, fields: Vec<Field>) -> Code {
     let model = MODEL.replace("@name", name)
         .replace("@fields", members)
         .replace("@patch", patches)
+        .replace("@from_row", from_row)
+        .replace("@from_input", from_input)
+        .replace("@apply_patch", apply_patch)
         .replace("@validate_patch", check_patch)
         .replace("@validate", validate)
         .replace("@associations", associations)
+        .replace("@pg_search", std.text.join(terms, " OR ").replace("instr(", "strpos("))
         .replace("@search", std.text.join(terms, " OR "))
         .replace("@keys", std.text.join(keys, ", "))
         .replace("@columns", std.text.join(columns, ", "))
@@ -251,6 +328,7 @@ priv fn render(name: str, fields: Vec<Field>) -> Code {
         .replace("@params", std.text.join(params, ", "))
         .replace("@assignments", std.text.join(assignments, ", "))
     Code {
+        pg_schema: "CREATE TABLE \"$name\" (id BIGSERIAL PRIMARY KEY, ${std.text.join(pg_schema, ", ")})",
         schema: "CREATE TABLE [$name] (id INTEGER PRIMARY KEY AUTOINCREMENT, ${std.text.join(schema, ", ")})",
         model: "${model.trim()}\n",
         controller: CONTROLLER.replace("@name", name).replace("@form", form),

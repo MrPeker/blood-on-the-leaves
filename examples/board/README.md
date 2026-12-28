@@ -10,7 +10,7 @@ leaves db:seed
 leaves server
 ```
 
-Open [the board](http://127.0.0.1:3000/board). Select a task, change Done to Yes, and save it. Return to the board to see the task in its new column. Use the project number shown on the board when adding a task.
+Open [the board](http://127.0.0.1:3000/board). Select a task, change Done to Yes, and save it. Return to the board to see the task in its new column. Select Add task under a project. The form already contains its project ID.
 
 To close all the tasks for project 1, run these commands from another terminal in the same directory.
 
@@ -23,11 +23,17 @@ Refresh the board. Edit `app/controllers/board_page.blood` to change the columns
 
 Use local test data only in development. The server listens on loopback. The default configuration lets any local client change data.
 
+## PostgreSQL development
+
+Generate a separate copy from the framework checkout with `sh examples/build.sh board ../board-pg --database=postgresql`. Set `LEAVES_DATABASE_URL` to a new database before seeding. See the [PostgreSQL guide](https://leaves.mrpeker.com/docs#postgresql).
+
 ## HTTPS and live updates
+
+The following instructions apply to SQLite builds.
 
 The board fetches projects and tasks in two queries. Each column lists tasks in title order. The open count changes when you move tasks.
 
-The board refreshes after committed record changes when served through the Leaves 0.4 gateway. Readers can view records. Editors can change all records. Run one gateway instance per application.
+The board refreshes after committed record changes when served through the Leaves 0.5 gateway. Readers can view records. Editors can change all records. Run one gateway instance per application.
 
 Follow the [deployment guide](https://leaves.mrpeker.com/docs#deployment). Build the gateway from the framework repository. Build this app with `leaves build`. The service launcher and backup utility are in `scripts/`. Use the [recovery guide](https://leaves.mrpeker.com/docs#recovery) before upgrading.
 

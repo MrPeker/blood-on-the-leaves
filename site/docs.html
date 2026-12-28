@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.4.1/leaves-0.4.1.zip">Leaves 0.4.1 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.4.1.zip
-cd leaves-0.4.1
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.5.0/leaves-0.5.0.zip">Leaves 0.5.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.5.0.zip
+cd leaves-0.5.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -92,6 +92,38 @@ let found = app.resource_posts.exists(1)?</pre>
       <pre>leaves g scaffold Comment post:references body:text
 leaves db:migrate</pre>
       <p>Generate Post first. A comment requires <code>post_id</code>. Call <code>app.resource_comments.parent_post_id(comment)?</code> to fetch the post. Use <code>app.resource_comments.for_post_id(post.id)?</code> on comments for its replies. Delete the replies before deleting the post.</p>
+      <h2>Preload comments</h2>
+      <p>The generator creates a loader for each reference. Give it the parent records. It groups the children by parent ID and splits large requests into batches. An empty input returns an empty map.</p>
+      <pre>let posts = app.resource_posts.scope().page(20)?.load()?
+let groups = app.resource_comments.preload_post_id(posts.view_of())?
+for post in posts {
+    let replies = groups.remove(post.id) ?? []
+    for reply in replies {
+        body.push(html.escape_text(reply.body))
+    }
+}</pre>
+      <p>This example appends text to the page body. Each parent consumes its group once. Sort a group before rendering if order matters. See the <a href="#examples">journal and board</a> for complete handlers.</p>
+    </article>
+    <article id="callbacks">
+      <h1>Model callbacks</h1>
+      <p>A callback runs at a specific step of a model write. Edit <code>on_change</code> in the generated model. The default callback validates the complete record before each save, including partial updates.</p>
+      <table><tr><th>Write</th><th>Callback order</th></tr>
+      <tr><td>Create</td><td>BeforeSave → BeforeCreate → AfterCreate → AfterSave</td></tr>
+      <tr><td>Replace or patch</td><td>BeforeSave → BeforeUpdate → AfterUpdate → AfterSave</td></tr>
+      <tr><td>Delete</td><td>BeforeDestroy → AfterDestroy</td></tr></table>
+      <p>The draft has ID zero before insertion. The after callbacks receive the saved record. Destroy callbacks receive the record that the model selected before deletion. An empty PATCH returns the record without callbacks.</p>
+      <h2>Update a cache entry</h2>
+      <p>Open <code>app/models/posts.blood</code>. Add <code>needs { sql.Db }</code> before <code>fails</code> in the signature of <code>on_change</code>. Keep the existing validation. Add these statements inside the function.</p>
+      <pre>if phase == .AfterSave {
+    app.cache_write("post-${row.id}", row.title, 3600)?
+}
+if phase == .AfterDestroy {
+    app.cache_delete("post-${row.id}")?
+}</pre>
+      <p>Restart the app. Create a post with ID 1 in a new database. Run <code>leaves cache:read post-1</code>. Change its title and read the key again. Delete the post and check that the key is gone.</p>
+      <h2>Handle failures</h2>
+      <p>All phases run inside the write transaction. A callback failure rolls back the record and database work in that transaction. For example, <code>fail .Constraint</code> rejects a JSON write with status 409. Enqueue work for external services. A rollback cannot retract an external message.</p>
+      <p>Direct SQL, seed scripts and SQL jobs bypass model callbacks. There is no after-commit callback in this release.</p>
     </article>
     <article id="migrations">
       <h1>Migrations</h1>
@@ -102,7 +134,7 @@ leaves db:migrate</pre>
 leaves db:migrate:status
 leaves db:migrate
 leaves db:schema:dump</pre>
-      <p>Run <code>leaves dbconsole</code> to inspect the current database with the sqlite3 command-line tool. The dump writes the current SQLite definitions to <code>db/schema.sql</code>. Update model and view code yourself when a custom migration changes fields.</p>
+      <p>Run <code>leaves dbconsole</code> to inspect the current database with the sqlite3 command-line tool for SQLite or <a href="#postgresql">psql for PostgreSQL</a>. The dump writes the current SQLite definitions to <code>db/schema.sql</code>. Update model and view code yourself when a custom migration changes fields.</p>
       <h2>Undo the last change</h2>
       <p>Stop the server and back up the database first. Rolling back a table creation drops its records. The next server start reapplies pending changes.</p>
       <pre>leaves db:rollback
@@ -113,6 +145,29 @@ leaves db:migrate:status</pre>
       <pre>INSERT INTO posts (title, body)
 SELECT 'Hello', 'First post'
 WHERE NOT EXISTS (SELECT 1 FROM posts WHERE title = 'Hello');</pre>
+    </article>
+    <article id="postgresql">
+      <h1>PostgreSQL</h1>
+      <p>Use PostgreSQL 15 for local development and integration tests. SQLite remains the default. Choose the adapter when you create the app. Editing <code>config/database</code> alone cannot change the compiled adapter.</p>
+      <h2>Start a project</h2>
+      <p>Create an empty database and an account that can create tables, functions and triggers in its schema. Set <code>LEAVES_DATABASE_URL</code> through your local environment. Use a separate database for each app. The URL below assumes a local server and a user named <code>leaves</code>. If the server requires a password, supply a URL with percent-encoded credentials through your secret manager.</p>
+      <pre>export LEAVES_DATABASE_URL='postgres://leaves@127.0.0.1:5432/blog?sslmode=disable'
+leaves new blog-pg --database=postgresql
+cd blog-pg
+leaves g scaffold Post title:string:unique body:text
+leaves db:migrate
+leaves db:verify
+leaves server</pre>
+      <p>Use that example URL only on loopback. Use disposable data. The <a href="https://github.com/anomalyco/blood/tree/v0.0.26/pkg/pg">Blood driver</a> uses pre-alpha cryptography for password authentication even with TLS disabled. The PostgreSQL adapter rejects production mode.</p>
+      <h2>Inspect the database</h2>
+      <p>Install <code>psql</code> and <code>pg_dump</code> on PATH. Run <code>leaves dbconsole</code> to query the application database. Run <code>leaves db:schema:dump</code> to write its schema to <code>db/schema.sql</code>. This export contains no application records. Use PostgreSQL backup tools for recovery.</p>
+      <p>Generated migrations contain SQL for both adapters. PostgreSQL serializes schema changes in a transaction. Workers check the current schema before they process jobs. A custom migration uses the same SQL on both unless you supply <code>pg_up</code> and <code>pg_down</code> in its Change record. Leave existing migrations unchanged. Use portable SQL for seeds and jobs, or adapt them to your database.</p>
+      <h2>Run the examples</h2>
+      <p>Run these commands in the framework directory. Set the URL to an empty journal database before you seed it. Use a different database for the board.</p>
+      <pre>sh examples/build.sh journal ../journal-pg --database=postgresql
+sh examples/build.sh board ../board-pg --database=postgresql
+(cd ../journal-pg &amp;&amp; leaves db:seed &amp;&amp; leaves server -p 3100)</pre>
+      <p>In a second terminal, set the board URL. Run <code>leaves db:seed</code> and <code>leaves server -p 3200</code> in <code>../board-pg</code>. Visit <a href="#examples">the example pages</a>. These builds omit the SQLite service and backup scripts.</p>
     </article>
     <article id="controllers">
       <h1>Controllers &amp; views</h1>
@@ -139,10 +194,10 @@ leaves server</pre>
     </article>
     <article id="jobs">
       <h1>Background jobs</h1>
-      <p>Queue database changes for a separate worker. A job has a name and one text payload. The worker selects jobs by due time and then by ID.</p>
+      <p>Queue database changes for a separate worker. A job has a name and one text payload. The worker selects jobs by due time and then by ID. PostgreSQL workers skip jobs that another transaction has locked.</p>
       <h2>Generate a job</h2>
       <p>For the blog, use a post ID to mark a title for review. The generator expects a statement with one bound parameter.</p>
-      <pre>leaves g job FlagPost "UPDATE posts SET title = '[Review] ' || title WHERE id = ?"
+      <pre>leaves g job FlagPost "UPDATE posts SET title = '[Review] ' || title WHERE id = CAST(? AS BIGINT)"
 leaves jobs:enqueue flag_post 1
 leaves jobs:status
 leaves jobs:work</pre>
@@ -169,7 +224,7 @@ curl -f "$url" -o copy.txt
 cmp notes.txt copy.txt
 curl -i -X DELETE "$url"</pre>
       <p>Use raw bytes. Empty files return 422. The limit is 512 KiB. Larger requests return 413. Uploads and deletions return 204. A missing file returns 404. GET sends an attachment response and an ETag. Repeat the request with a matching <code>If-None-Match</code> header to receive 304.</p>
-      <p>SQLite stores the file. Deleting the parent record also deletes its file. All clients with access to the record can change the file. Use trusted local files only.</p>
+      <p>The application database stores the file. Deleting the parent record also deletes its file. All clients with access to the record can change the file. Use trusted local files only.</p>
     </article>
     <article id="sessions">
       <h1>Sessions</h1>
@@ -181,7 +236,7 @@ curl -i -u user:test -c "$jar" -X POST "$base/session"
 curl -b "$jar" "$base/posts"
 curl -i -b "$jar" -H "Origin: $base" -X DELETE "$base/session"
 rm "$jar"</pre>
-      <p>The server checks Basic credentials before issuing a random cookie. A session lasts one hour. SQLite stores a digest tied to the configured credentials. Logout revokes the session. Cookie writes require a matching HTTP Origin. The cookie uses HttpOnly and SameSite=Strict. The local server has no TLS, user registration, roles or password recovery.</p>
+      <p>The server checks Basic credentials before issuing a random cookie. A session lasts one hour. The database stores a digest tied to the configured credentials. Logout revokes the session. Cookie writes require a matching HTTP Origin. The cookie uses HttpOnly and SameSite=Strict. The local server has no TLS, user registration, roles or password recovery.</p>
     </article>
     <article id="services">
       <h1>Mail and cache</h1>
@@ -207,14 +262,14 @@ app.cache_delete("intro")?</pre>
 cd leaves-journal
 leaves db:seed
 leaves server -p 3100</pre>
-      <p>Open <a href="http://127.0.0.1:3100/read">the journal</a>. Select Write an entry. Use the entry number when you add a comment.</p>
+      <p>Open <a href="http://127.0.0.1:3100/read">the journal</a>. Select Write an entry. Select Comment on entry to open a form with the post ID filled in.</p>
       <h2>Project board</h2>
       <p>Browse <a href="https://github.com/MrPeker/leaves-board">the board source</a>. Use a separate terminal for this example.</p>
       <pre>git clone https://github.com/MrPeker/leaves-board.git
 cd leaves-board
 leaves db:seed
 leaves server -p 3200</pre>
-      <p>Open <a href="http://127.0.0.1:3200/board">the board</a>. Select a task and change its status. The README shows how to close a project with a queued job.</p>
+      <p>Open <a href="http://127.0.0.1:3200/board">the board</a>. Select Add task to open a form with the project ID filled in. Select a task to change its status. The README shows how to close a project with a queued job.</p>
       <p>To rebuild both projects from the <a href="https://github.com/MrPeker/blood-on-the-leaves">framework source</a>, see <code>examples/build.sh</code>.</p>
     </article>
     <article id="deployment">
@@ -276,7 +331,7 @@ python3 scripts/database.py restore backups/before.sqlite3 restored.sqlite3</pre
     </article>
     <article id="testing">
       <h1>Testing</h1>
-      <p>Run these commands in a generated application. The tests use an isolated in-memory database.</p>
+      <p>Run these commands in a generated application. The generated tests use in-memory SQLite on both adapters.</p>
       <pre>leaves check
 leaves test
 leaves build</pre>
@@ -285,10 +340,11 @@ leaves build</pre>
       <table><tr><th>Variable</th><th>Use</th></tr><tr><td>PORT</td><td>Local port. The default is 3000. Override with <code>leaves server -p 4000</code>.</td></tr>
       <tr><td>LEAVES_ENV</td><td>Use development or test locally. Production requires the <a href="#deployment">gateway configuration</a> and an explicit migration.</td></tr>
       <tr><td>LEAVES_DATABASE</td><td>Override the database path. The default is development.sqlite3 in the working directory.</td></tr>
+      <tr><td>LEAVES_DATABASE_URL</td><td>Connection URL for <a href="#postgresql">PostgreSQL apps</a>. Change it when switching between development and test databases.</td></tr>
       <tr><td>LEAVES_BASIC_AUTH</td><td>Optional user and password separated by a colon. Set through the environment. The default is open access on loopback.</td></tr></table>
       <p>Use <code>leaves about</code> to verify the environment. The local HTTP server has no TLS. Use disposable credentials only.</p>
       <h2>Test the framework</h2>
-      <p>Run <code>make test</code> in the Leaves source directory. The Python integration test compiles a temporary project and runs it on a local port.</p>
+      <p>Run <code>make test</code> in the Leaves source directory. The Python integration test compiles a temporary project and runs it on a local port. Run <code>make test-postgres</code> as a non-root user with PostgreSQL 15 tools on PATH. It creates a temporary server with three databases and checks the blog and both examples.</p>
     </article>
     <article id="api">
       <h1>API reference</h1>
@@ -341,6 +397,9 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.5.0</h2>
+      <p>New applications support <a href="#callbacks">transactional model callbacks</a> and <a href="#models">association preloading</a>. The journal and board fill in the parent record when you add a comment or task. You can also generate a <a href="#postgresql">PostgreSQL application for development</a>.</p>
+      <p>Generate a fresh application to adopt the new templates. Copy your custom code and preserve applied migration files. Rehearse the upgrade on a SQLite backup. Changing adapters requires a separate data transfer. The CLI does not convert existing records.</p>
       <h2>0.4.1</h2>
       <p>The CLI includes the <a href="license.txt">MITNC-1.1 license</a> with new applications. The source archive and both examples include <a href="#contributing">contribution instructions</a>. The database schema stays the same.</p>
       <h2>0.4.0</h2>

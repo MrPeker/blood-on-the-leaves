@@ -110,7 +110,7 @@ priv fn submit(req: http.Request, id: i64) -> http.Response needs { sql.Db } fai
 pub fn handle(req: http.Request) -> http.Response needs { sql.Db } fails { sql.Error, http.Answered } {
     let action = (req.route_id - 3) % app.ACTIONS
     if action == 0 { return index(req)? }
-    if action == 2 { return editor(0, [], "") }
+    if action == 2 { return editor(0, app.query(req)?, "") }
     let id = std.num.parse_i64(req.param(0) ?? "") ?? 0
     if action != 1 && id <= 0 { fail .NotFound }
     if action == 3 {

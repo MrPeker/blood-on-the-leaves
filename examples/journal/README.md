@@ -10,7 +10,7 @@ leaves db:seed
 leaves server
 ```
 
-Open [the journal](http://127.0.0.1:3000/read). Create a post. Use the entry number as the post ID when you add a comment. Return to the journal to see the latest 20 entries and their comments.
+Open [the journal](http://127.0.0.1:3000/read). Create a post. Select Comment on entry under a post. The form already contains its post ID. Return to the journal to see the latest 20 entries and their comments.
 
 Search posts from [the collection page](http://127.0.0.1:3000/posts) or request JSON.
 
@@ -22,11 +22,17 @@ Edit `app/controllers/read_page.blood` to change the feed. The comments model ha
 
 Use local test data only in development. The server listens on loopback. The default configuration lets any local client change data.
 
+## PostgreSQL development
+
+Generate a separate copy from the framework checkout with `sh examples/build.sh journal ../journal-pg --database=postgresql`. Set `LEAVES_DATABASE_URL` to a new database before seeding. See the [PostgreSQL guide](https://leaves.mrpeker.com/docs#postgresql).
+
 ## HTTPS and live updates
+
+The following instructions apply to SQLite builds.
 
 Write `**bold**` text or enclose inline code in backticks. The feed loads comments for the displayed posts in one query.
 
-The feed refreshes after committed record changes when served through the Leaves 0.4 gateway. Readers can view records. Editors can change all records. Run one gateway instance per application.
+The feed refreshes after committed record changes when served through the Leaves 0.5 gateway. Readers can view records. Editors can change all records. Run one gateway instance per application.
 
 Follow the [deployment guide](https://leaves.mrpeker.com/docs#deployment). Build the gateway from the framework repository. Build this app with `leaves build`. The service launcher and backup utility are in `scripts/`. Use the [recovery guide](https://leaves.mrpeker.com/docs#recovery) before upgrading.
 

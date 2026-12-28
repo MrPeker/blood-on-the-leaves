@@ -30,6 +30,7 @@ paths = [
     "cloudflare.config.ts",
     "tests/integration.py",
     "tests/examples.py",
+    "tests/postgres.py",
     "examples/build.sh",
     ".gitignore",
 ]

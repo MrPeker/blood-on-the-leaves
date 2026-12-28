@@ -1,7 +1,7 @@
 namespace leaves
 
-priv const USAGE: str = r#"Blood on the Leaves 0.4.1
-  leaves new DIRECTORY
+priv const USAGE: str = r#"Blood on the Leaves 0.5.0
+  leaves new DIRECTORY [--database=postgresql]
   leaves generate scaffold Post title:string body:text published:boolean
   leaves generate model Comment post:references body:text
   leaves generate controller About
@@ -18,14 +18,17 @@ priv const USAGE: str = r#"Blood on the Leaves 0.4.1
   leaves db:verify | db:migrate | db:rollback | db:migrate:status | db:seed | db:schema:dump
 Types: string, text, rich_text, integer, boolean, float, references. Append :unique for uniqueness."#
 
-priv fn create(dir: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+priv fn create(dir: str, pg: bool) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     std.sys.Fs.create_dir(dir)?
     std.sys.write_text("$dir/LICENSE.leaves", TEMPLATE_LICENSE)?
     for path in ["app/assets/stylesheets", "app/jobs", "app/models", "app/views", "app/controllers", "config", "db/migrate", "test"] {
         std.sys.Fs.make_dir_all("$dir/$path")?
     }
-    std.sys.write_text("$dir/package.blood", MANIFEST)?
-    std.sys.write_text("$dir/main.blood", SERVER)?
+    let manifest = MANIFEST
+        .replace("@pg_dep", if pg { "        Dep { name: \"pg\", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }\n        Dep { name: \"sql.pg\", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }\n" } else { "" })
+    std.sys.write_text("$dir/package.blood", manifest)?
+    std.sys.write_text("$dir/main.blood", SERVER.replace("@adapter", if pg { POSTGRES } else { SQLITE }))?
+    std.sys.write_text("$dir/config/database", if pg { "postgresql\n" } else { "sqlite\n" })?
     std.sys.write_text("$dir/app/assets/stylesheets/application.css", STYLESHEET)?
     compile_styles(dir)?
     std.sys.write_text("$dir/app/views/layout.blood", LAYOUT)?
@@ -61,11 +64,15 @@ priv fn dbconsole() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process } 
     if file.is_empty() || file.starts_with("-") { fail std.Malformed { at: 0 } }
     let cmd = std.sys.command("sqlite3")
     cmd.args = [file.clone()]
+    interactive(move cmd)?
+}
+
+priv fn interactive(move cmd: std.sys.Command) -> u8 needs { std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     let child = std.sys.spawn_io(cmd, .{
         stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true,
     }) catch {
         std.sys.IoError { .. } => {
-            std.sys.Stdio.eprintln("Could not start sqlite3. Check PATH.")
+            std.sys.Stdio.eprintln("Could not start the database console. Check PATH.")
             return 1
         },
     }
@@ -82,15 +89,15 @@ priv fn execute(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
     }
     let action = args[0]
     if action == "--version" || action == "-v" {
-        std.sys.Stdio.write_out("Leaves 0.4.1\n")?
+        std.sys.Stdio.write_out("Leaves 0.5.0\n")?
         return 0
     }
-    if args.len() == 2 && action == "new" {
+    if action == "new" && (args.len() == 2 || (args.len() == 3 && args[2] == "--database=postgresql")) {
         if std.sys.Fs.exists(args[1])? {
             std.sys.Stdio.eprintln("Destination already exists.")
             return 1
         }
-        create(args[1])?
+        create(args[1], args.len() == 3)?
         std.sys.Stdio.eprintln("Created ${args[1]}. Run leaves generate inside that directory.")
         return 0
     }
@@ -104,7 +111,11 @@ priv fn execute(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
     if (action == "generate" || action == "g") && args.len() >= 3 {
         return scaffold(args)?
     }
-    if action == "dbconsole" && args.len() == 1 { return dbconsole()? }
+    if action == "dbconsole" && args.len() == 1 {
+        let adapter = if std.sys.Fs.exists("config/database")? { std.sys.Fs.read_text("config/database")?.trim() } else { "sqlite" }
+        if adapter == "sqlite" { return dbconsole()? }
+        if adapter != "postgresql" { fail std.Malformed { at: 0 } }
+    }
     let port_flag = (action == "server" || action == "s") && args.len() == 3 && args[1] == "-p"
     let size: u64 = if action == "jobs:every" || action == "jobs:schedule" || action == "mail:queue" || action == "cache:write" { 4 } else if action == "jobs:cancel" || action == "cache:read" || action == "cache:delete" { 2 } else if action == "jobs:enqueue" || port_flag { 3 } else { 1 }
     if args.len() != size {
@@ -122,7 +133,7 @@ priv fn execute(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
         "jobs:enqueue" => ["run", "--", action.clone(), args[1].clone(), args[2].clone()],
         "jobs:cancel" | "cache:read" | "cache:delete" => ["run", "--", action.clone(), args[1].clone()],
         "jobs:every" | "cache:write" | "mail:queue" | "jobs:schedule" => ["run", "--", action.clone(), args[1].clone(), args[2].clone(), args[3].clone()],
-        "mail:deliver" | "mail:export" | "cache:clear" | "jobs:retry" | "jobs:work" | "jobs:status" | "routes" | "about" | "db:verify" | "db:migrate" | "db:migrate:status" | "db:rollback" | "db:seed" | "db:schema:dump" =>
+        "dbconsole" | "mail:deliver" | "mail:export" | "cache:clear" | "jobs:retry" | "jobs:work" | "jobs:status" | "routes" | "about" | "db:verify" | "db:migrate" | "db:migrate:status" | "db:rollback" | "db:seed" | "db:schema:dump" =>
             ["run", "--", action.clone()],
         _ => {
             std.sys.Stdio.eprintln(USAGE)
@@ -133,6 +144,11 @@ priv fn execute(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
     if !std.sys.Fs.exists("package.lock")? {
         let status = run_blood(["pkg", "lock"])?
         if status != 0 { return status }
+    }
+    if action == "dbconsole" {
+        let cmd = std.sys.command("blood")
+        cmd.args = move command
+        return interactive(move cmd)?
     }
     run_blood(move command)?
 }

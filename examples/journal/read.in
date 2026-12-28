@@ -8,18 +8,17 @@ pub fn index() -> http.Response needs { sql.Db } {
 
 priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
     let posts = app.resource_posts.scope().order("id", true)?.page(20)?.load()?
-    let ids: Vec<i64> = []
-    for post in posts { ids.push(post.id) }
-    let replies = app.resource_comments.scope().with_ids("post_id", ids)?.load()?
+    let replies = app.resource_comments.preload_post_id(posts.view_of())?
     let body = "<header data-live><h1>Field journal</h1><a class='button' href='/posts/new'>Write an entry</a></header>"
     if posts.is_empty() { body.push("<p>No entries yet.</p>") }
     for post in posts {
         body.push("<section><h2><a href='/posts/${post.id}'>${html.escape_text(post.title)}</a></h2><p>${app.rich_text(post.body)}</p>")
-        for reply in replies {
-            if reply.post_id != post.id { continue }
+        let comments = replies.remove(post.id) ?? []
+        comments.sort_by { a, b => a.id.cmp(b.id) }
+        for reply in comments {
             body.push("<blockquote>${html.escape_text(reply.body)}<cite>${html.escape_text(reply.author)}</cite></blockquote>")
         }
-        body.push("<a href='/comments/new'>Comment on entry #${post.id}</a></section>")
+        body.push("<a href='/comments/new?post_id=${post.id}'>Comment on entry #${post.id}</a></section>")
     }
     app.layout(200, "Field journal", body)
 }

@@ -1,11 +1,17 @@
 #!/bin/sh
 set -eu
-case "${1:-}" in journal|board) ;; *) echo 'Usage: examples/build.sh journal|board NEW_DIRECTORY' >&2; exit 2 ;; esac
-[ "$#" -eq 2 ] || exit 2
+case "${1:-}" in journal|board) ;; *) echo 'Usage: examples/build.sh journal|board NEW_DIRECTORY [--database=postgresql]' >&2; exit 2 ;; esac
+if [ "$#" -ne 2 ] && { [ "$#" -ne 3 ] || [ "$3" != "--database=postgresql" ]; }; then
+  exit 2
+fi
 root=$(CDPATH= cd "$(dirname "$0")/.." && pwd)
 src=$root/examples/$1
 export PATH=$root:$PATH
-leaves new "$2"
+if [ "$#" -eq 3 ]; then
+  leaves new "$2" "$3"
+else
+  leaves new "$2"
+fi
 cd "$2"
 case "$1" in
   journal)
@@ -17,7 +23,7 @@ case "$1" in
   board)
     leaves g scaffold Project name:string:unique
     leaves g scaffold Task title:string project:references done:boolean
-    leaves g job CloseProject 'UPDATE tasks SET done=1 WHERE project_id=?'
+    leaves g job CloseProject 'UPDATE tasks SET done=TRUE WHERE project_id=CAST(? AS BIGINT)'
     leaves g controller Board
     cp "$src/board.in" app/controllers/board_page.blood
     ;;
@@ -29,8 +35,10 @@ cp "$root/examples/CONTRIBUTING.md" CONTRIBUTING.md
 mkdir -p .github/ISSUE_TEMPLATE
 cp "$root"/.github/ISSUE_TEMPLATE/*.md .github/ISSUE_TEMPLATE/
 cp "$root/.github/PULL_REQUEST_TEMPLATE.md" .github/
-mkdir -p scripts
-cp "$root/scripts/database.py" "$root/scripts/serve.py" scripts/
+if [ "$#" -eq 2 ]; then
+  mkdir -p scripts
+  cp "$root/scripts/database.py" "$root/scripts/serve.py" scripts/
+fi
 cat "$src/style.css" >> app/assets/stylesheets/application.css
 leaves assets:precompile
 leaves check

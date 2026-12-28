@@ -1,8 +1,8 @@
 # Blood on the Leaves
 
-Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite.
+Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite by default. You can generate a PostgreSQL application for development and testing.
 
-[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.4.1](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.4.1/leaves-0.4.1.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
+[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.5.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.5.0/leaves-0.5.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
 
 ## Run a blog
 
@@ -22,6 +22,21 @@ leaves server
 
 Open <http://127.0.0.1:3000/posts> and create a post. Run `curl http://127.0.0.1:3000/posts` in another terminal to see the same data. Stop the server with Ctrl+C. Restart after editing source files. Commit the generated package.lock file with your app.
 
+## Use PostgreSQL in development
+
+Create an empty PostgreSQL database. Set `LEAVES_DATABASE_URL` in the application environment. Keep credentials out of version control. Use a separate database for each application and test environment.
+
+```sh
+leaves new ../blog-pg --database=postgresql
+cd ../blog-pg
+leaves g scaffold Post title:string body:text
+leaves db:migrate
+leaves db:verify
+leaves server
+```
+
+See the [PostgreSQL guide](https://leaves.mrpeker.com/docs#postgresql) for setup, schema exports and limits. The driver uses pre-alpha authentication code. The generated PostgreSQL server refuses production mode.
+
 ## Try the example projects
 
 The [field journal](https://github.com/MrPeker/leaves-journal) displays the latest posts and their comments. The [project board](https://github.com/MrPeker/leaves-board) groups tasks by project. A job closes the tasks for a project.
@@ -34,13 +49,13 @@ sh examples/build.sh board ../board
 (cd ../journal && leaves db:seed && leaves server -p 3100)
 ```
 
-Visit [the journal](http://127.0.0.1:3100/read). Start the board in a second terminal with `(cd ../board && leaves db:seed && leaves server -p 3200)`. Open [the board](http://127.0.0.1:3200/board). Seed each new database once.
+Visit [the journal](http://127.0.0.1:3100/read). Start the board in a second terminal with `(cd ../board && leaves db:seed && leaves server -p 3200)`. Open [the board](http://127.0.0.1:3200/board). Seed each new database once. For PostgreSQL, append `--database=postgresql` to the example build command. Set the database URL before seeding.
 
 ## Where to edit
 
 | Path in the generated project | Purpose |
 | --- | --- |
-| app/models | Typed records, query functions, validation and references |
+| app/models | Typed records, query functions, validation, callbacks and association loaders |
 | app/controllers | Request handling and response selection |
 | app/views | Layout, forms and record pages |
 | app/assets/stylesheets | CSS embedded at a content-based URL by the CLI |
@@ -57,6 +72,7 @@ See the [guides and HTTP reference](https://leaves.mrpeker.com/docs) for command
 
 - `make check` checks the CLI, runs the linter and executes unit tests.
 - `make test` also uses Python 3 to generate a project, compile the server and test it over HTTP. The first run needs network access to fetch Blood packages.
+- Run `make test-postgres` with PostgreSQL 15 tools on PATH as a non-root user. It starts a temporary cluster on loopback and runs the HTTP suite and both examples.
 - Run `make test-examples` to generate, build and test both applications over HTTP.
 - `make dist` rebuilds the downloadable source archive from the project. No local databases, executables or credentials are packaged.
 - Run `leaves test` and `leaves build` inside a generated application. The executable is named `app-server`.
@@ -85,7 +101,7 @@ Leaves and the two examples use the [MIT + No Capture License, version 1.1](LICE
 
 ## Upgrading
 
-Install 0.4 in a new directory. The CLI does not rewrite earlier application templates. Back up the database and port custom changes. Rehearse migrations on a copy. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for queued jobs.
+Install 0.5 in a new directory. The CLI does not rewrite earlier application templates. Back up the database and port custom changes. Rehearse migrations on a copy. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for queued jobs.
 
 ## Scope and limits
 
@@ -95,9 +111,9 @@ The design draws on the [Rails guides](https://guides.rubyonrails.org/). Leaves 
 
 | Area | Available now | Remaining work |
 | --- | --- | --- |
-| Models | Typed CRUD, chainable filters, batch loading, literal search, ordering, pagination, required fields, uniqueness and foreign keys | Automatic eager loading, rich associations, callbacks, polymorphism, multiple databases |
+| Models | Typed CRUD, filters, association preloading, transactional save and destroy callbacks, search, ordering, pagination and constraints | Nested writes, polymorphic associations, after-commit callbacks, multiple database connections per app |
 | Controllers and views | Resource routes, standalone pages, HTML forms, JSON, PATCH, custom routes, local sessions, origin checks, session notices | Routing DSL, full localization, hot reload |
-| Operations | SQLite migrations, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery and a service launcher | Multi-node orchestration, monitoring, disaster recovery drills at scale |
+| Operations | SQLite and development PostgreSQL migrations, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery and a service launcher | Multi-node orchestration, monitoring, disaster recovery drills at scale |
 | Other Rails components | Shared layout, fingerprinted CSS, binary attachments, outgoing mail queue, sendmail adapter, cache, inline formatting, WebSocket revisions and reader/editor roles | General asset pipeline, inbound mail, visual editor, subscription channels, account recovery, per-record permissions |
 
 This release is experimental. It has no independent security audit, load certification or high-availability guarantee. Only the tested compiler version is supported. The Blood project describes its runtime as pre-alpha. See the [upstream notes](https://github.com/anomalyco/blood/tree/v0.0.26) before using it.

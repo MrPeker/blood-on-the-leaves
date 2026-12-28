@@ -3,7 +3,7 @@ namespace leaves
 priv const SESSIONS: str = r###"namespace app
 
 priv fn prepare_sessions() needs { sql.Db } fails { sql.Error } {
-    sql.exec_script("CREATE TABLE IF NOT EXISTS leaves_sessions (digest TEXT PRIMARY KEY, expires INTEGER NOT NULL)")?
+    let _ = sql.exec("CREATE TABLE IF NOT EXISTS leaves_sessions (digest TEXT PRIMARY KEY, expires BIGINT NOT NULL)", [])?
 }
 
 priv fn session_key(req: http.Request, auth: str) -> str {
@@ -29,13 +29,13 @@ priv fn authorize(req: http.Request, auth: str) -> Option<http.Response> needs {
         let bytes = std.sys.Random.bytes(32) ?? return .Some(http.Response.status_json(500))
         let token = std.enc.hex_str(bytes)
         let digest = std.enc.hex_32(std.crypto.sha256("$auth:$token"))
-        let _ = sql.exec("DELETE FROM leaves_sessions WHERE expires <= unixepoch()", []) ?? return .Some(http.Response.status_json(503))
-        let _ = sql.exec("INSERT INTO leaves_sessions VALUES (?, unixepoch()+3600)", [sql.text(digest)]) ?? return .Some(http.Response.status_json(503))
+        let _ = sql.exec("DELETE FROM leaves_sessions WHERE expires <= ${epoch()}", []) ?? return .Some(http.Response.status_json(503))
+        let _ = sql.exec("INSERT INTO leaves_sessions VALUES (?, ${epoch()}+3600)", [sql.text(digest)]) ?? return .Some(http.Response.status_json(503))
         return .Some(http.Response.no_content().with_header("Set-Cookie", "leaves_session=$token; Max-Age=3600; $attrs").with_header("Cache-Control", "no-store"))
     }
     if !basic {
         if key.is_empty() { return .Some(unauthorized) }
-        let valid = sql.scalar<i64>("SELECT count(*) FROM leaves_sessions WHERE digest = ? AND expires > unixepoch()", [sql.text(key)]) ?? return .Some(http.Response.status_json(503))
+        let valid = sql.scalar<i64>("SELECT count(*) FROM leaves_sessions WHERE digest = ? AND expires > ${epoch()}", [sql.text(key)]) ?? return .Some(http.Response.status_json(503))
         if valid == 0 { return .Some(unauthorized) }
         if req.method() != .Get && req.header("Origin").is_none() { return .Some(http.Response.status_json(403)) }
     }
@@ -54,7 +54,8 @@ priv fn prepare_attachments() needs { sql.Db } fails { sql.Error } {
     for path in paths() {
         if index >= RESOURCE_COUNT { break }
         let name = path[1..path.len()]
-        sql.exec_script("CREATE TABLE IF NOT EXISTS [leaves_files_$name] (record_id INTEGER PRIMARY KEY REFERENCES [$name](id) ON DELETE CASCADE, data BLOB NOT NULL)")?
+        let storage = if postgres() { "BYTEA" } else { "BLOB" }
+        let _ = sql.exec("CREATE TABLE IF NOT EXISTS leaves_files_$name (record_id BIGINT PRIMARY KEY REFERENCES \"$name\"(id) ON DELETE CASCADE, data $storage NOT NULL)", [])?
         index += 1
     }
 }
@@ -62,7 +63,7 @@ priv fn prepare_attachments() needs { sql.Db } fails { sql.Error } {
 priv fn attachment(req: http.Request) -> http.Response needs { sql.Db } fails { sql.Error, http.Answered } {
     let path = paths()[(req.route_id - FILE_BASE) / 3].clone()
     let name = path[1..path.len()]
-    let table = "[leaves_files_$name]"
+    let table = "leaves_files_$name"
     let id = std.num.parse_i64(req.param(0) ?? "") ?? fail .NotFound
     if id <= 0 { fail .NotFound }
     if req.method() == .Put {
@@ -70,7 +71,12 @@ priv fn attachment(req: http.Request) -> http.Response needs { sql.Db } fails { 
         let data = req.body_bytes()
         if data.len == 0 { fail reject(422) }
         if data.len > 524288 { fail reject(413) }
-        let saved = sql.exec("INSERT OR REPLACE INTO $table (record_id, data) SELECT id, ? FROM [$name] WHERE id = ?", [sql.bytes(data), sql.int(id)])?
+        let statement = if postgres() {
+            "INSERT INTO $table (record_id, data) SELECT id, ? FROM \"$name\" WHERE id = ? ON CONFLICT(record_id) DO UPDATE SET data=excluded.data"
+        } else {
+            "INSERT OR REPLACE INTO $table (record_id, data) SELECT id, ? FROM [$name] WHERE id = ?"
+        }
+        let saved = sql.exec(statement, [sql.bytes(data), sql.int(id)])?
         if saved == 0 { fail .NotFound }
         return http.Response.no_content()
     }
