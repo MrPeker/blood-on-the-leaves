@@ -406,8 +406,12 @@ pub fn group_response(move groups: GroupQuery, query: [(str, str)], descending: 
 }
 "###
 
-priv const GROUP_MODEL: str = r###"pub fn Scope.group(move q: Scope, columns: [str]) -> app.GroupQuery fails { sql.Error } {
-    let result = app.group_query("@name", [@group_fields], columns, q.filters, move q.params, q.size, q.skip)?
+priv const GROUP_MODEL: str = r###"priv fn query_fields() -> Vec<(str, str)> {
+    [@group_fields]
+}
+
+pub fn Scope.group(move q: Scope, columns: [str]) -> app.GroupQuery fails { sql.Error } {
+    let result = app.group_query("@name", query_fields(), columns, q.filters, move q.params, q.size, q.skip)?
     if q.group_order.is_empty() { return result }
     result.order(q.group_order, q.group_descending)?
 }

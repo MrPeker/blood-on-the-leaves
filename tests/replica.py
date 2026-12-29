@@ -316,6 +316,13 @@ def verify(base, databases, settings, replica, switch, name):
         # A reader permission error after dispatch must never retry as the writer.
         psql(primary, f"REVOKE SELECT ON {parent} FROM leaf_reader")
         caught_up(primary, secondary)
+        # Reading only the IDs must work without access to titles or bodies.
+        psql(primary, f"GRANT SELECT(id) ON {parent} TO leaf_reader")
+        caught_up(primary, secondary)
+        ids = check_read(path + "?result=ids")
+        assert ids and ids[0] == 1
+        assert check_read(path + "?pluck=id") == ids
+        assert check_read(path + "?pick=id") == 1
         # Allow real fallback while unrelated commits are still in transit.
         before = count("replica")
         for _ in range(12):
@@ -327,6 +334,7 @@ def verify(base, databases, settings, replica, switch, name):
             time.sleep(0.05)
         else:
             raise AssertionError("no read reached the restricted role")
+        psql(primary, f"REVOKE SELECT(id) ON {parent} FROM leaf_reader")
         psql(primary, f"GRANT SELECT ON {parent} TO leaf_reader")
         caught_up(primary, secondary)
         check_read(path)
@@ -347,6 +355,7 @@ def verify(base, databases, settings, replica, switch, name):
             == "0"
         )
         assert check_read(member, "lag") == saved
+        assert check_read(path + "?result=last", "lag") == saved
         assert call("GET", member, 200, editor) == saved
         assert "behind" in run(ok=False)
         changed = call("PATCH", member, 200, editor, {field: "Changed during delay"})

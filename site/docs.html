@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.54.0/leaves-0.54.0.zip">Leaves 0.54.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.54.0.zip
-cd leaves-0.54.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.55.0/leaves-0.55.0.zip">Leaves 0.55.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.55.0.zip
+cd leaves-0.55.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -87,7 +87,7 @@ let matches = app.resource_posts.where(
       <pre>let rows = app.resource_posts.search("rain", "title", true, 10, 0)?
 let found = app.resource_posts.exists(1)?</pre>
       <h2>Compose a query</h2>
-      <p>A scope collects conditions until <code>load()</code> runs one query. Use a typed SQL value for each equality filter. The order method accepts a field and a descending flag. A page takes a size from 0 through 1000 and a nonnegative offset.</p>
+      <p>A scope collects conditions. Call <code>load()</code> for records or <a href="#projections">select fields</a> when you need less data. Use a typed SQL value for each equality filter. The order method accepts a field and a descending flag. A page takes a size from 0 through 1000 and a nonnegative offset.</p>
       <pre>let recent = app.resource_posts.scope()
     .filter("title", sql.text("After the rain"))?
     .order("id", true)?
@@ -1197,6 +1197,51 @@ let rounded = third.round(2, .Ceiling)?</pre>
       <p>Use <code>.HalfEven</code>, <code>.HalfAwayFromZero</code> or <code>.HalfTowardZero</code> for the nearest value. Use <code>.Floor</code>, <code>.Ceiling</code>, <code>.TowardZero</code> or <code>.AwayFromZero</code> for a fixed direction.</p>
       <p>Parsing accepts up to 1,024 bytes and 1,000 decimal places. Products can have up to 2,000 decimal places. Round once at the required scale before you store a result.</p>
     </article>
+    <article id="projections">
+      <h1>Read selected fields</h1>
+      <p>Use <code>pluck</code> for a list of values. Use <code>pick</code> for the first match. Both read only the requested columns. For example, you can list post titles without loading each post body.</p>
+      <h2>Journal</h2>
+      <p>Start <a href="#examples">Journal</a> with fresh sample data. Run these requests in a second terminal.</p>
+      <pre>curl 'http://127.0.0.1:3000/posts?pluck=id,title&amp;sort=title'
+curl 'http://127.0.0.1:3000/posts/1/comments?pick=author'
+curl 'http://127.0.0.1:3000/posts/1/comments?result=exists&amp;q=shore'
+curl 'http://127.0.0.1:3000/posts/2/comments?result=count'</pre>
+      <p>The titles start with After the rain. The first comment on post 1 has the author Ada. The search finds a comment. Post 2 has no comments.</p>
+      <h2>Board</h2>
+      <p>Start Board with fresh sample data.</p>
+      <pre>curl 'http://127.0.0.1:3000/projects/1/tasks?pluck=title,done'
+curl 'http://127.0.0.1:3000/projects/1/tasks?pick=title&amp;q=index'
+curl 'http://127.0.0.1:3000/projects/1/tasks?result=ids&amp;direction=desc'
+curl 'http://127.0.0.1:3000/projects/1/tasks?result=last&amp;limit=1'</pre>
+      <p>The first request returns two pairs. Draw the cover is complete. Proofread the index is open. The next requests return the second title and the IDs in descending order. The last request returns the first task because the page has one record.</p>
+      <h2>Choose one result</h2>
+      <table><tr><th>Parameter</th><th>JSON response</th></tr>
+      <tr><td>pluck=title</td><td>An array of titles. An empty page returns [].</td></tr>
+      <tr><td>pluck=id,title</td><td>An array of pairs in the requested field order</td></tr>
+      <tr><td>pick=title or pick=id,title</td><td>One value or pair from the first record. An empty page returns null.</td></tr>
+      <tr><td>result=ids</td><td>Record IDs in page order</td></tr>
+      <tr><td>result=count</td><td>Number of records in the selection</td></tr>
+      <tr><td>result=exists</td><td>True if the selection contains a record</td></tr>
+      <tr><td>result=first or result=last</td><td>One complete record or null. The last record belongs to the selected page.</td></tr></table>
+      <p>Use <code>q</code>, <code>sort</code>, <code>direction</code>, <code>limit</code> and <code>offset</code> as on the <a href="#models">collection page</a>. A nested route keeps the parent restriction. The default order is ascending ID. Equal sort values use ascending IDs.</p>
+      <p>Through the gateway, lists default to 100 rows. Set a limit from 0 through 1000 to change the page size. Single results and counts use all matches unless you set a limit. The offset always applies.</p>
+      <p>Give each field once. Use exact field names such as <code>project_id</code>. Unknown fields, duplicate controls and combinations with grouping or statistics return HTTP 400. The response uses JSON even when a browser requests HTML.</p>
+      <p>Numbers, booleans and nulls retain their types. Exact decimal values are strings. A single <code>pick</code> can return null for a missing reference or an empty page. Select the ID with the reference to tell the cases apart.</p>
+      <h2>Use a model scope</h2>
+      <p>In Board, use a handler with <code>needs { sql.Db }</code> and <code>fails { sql.Error }</code>. Use the page text variable <code>body</code> in this example.</p>
+      <pre>let tasks = app.resource_tasks.scope()
+    .filter("project_id", sql.int(1))?
+    .order("title")?
+    .page(20)?
+let rows = tasks.pluck(["title", "done"])?
+for row in rows {
+    let .Text(title) = row.vals[0] else { fail .Decode }
+    let .Bool(done) = row.vals[1] else { fail .Decode }
+    if !done { body.push(html.escape_text(title)) }
+}</pre>
+      <p><code>pluck</code> returns a vector of <code>sql.Record</code> values. <code>pick</code> returns an optional row. Each row has one entry per selected field in <code>vals</code>. A null reference uses <code>.Null</code>.</p>
+      <p>Use <code>ids()</code>, <code>first()</code>, <code>last()</code>, <code>exists()</code> or <code>count()</code> on a fresh scope. Use <code>count("project_id")</code> on ideas to count only assigned records. Each operation consumes its scope.</p>
+    </article>
     <article id="groups">
       <h1>Grouped queries</h1>
       <p>Group readings by site to see where you took the most measurements. Use one key for a site or several keys for a combination of fields.</p>
@@ -2222,6 +2267,9 @@ leaves build</pre>
       <table><tr><th>Request</th><th>Result</th></tr>
       <tr><td>GET /</td><td>Mounted paths or the HTML home page</td></tr><tr><td>GET /up</td><td>Database health check</td></tr>
       <tr><td>GET /posts</td><td>Records ordered by ID. Optional limit from 0 to 1000 and nonnegative offset. All rows by default.</td></tr>
+      <tr><td>GET /posts?pluck=id,title</td><td><a href="#projections">Selected fields</a> in each matching row</td></tr>
+      <tr><td>GET /posts?pick=title</td><td>First matching title or null</td></tr>
+      <tr><td>GET /posts?result=count</td><td>Number of matching records. Other results include ids, exists, first and last.</td></tr>
       <tr><td>GET /posts/:id</td><td>One record</td></tr>
       <tr><td>GET /posts/new</td><td>Creation form</td></tr><tr><td>GET /posts/:id/edit</td><td>Edit form</td></tr>
       <tr><td>POST /posts</td><td>201 with the new record and its Location header</td></tr><tr><td>PUT /posts/:id</td><td>Replace all editable fields</td></tr>
@@ -2270,6 +2318,10 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.55.0</h2>
+      <p><a href="#projections">Read selected fields</a> from a model or a collection URL. The examples use these queries in the review list and the assignment and source forms.</p>
+      <p>The schema stays the same from 0.54. Generate a fresh application with the same database adapter. Copy <code>app/projections.blood</code>. Merge the query helpers in each model and the selection handler in each collection controller. Keep custom filters and access checks. Rebuild and run <code>./app-server db:verify</code> before restart.</p>
+      <p>The collection parameters <code>pluck</code>, <code>pick</code> and <code>result</code> now select JSON results. Check for existing uses of those names.</p>
       <h2>0.54.0</h2>
       <p>Use <a href="#group-fields">separate fields for grouped filters, ordering and results</a>. Journal adds trail distances. Board adds shift costs.</p>
       <p>Generate a new application with the same adapter. Merge <code>app/groups.blood</code> and the query checks in each collection controller. Rebuild the application. The framework needs no schema change from 0.53. Journal and Board each add two migrations. Stop workers, back up the database and keep existing migrations. Run <code>./app-server db:migrate</code> and <code>./app-server db:verify</code> on each writer. Skip the seed step when you upgrade.</p>

@@ -14,6 +14,7 @@ Start with an empty directory. Record the generator commands, the request and th
 | Development server and browser refresh | `development.blood`, `dev_client.blood`, `server.blood`, `libpq.blood` | `make test-reload` and `make test-libpq` |
 | Browser assets and caching | `assets.blood`, `asset_*.blood`, `gateway/main.go`, `tests/asset_pipeline.py` | `make test` and `make test-production` |
 | Models, HTML, HTTP, migrations and jobs | Root Blood templates | `make test` |
+| Field selection and scoped reads | `projections.blood`, `models.blood`, `scoped.blood`, `examples/review.in`, `examples/assignment.in`, `examples/source.in` | `make test`, `make test-examples`, `make test-postgres`, `make test-libpq` and `make test-replica` |
 | Grouped calculations | `groups.blood`, `models.blood`, `scoped.blood`, `examples/review.in`, `examples/spending.in`, `tests/locales.in`, `tests/examples.py` | `make test`, `make test-examples`, `make test-postgres` and `make test-libpq` |
 | Exact decimals | `decimal.blood`, `decimal_math.blood`, `scoped.blood`, `models.blood`, `formats.blood`, `nested.blood`, `tests/locales.in` | `make test`, `make test-examples`, `make test-postgres` and `make test-libpq` |
 | Personal time zones | `time_preferences.blood`, `server.blood`, `libpq.blood`, `gateway/main.go`, `scoped.blood` | `make test-production`, `make test-libpq` and `make test-replica` |

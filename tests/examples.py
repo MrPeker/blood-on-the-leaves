@@ -907,6 +907,116 @@ def check_time_zones(app, options):
         assert request(port, "GET", path, 200) == [seed]
 
 
+def check_projections(app, options):
+    journal = app.name == "journal"
+    if journal:
+        parent, child, kind, measure = "posts", "outings", "trail", "distance"
+        label, amount = "Lake loop", "2.125"
+        loose, foreign = "clippings", "post_id"
+    else:
+        parent, child, kind, measure = "projects", "shifts", "activity", "cost"
+        label, amount = "Printing", 2125
+        loose, foreign = "ideas", "project_id"
+    path = f"/{parent}/1/{child}"
+    with server(app, **options) as port:
+
+        def get(query):
+            return request(port, "GET", path + "?" + query, 200)
+
+        assert request(
+            port, "GET", f"/{loose}?pluck={foreign},source_type,source_id", 200
+        ) == [[None, None, None]]
+        assert request(port, "GET", f"/{loose}?pick={foreign}", 200) is None
+        assert request(port, "GET", f"/{loose}?result=exists", 200) is True
+        if journal:
+            assert request(port, "GET", "/posts/2/outings?result=count", 200) == 0
+            assert request(port, "GET", "/posts/2/outings?result=last", 200) is None
+            assert request(
+                port, "GET", "/posts/1/labels?pluck=subject_type,name", 200
+            ) == [["Post", "Winter walk"]]
+            assert request(
+                port, "GET", "/comments/1/labels?pluck=subject_type,name", 200
+            ) == [["Comment", "Shore report"]]
+            request(port, "GET", "/labels?pluck=via_subject_post_id", 400)
+        else:
+            tasks = request(port, "GET", "/projects/1/tasks?pluck=title,done", 200)
+            assert tasks == [["Draw the cover", True], ["Proofread the index", False]]
+            assert tasks[0][1] is True and tasks[1][1] is False
+            assert (
+                request(port, "GET", "/api/v1/tasks?pick=done&offset=1", 200) is False
+            )
+            assert (
+                request(port, "GET", "/projects/1/notes?pick=body", 200)
+                == "Check the margins"
+            )
+            assert (
+                request(port, "GET", "/tasks/1/notes?pick=body", 200) == "Use blue ink"
+            )
+        assert get(f"pick={kind},{measure},lock_version") == [label, amount, 0]
+        assert get("pluck=minutes&direction=desc") == [50, 40, 35]
+        assert get("pluck=id%2Cminutes&limit=1&offset=1") == [[2, 40]]
+        assert get("result=ids&sort=minutes&direction=desc") == [3, 2, 1]
+        assert get("result=count&offset=1&limit=5") == 2
+        assert get("result=exists&offset=3") is False
+        assert get("result=exists&limit=0") is False
+        assert get("result=exists&offset=2") is True
+        assert get("pick=minutes&limit=0") is None
+        assert get("pick=id&offset=3") is None
+        assert get("pluck=id&limit=0") == []
+        query = "q=" + label.split()[0] + "&sort=minutes&direction=desc"
+        assert get(query + "&result=count") == 2
+        assert get(query + "&result=first")["minutes"] == 40
+        assert get(query + "&result=last")["minutes"] == 35
+        assert get(query + "&result=last&limit=1")["minutes"] == 40
+        assert get(query + "&pick=minutes&offset=1") == 35
+        assert get("result=last&sort=" + measure)["minutes"] == 50
+        assert (
+            get("result=last&sort=" + measure + "&direction=desc&limit=2")["minutes"]
+            == 40
+        )
+        request(port, "GET", f"/{parent}/999999/{child}?result=exists", 404)
+        for bad in [
+            "pluck=",
+            "pick=missing",
+            "result=unknown",
+            "result=ids&result=ids",
+            "pick=id%2C",
+            "pluck=id,id",
+            "pluck=id,,minutes",
+            "pick=*",
+            "pluck=COUNT(id)",
+            "pluck=id%20AS%20key",
+            "pick=id&pluck=id",
+            "pick=id&p%69ck=id",
+            "result=count&pick=id",
+            "result=first&group=id",
+            "stats=minutes&pluck=id",
+            "pluck=minutes&min_count=1",
+            "result=count&max_sum[minutes]=2",
+            "result=exists&sort=missing",
+            "result=count&direction=up",
+            "result=ids&offset=1&offset=2",
+            "result=last&limit=1001",
+            "result=exists&limit=-1",
+            "pick=id&q=a&q=b",
+        ]:
+            request(port, "GET", path + "?" + bad, 400)
+        title = 'Page <two> "A" & B'
+        created = request(
+            port, "POST", path, 201, {kind: title, measure: amount, "minutes": 50}
+        )
+        assert get("result=last&sort=minutes") == created
+        assert get("pick=" + kind + "&direction=desc") == title
+    with server(app, **options) as port:
+        assert request(port, "GET", path + "?pluck=id&q=Page", 200) == [created["id"]]
+        request(port, "DELETE", f"{path}/{created['id']}?lock_version=0", 204)
+        assert request(port, "GET", path + "?result=exists&q=Page", 200) is False
+    print(
+        app.name,
+        "scoped projections, typed values, page boundaries, parent isolation and restart passed",
+    )
+
+
 def check_duration_reports(app, options):
     journal = app.name == "journal"
     if journal:
@@ -3050,6 +3160,8 @@ def verify_mailbox(app, options, prefix, channel):
 def verify(base, databases=None):
     journal_options = databases["journal"] if databases else {}
     options = databases["board"] if databases else {}
+    check_projections(base / "journal", journal_options)
+    check_projections(base / "board", options)
     check_decimals(base / "journal", journal_options)
     check_decimals(base / "board", options)
     check_zone_preferences(base / "journal", journal_options)

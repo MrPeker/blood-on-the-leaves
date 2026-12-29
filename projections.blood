@@ -1,0 +1,201 @@
+namespace leaves
+
+priv const PROJECTIONS: str = r###"namespace app
+
+pub enum QueryResult {
+    Pluck { fields: Vec<str> },
+    Pick { fields: Vec<str> },
+    Ids,
+    Count,
+    Exists,
+    First,
+    Last,
+}
+
+pub fn query_result(query: [(str, str)]) -> Option<QueryResult> fails { http.Answered } {
+    let shape: Option<QueryResult> = .None
+    for pair in query {
+        if pair.0 != "pluck" && pair.0 != "pick" && pair.0 != "result" { continue }
+        if shape.is_some() { fail reject(400) }
+        let selection: QueryResult = match pair.0 {
+            "pluck" => .Pluck { fields: pair.1.split(",") },
+            "pick" => .Pick { fields: pair.1.split(",") },
+            _ => match pair.1 {
+                "ids" => .Ids,
+                "count" => .Count,
+                "exists" => .Exists,
+                "first" => .First,
+                "last" => .Last,
+                _ => fail reject(400),
+            },
+        }
+        shape = .Some(move selection)
+    }
+    if shape.is_none() { return .None }
+    let seen: Vec<str> = []
+    for pair in query {
+        match pair.0 {
+            "group" | "stats" | "min_count" | "max_count" | "min_sum" | "max_sum" => fail reject(400),
+            "q" | "limit" | "offset" | "sort" | "direction" => {
+                if seen.contains(pair.0) { fail reject(400) }
+                seen.push(pair.0.clone())
+            },
+            _ => if pair.0.starts_with("min_sum[") || pair.0.starts_with("max_sum[") { fail reject(400) },
+        }
+    }
+    move shape
+}
+
+// Normalize SQLite integer booleans to the same values as PostgreSQL.
+pub fn projection_rows(statement: str, params: [sql.Val], booleans: [u64]) -> Vec<sql.Record> needs { sql.Db } fails { sql.Error } {
+    let .Rows { rows } = sql.Db.run(.Auto, .Query, statement, params, 0)? else { fail .Internal }
+    if booleans.len > 0 {
+        for row in 0..rows.items.len() {
+            for i in booleans {
+                match rows.items[row].vals[i] {
+                    .Int(n) => {
+                        if n != 0 && n != 1 { fail .Decode }
+                        rows.items[row].vals[i] = .Bool(n == 1)
+                    },
+                    .Null | .Bool(_) => {},
+                    _ => fail .Decode,
+                }
+            }
+        }
+    }
+    move rows.items
+}
+
+priv fn projected_value(cell: sql.Val) -> std.json.Value fails { sql.Error } {
+    match cell {
+        .Null => .Null,
+        .Bool(n) => .Bool { value: n },
+        .Int(n) => .Number { value: std.json.Number { text: "$n" } },
+        .Real(n) => std.json.decode<std.json.Value>(std.json.encode(n)) ?? fail sql.Error.Decode,
+        .Text(s) => .Str { value: s.clone() },
+        _ => fail .Decode,
+    }
+}
+
+pub fn projected_row(row: sql.Record) -> std.json.Value fails { sql.Error } {
+    if row.vals.len() == 1 { return projected_value(row.vals[0])? }
+    let items = std.buf.new<std.json.Value>()
+    for cell in row.vals { items.push(projected_value(cell)?) }
+    .List { items: move items }
+}
+"###
+
+priv const SCOPE_READS: str = r###"pub fn Scope.pluck(move q: Scope, columns: [str]) -> Vec<sql.Record> needs { sql.Db } fails { sql.Error } {
+    let fields = query_fields()
+    if columns.len == 0 || columns.len > fields.len() { fail .Usage }
+    let names: Vec<str> = []
+    let booleans: Vec<u64> = []
+    for column in columns {
+        let kind = for pair in fields {
+            if pair.0 == column { break pair.1.clone() }
+        } else { fail sql.Error.Usage }
+        let name = "\"$column\""
+        if names.contains(name) { fail .Usage }
+        if kind == "bool" { booleans.push(names.len()) }
+        names.push(move name)
+    }
+    let statement = select_page(mut q, std.text.join(names, ", "))
+    app.projection_rows(statement, q.params.view_of(), booleans.view_of())?
+}
+
+pub fn Scope.pick(move q: Scope, columns: [str]) -> Option<sql.Record> needs { sql.Db } fails { sql.Error } {
+    if q.size != 0 { q.size = 1 }
+    let rows = q.pluck(columns)?
+    if rows.is_empty() { return .None }
+    .Some(rows.pop() ?? fail sql.Error.Internal)
+}
+
+pub fn Scope.ids(move q: Scope) -> Vec<i64> needs { sql.Db } fails { sql.Error } {
+    let ids: Vec<i64> = []
+    for row in q.pluck(["id"])? {
+        let .Int(id) = row.vals[0] else { fail .Decode }
+        ids.push(id)
+    }
+    move ids
+}
+
+pub fn Scope.count(move q: Scope, column: str = "") -> i64 needs { sql.Db } fails { sql.Error } {
+    if !column.is_empty() { check_column(column)? }
+    let key = if column.is_empty() { "*" } else { "\"$column\"" }
+    if q.size < 0 && q.skip == 0 {
+        return sql.scalar<i64>("SELECT COUNT($key) FROM \"@name\" ${where_clause(q)}", q.params)?
+    }
+    let source = select_page(mut q, if column.is_empty() { "1" } else { key.clone() })
+    sql.scalar<i64>("SELECT COUNT($key) FROM ($source) AS _page", q.params)?
+}
+
+pub fn Scope.exists(move q: Scope) -> bool needs { sql.Db } fails { sql.Error } {
+    if q.size == 0 { return false }
+    q.params.push(sql.int(q.skip))
+    let source = "SELECT 1 FROM \"@name\" ${where_clause(q)} LIMIT 1 OFFSET ?"
+    sql.scalar<i64>("SELECT CASE WHEN EXISTS ($source) THEN 1 ELSE 0 END", q.params)? == 1
+}
+
+pub fn Scope.first(move q: Scope) -> Option<Record> needs { sql.Db } fails { sql.Error } {
+    if q.size == 0 { return .None }
+    q.size = 1
+    let statement = select_page(mut q, "id, @columns")
+    sql.query_opt<Record>(statement, q.params)?
+}
+
+pub fn Scope.last(move q: Scope) -> Option<Record> needs { sql.Db } fails { sql.Error } {
+    if q.size == 0 { return .None }
+    // Each explicit order ends with an ascending ID tie breaker.
+    let reverse = if q.group_order.is_empty() { "id DESC" } else {
+        let other = app.resource_@name.scope().order(q.group_order, !q.group_descending)?
+        "${other.sort} DESC"
+    }
+    if q.size < 0 && q.skip == 0 {
+        q.sort = move reverse
+        return q.first()?
+    }
+    let source = select_page(mut q, "id, @columns")
+    sql.query_opt<Record>("SELECT * FROM ($source) AS _page ORDER BY $reverse LIMIT 1", q.params)?
+}
+
+"###
+
+priv const RESULT_REQUEST: str = r###"    if app.query_result(query)? is .Some(shape) {
+        let q = matching(term, links.route.owner, links.parent_id)?
+        let selection = q.order(order, direction == "desc") catch {
+            sql.Error.Usage => fail app.reject(400),
+            _ => ?,
+        }
+        selection.skip = offset
+        selection.size = match shape {
+            .Ids | .Pluck { .. } => limit,
+            _ => app.page_number(query, "limit", -1)?,
+        }
+        return selected_result(move selection, shape) catch {
+            sql.Error.Usage => fail app.reject(400),
+            _ => ?,
+        }
+    }
+"###
+
+priv const RESULT_RESPONSE: str = r###"priv fn selected_result(move q: Scope, shape: app.QueryResult) -> http.Response needs { sql.Db } fails { sql.Error } {
+    match shape {
+        .Count => http.Response.json(200, q.count()?),
+        .Exists => http.Response.json(200, q.exists()?),
+        .Ids => http.Response.json(200, q.ids()?),
+        .First => http.Response.json(200, q.first()?),
+        .Last => http.Response.json(200, q.last()?),
+        .Pick { fields } => {
+            let row = q.pick(fields.view_of())?
+            let value = if row is .Some(item) { app.projected_row(item)? } else { std.json.Value.Null }
+            http.Response.json(200, value)
+        },
+        .Pluck { fields } => {
+            let values: Vec<std.json.Value> = []
+            for row in q.pluck(fields.view_of())? { values.push(app.projected_row(row)?) }
+            http.Response.json(200, values)
+        },
+    }
+}
+
+"###

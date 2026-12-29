@@ -1,12 +1,14 @@
 priv fn source_defaults(links: app.Links) -> Vec<(str, str)> needs { sql.Db } fails { sql.Error } {
     match links.route.target {
         "@first" => {
-            let item = app.resource_@first_table.find(links.parent_id)?
-            [("@text", item.@text.clone()), ("@key", "${item.@key}")]
+            let item = app.resource_@first_table.scope().filter("id", sql.int(links.parent_id))?.pick(["@key", "@text"])? ?? fail sql.Error.NotFound
+            let (id, label) = option_value(item)?
+            [("@text", label), ("@key", "$id")]
         },
         "@second" => {
-            let item = app.resource_@second_table.find(links.parent_id)?
-            [("@text", item.@summary.clone()), ("@key", "${item.@key}")]
+            let item = app.resource_@second_table.scope().filter("id", sql.int(links.parent_id))?.pick(["@key", "@summary"])? ?? fail sql.Error.NotFound
+            let (id, label) = option_value(item)?
+            [("@text", label), ("@key", "$id")]
         },
         _ => fail .NotFound,
     }
@@ -14,19 +16,21 @@ priv fn source_defaults(links: app.Links) -> Vec<(str, str)> needs { sql.Db } fa
 
 priv fn source_select(pairs: [(str, str)], locale: app.Locale) -> str needs { sql.Db } fails { sql.Error } {
     let tag = http.Form.get_cloned(pairs, "source_type") ?? ""
-    let id = http.Form.get_cloned(pairs, "source_id") ?? ""
-    let value = "$tag:$id"
+    let current = http.Form.get_cloned(pairs, "source_id") ?? ""
+    let value = "$tag:$current"
     let found = value == ":"
     let select = "<label>${locale.text("source.label")}<select name='source'><option value=''>${locale.text("unassigned")}</option>"
-    for item in app.resource_@first_table.scope().load()? {
-        let selected = if value == "@first:${item.id}" { " selected" } else { "" }
+    for item in app.resource_@first_table.scope().pluck(["id", "@text"])? {
+        let (id, label) = option_value(item)?
+        let selected = if value == "@first:$id" { " selected" } else { "" }
         if !selected.is_empty() { found = true }
-        select.push("<option value='@first:${item.id}'$selected>${locale.text("types.@first")} · ${html.escape_text(item.@text)} (#${item.id})</option>")
+        select.push("<option value='@first:$id'$selected>${locale.text("types.@first")} · ${html.escape_text(label)} (#$id)</option>")
     }
-    for item in app.resource_@second_table.scope().load()? {
-        let selected = if value == "@second:${item.id}" { " selected" } else { "" }
+    for item in app.resource_@second_table.scope().pluck(["id", "@summary"])? {
+        let (id, label) = option_value(item)?
+        let selected = if value == "@second:$id" { " selected" } else { "" }
         if !selected.is_empty() { found = true }
-        select.push("<option value='@second:${item.id}'$selected>${locale.text("types.@second")} · ${html.escape_text(item.@summary)} (#${item.id})</option>")
+        select.push("<option value='@second:$id'$selected>${locale.text("types.@second")} · ${html.escape_text(label)} (#$id)</option>")
     }
     if !found { select.push("<option value='${html.escape_attr(value)}' selected>${locale.text("unavailable")}</option>") }
     select.push("</select></label>")

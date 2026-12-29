@@ -1,6 +1,6 @@
 # Field journal
 
-An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.54 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
+An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.55 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
 Run these commands from this directory. Seed a new database once.
 
@@ -25,6 +25,21 @@ Select **Open recent comment** to view a comment that someone recently saved. Th
 The [model callback](https://leaves.mrpeker.com/docs#callbacks) in `app/models/comments.blood` stores the ID after the transaction commits. A rejected edit keeps the previous link. Direct SQL and seed data skip the callback.
 
 Use local test data only in development. The server listens on loopback. The default configuration lets any local client change data.
+
+## Read selected fields
+
+Run these requests with fresh sample data.
+
+```sh
+curl 'http://127.0.0.1:3000/posts?pluck=id,title&sort=title'
+curl 'http://127.0.0.1:3000/posts/1/comments?pick=author'
+curl 'http://127.0.0.1:3000/posts/1/comments?result=exists&q=shore'
+curl 'http://127.0.0.1:3000/posts/2/comments?result=count'
+```
+
+The titles start with After the rain. The first comment on post 1 has the author Ada. The search finds a comment. Post 2 has no comments.
+
+The review page reads only the IDs and titles or names it needs. The assignment and source selectors in `app/views/clippings.blood` use the same [field selection methods](https://leaves.mrpeker.com/docs#projections). Open the new record form and check the two lists.
 
 ## Trail distances
 
@@ -655,7 +670,9 @@ The browser resumes the same subscription within the same session. The database 
 
 ### Upgrade the application
 
-Stop workers. Back up the database. Update the application, launcher and gateway together to 0.54. Keep existing migrations. Version 0.54 adds two migrations to create `outings` and its lock version. Run `./app-server db:migrate` and `./app-server db:verify` on every writer. Skip the seed step. Add a record from the home page to test the new report.
+Stop workers. Back up the database. Update the application, launcher and gateway together to 0.55. Keep existing migrations. The schema stays the same from 0.54. Rebuild the application and run `./app-server db:verify` before restart.
+
+Version 0.54 adds two migrations to create `outings` and its lock version. Run `./app-server db:migrate` and `./app-server db:verify` on every writer. Skip the seed step. Add a record from the home page to test the new report.
 
 Version 0.53 adds `leaves_mail.submitted`. Rebuild with `app/mail_interception.blood` and `config/mail_hooks.blood`. Review the worker environment before you release pending reports. Version 0.52 adds mailer action callbacks and keeps the 0.51 schema. Existing queued messages keep their original content. Version 0.50 adds a private envelope. Version 0.51 adds a mailer name and delivery callbacks. Run `./app-server db:migrate` and `./app-server db:verify` before restart. Older messages use `direct`. Review them before you enable delivery.
 

@@ -1599,6 +1599,10 @@ def check_nested_paths(app, port):
         {"body": "Other type"},
     )
     review = request(port, "POST", reviews, 201, {"body": "Approved"})
+    assert request(port, "GET", reviews + "?pluck=mark_id,body", 200) == [
+        [mark["id"], "Approved"]
+    ]
+    request(port, "GET", f"/api{path}/marks/{same_id['id']}/reviews?result=count", 404)
     item = f"{reviews}/{review['id']}"
     request(port, "PATCH", item, 200, {"body": "Updated"})
     request(port, "DELETE", item, 405)
@@ -1616,6 +1620,11 @@ def check_nested_paths(app, port):
     )
     request(port, "GET", item, 404)
     request(port, "PATCH", item, 404, {"body": "Stale"})
+    request(port, "GET", reviews + "?pick=id", 404)
+    assert (
+        request(port, "GET", reviews.replace(path, wrong) + "?pick=id", 200)
+        == review["id"]
+    )
     request(port, "DELETE", path + "/cover", 404)
     assert request(port, "GET", item.replace(path, wrong), 200)["body"] == "Updated"
     request(port, "DELETE", wrong + "/cover", 204)
@@ -1770,6 +1779,34 @@ def check_join_models(app):
             rows[2],
         ]
         print("Independent sum filters, sorting and decimal results passed")
+        selected = "/readings?sort=value&direction=desc&"
+        assert request(port, "GET", selected + "pick=value", 200) == data["value"]
+        assert request(port, "GET", selected + "pluck=ratio,value&limit=1", 200) == [
+            ["0.500", data["value"]]
+        ]
+        request(port, "GET", selected + "stats=value&pick=value", 400)
+        request(port, "GET", exact + "&result=count", 400)
+        for order in ["value", "ratio", "count", "id"]:
+            for direction in ("asc", "desc"):
+                url = f"/readings?sort={order}&direction={direction}"
+                rows = request(port, "GET", url, 200)
+                for page, expected in [
+                    ("", rows),
+                    ("&offset=1&limit=2", rows[1:3]),
+                    ("&offset=3", rows[3:]),
+                    ("&limit=0", []),
+                    ("&offset=9223372036854775807", []),
+                ]:
+                    path = url + page + "&result="
+                    assert request(port, "GET", path + "first", 200) == (
+                        expected[0] if expected else None
+                    )
+                    assert request(port, "GET", path + "last", 200) == (
+                        expected[-1] if expected else None
+                    )
+                    assert request(port, "GET", path + "ids", 200) == [
+                        item["id"] for item in expected
+                    ]
         parent = request(
             port,
             "POST",

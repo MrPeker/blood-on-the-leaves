@@ -402,6 +402,10 @@ def verify_service(base, name, options, connections):
         for i, (primary, replica) in enumerate(connections):
             caught_up(primary, replica)
             selected = call(i, "GET", query, 200, readers[i])
+            projection = f"{path}/1/{logs}?q=Shared&pluck={category},minutes"
+            assert call(i, "GET", projection, 200, readers[i]) == [
+                ["Shared label", 50 + 10 * i]
+            ]
             if i == 0:
                 assert selected == []
             else:

@@ -2,7 +2,7 @@
 
 Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite by default. You can generate a PostgreSQL application for development and testing.
 
-[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.54.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.54.0/leaves-0.54.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
+[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.55.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.55.0/leaves-0.55.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
 
 ## Run a blog
 
@@ -66,6 +66,24 @@ let stats = app.resource_readings.scope().order("elevation")?.page(10)?.decimal_
 ```
 
 For rows you already loaded, call `app.resource_readings.decimal_stats(rows.view_of(), "elevation")?`. Use `app.Decimal` for individual calculations. Division and rounding require an explicit rounding mode for inexact results.
+
+## Read selected fields
+
+List post titles without loading the post bodies. In a handler with database access, pass the field names to `pluck`. Each returned row contains `sql.Val` values in the requested order.
+
+```blood
+let titles = app.resource_posts.scope().order("title")?.page(20)?.pluck(["id", "title"])?
+let first = app.resource_posts.scope().pick(["title"])?
+let count = app.resource_posts.scope().count()?
+```
+
+```sh
+curl 'http://127.0.0.1:3000/posts?pluck=id,title&sort=title&limit=20'
+curl 'http://127.0.0.1:3000/posts?pick=title'
+curl 'http://127.0.0.1:3000/posts?result=count'
+```
+
+Use `ids()`, `exists()`, `first()` and `last()` on a scope. Each method respects filters and the selected page. Use `count("post_id")` to omit records with a null reference. See [Read selected fields](https://leaves.mrpeker.com/docs#projections) for the JSON formats.
 
 ## Group records by field
 
@@ -710,7 +728,9 @@ Leaves and the two examples use the [MIT + No Capture License, version 1.1](LICE
 
 ## Upgrading
 
-Install 0.54 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
+Install 0.55 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
+
+Version 0.55 adds scoped reads and field selection. The database schema stays the same from 0.54. Copy `app/projections.blood` from a fresh project. Merge the query helpers in each model and the selection handler in each collection controller. Preserve custom filters and access checks. Review any existing uses of `pluck`, `pick` and `result` in collection URLs. Rebuild and run `./app-server db:verify` before restart.
 
 Version 0.54 adds independent sum filters and ordering. Generate a new application with the same adapter. Merge `app/groups.blood` and the query checks in each collection controller. Rebuild the application. The framework needs no schema change from 0.53. Journal and Board each add two migrations. Stop workers, back up the database and keep existing migrations. Run `./app-server db:migrate` and `./app-server db:verify` on each writer. Skip the seed step when you upgrade.
 
@@ -772,7 +792,7 @@ The design draws on the [Rails guides](https://guides.rubyonrails.org/). Leaves 
 
 | Area | Available now | Remaining work |
 | --- | --- | --- |
-| Models | Typed CRUD, optimistic locking, filters, association preloading, read-only association chains, many-to-many links with extra fields and ID lists, optional links with deletion rules, polymorphic references with one or many children, one-to-one and collection writes, optional child replacement, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination, decimal arithmetic, filtered decimal summaries, grouped counts, grouped statistics, independent sum filters and ordering, and constraints | Adding parent types without a schema change, cross-database associations, vertical partitioning and multiple replicas per primary |
+| Models | Typed CRUD, optimistic locking, filters, association preloading, read-only association chains, many-to-many links with extra fields and ID lists, optional links with deletion rules, polymorphic references with one or many children, one-to-one and collection writes, optional child replacement, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination, field selection, scoped counts, first and last records, decimal arithmetic, filtered decimal summaries, grouped counts, grouped statistics, independent sum filters and ordering, and constraints | Adding parent types without a schema change, cross-database associations, vertical partitioning and multiple replicas per primary |
 | Controllers and views | Singular, multi-level nested and shallow resource routes, host and subdomain rules, prefixes, action filters, named paths, polymorphic paths and URLs, standalone pages, HTML forms, JSON, PATCH, custom routes, local and shared HTTPS sessions, origin checks, one-time notices, English and Turkish pages, calendar dates, UTC timestamps with application and account time zones, exact decimals with configurable precision and scale, fixed-currency amounts, translation helpers and development page refresh | Mounted engines and code reload within a running process |
 | Operations | SQLite and PostgreSQL migrations, pooled PostgreSQL connections with verified TLS, host-based sharding across independent clusters and optional standby reads, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery, a service launcher, JSON access logs, health checks and local Prometheus metrics | Multi-node orchestration, distributed tracing, alerts and disaster recovery drills at scale |
 | Other Rails components | Shared layout, fingerprinted assets, automatic stylesheet updates, CSS and script references, binary attachments, inbound mailboxes, named mailers, action callbacks, editable layouts and development previews, plain text and HTML mail, multiple To, Cc and Bcc recipients, attachments and inline images, SMTP and sendmail delivery, preview and delivery interceptors, delivery observers, before, around and after delivery callbacks, optional mailbox receipts, cache, inline formatting, named and per-record WebSocket subscriptions, ordered JSON broadcasts, reconnects with bounded replay, transactional channel actions and reader/editor roles | Provider-specific mail APIs, visual editor, durable consumer acknowledgments and long-term event storage, account recovery, per-record permissions |

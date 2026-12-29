@@ -1,11 +1,18 @@
+priv fn option_value(row: sql.Record) -> (i64, str) fails { sql.Error } {
+    let .Int(id) = row.vals[0] else { fail .Decode }
+    let .Text(label) = row.vals[1] else { fail .Decode }
+    (id, label.clone())
+}
+
 priv fn assignment(pairs: [(str, str)], locale: app.Locale) -> str needs { sql.Db } fails { sql.Error } {
     let value = http.Form.get_cloned(pairs, "@key") ?? ""
     let select = "<label>${locale.text("types.@label")}<select name='@key'><option value=''>${locale.text("unassigned")}</option>"
     let found = value.is_empty()
-    for item in app.resource_@parent.scope().order("@field")?.load()? {
-        let selected = if value == "${item.id}" { " selected" } else { "" }
+    for item in app.resource_@parent.scope().order("@field")?.pluck(["id", "@field"])? {
+        let (id, label) = option_value(item)?
+        let selected = if value == "$id" { " selected" } else { "" }
         if !selected.is_empty() { found = true }
-        select.push("<option value='${item.id}'$selected>${html.escape_text(item.@field)} (#${item.id})</option>")
+        select.push("<option value='$id'$selected>${html.escape_text(label)} (#$id)</option>")
     }
     if !found {
         select.push("<option selected value='${html.escape_attr(value)}'>${locale.text("unavailable")}</option>")

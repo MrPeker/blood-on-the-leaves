@@ -24,6 +24,9 @@ test "shared topics load in both directions and replacement keeps existing links
         assert (joined.remove(second.id) ?? [])[0].link.context == "Related"
         resource_categories.replace_topics_for_post(first.id, [shared.id])?
         let category = resource_categories.for_post_id(first.id)?[0]
+        let labels = resource_categories.scope().pluck(["label", "enabled"])?
+        assert labels.len() == 1 && labels[0].vals[0] == sql.text("Guest's choice")
+        assert labels[0].vals[1] == .Bool(true)
         assert category.enabled && category.label == "Guest's choice"
         let required = resource_mentions.Input { post_id: first.id, topic_id: other.id, summary: "Map", written: "2025-02-29" }
         assert (try resource_mentions.create(required)).is_err()
@@ -68,6 +71,17 @@ test "shared topics load in both directions and replacement keeps existing links
         assert through_labels_topics.load(note.id)?.len() == 2
         assert through_labels_topics.load(wrong.id)?.is_empty()
         let loose = resource_clippings.create(resource_clippings.Input { body: "Free", post_id: .None })?
+        let chosen = resource_clippings.scope().pick(["post_id"])? ?? fail sql.Error.NotFound
+        assert chosen.vals[0] is .Null
+        assert resource_clippings.scope().count()? == 1
+        assert resource_clippings.scope().count("post_id")? == 0
+        assert resource_clippings.scope().page(1)?.count("post_id")? == 0
+        assert resource_clippings.scope().filter("post_id", sql.null())?.exists()?
+        assert resource_clippings.scope().page(1, 1)?.pick(["post_id"])?.is_none()
+        assert !resource_clippings.scope().page(0)?.exists()?
+        assert (try resource_clippings.scope().count("bad")).is_err()
+        assert (try resource_clippings.scope().pluck([])).is_err()
+        assert (try resource_clippings.scope().pick(["body", "body"])).is_err()
         assert through_clippings_topics.load(loose.id)?.is_empty()
         let _ = resource_clippings.patch(loose.id, resource_clippings.Patch { post_id: .Set(second.id) })?
         assert through_clippings_topics.load(loose.id)?[0].id == shared.id

@@ -12,6 +12,7 @@ The [framework repository](https://github.com/MrPeker/blood-on-the-leaves/tree/m
 
 - For the journal, edit `examples/journal/read.in`, the stylesheet, seed data or README.
 - For the board, edit `examples/board/board.in`, the stylesheet, seed data or README.
+- Edit `examples/review.in` to change the review list. Compare the order and fields with the [query guide](https://leaves.mrpeker.com/docs#projections). Try a page with no records.
 - Edit `examples/assignment.in` to change the parent selector. Check assignment, clearing, deletion of the parent and the unassigned list after a restart.
 - Edit `examples/source.in` for the source selector and form defaults. Check both types with the same ID. Delete a source and verify the saved text and assignment.
 - Change styles or the browser icon in the example directory. Check the exported manifest, the rendered page and the cache headers.

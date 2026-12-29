@@ -121,6 +121,16 @@ test "decimal values filter and sort at the declared scale" {
         assert sorted.len() == 5 && sorted[0].value.starts_with("-12.") && sorted[3].id == matches[0].id
         let found = resource_readings.scope().order("value", true)?.page(2, 1)?.load()?
         assert found.len() == 2 && found[0].id == matches[0].id && found[1].value.starts_with("-1.1")
+        let front = resource_readings.scope().order("value", true)?.page(2, 1)?.first()? ?? fail sql.Error.NotFound
+        let back = resource_readings.scope().order("value", true)?.page(2, 1)?.last()? ?? fail sql.Error.NotFound
+        assert front.id == found[0].id && back.id == found[1].id
+        let ids = resource_readings.scope().order("value", true)?.page(2, 1)?.ids()?
+        assert ids.len() == 2 && ids[0] == front.id && ids[1] == back.id
+        assert resource_readings.scope().with_ids("id", ids)?.count()? == 2
+        assert resource_readings.scope().page(0)?.last()?.is_none()
+        assert resource_readings.scope().with_ids("id", [])?.first()?.is_none()
+        let cell = resource_readings.scope().filter("value", sql.text("02.5"))?.pick(["value"])? ?? fail sql.Error.NotFound
+        assert cell.vals[0] == sql.text("2.500000000000")
         assert (try resource_readings.where("value", sql.text("1e2"))).is_err()
         let stats = resource_readings.scope().filter("count", sql.text("02"))?.decimal_stats("value")?
         assert stats.count == 5 && stats.sum == "-3.600000000000"
