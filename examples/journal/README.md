@@ -1,6 +1,6 @@
 # Field journal
 
-An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.34 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
+An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.35 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
 Run these commands from this directory. Seed a new database once.
 
@@ -212,11 +212,16 @@ curl http://127.0.0.1:3000/posts/1/labels \
   -d '{"name":"Frost"}'
 curl http://127.0.0.1:3000/posts/1/labels
 curl http://127.0.0.1:3000/comments/1/labels
+curl http://127.0.0.1:3000/posts/1/comments/1/labels
 ```
+
+The last two URLs show the same labels. The [nested route](https://leaves.mrpeker.com/docs#nested-routes) also checks the post. If the comment moves, the old post URL returns 404. Follow the comment from its new post before saving again.
+
+Use `app.route_post_comment_labels(post.id, comment.id).new_path()` for the scoped form. Editing and deleting a label keep both IDs in the path.
 
 The two parent records have the same ID. Each list contains only its own labels. Send `labels_attributes` to add labels when saving either parent. Only requests to `/posts/:id` accept `_destroy` for this association. Delete or move the labels before deleting their parent.
 
-Open a label from each list. Follow the parent link at the bottom. Check that the first link opens the post and the second opens the comment.
+Open a label from each of the first two lists. Follow the parent link at the bottom. Check that the first link opens the post and the second opens the comment.
 
 The [route helper](https://leaves.mrpeker.com/docs#route-helpers) in `app/views/labels.blood` chooses a path from the saved parent type. Use these calls inside a function with database access that can return `sql.Error`.
 
@@ -360,7 +365,7 @@ To send a notice to everyone on the feed, run this command with the same databas
 
 A notice appears as plain text. It does not reload the page. New subscribers receive future messages only. The database retains up to 256 messages across all channels. Keep sensitive data out of messages and shell arguments. See [live updates](https://leaves.mrpeker.com/docs#access).
 
-Back up the database. Update the application and gateway together to 0.34. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
+Back up the database. Update the application and gateway together to 0.35. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
 
 Open `/read` over HTTPS. Run `./app-server broadcast JournalChannel` in the same database environment to refresh connected pages. Run `./app-server broadcast ReviewChannel` to notify subscribers to the editor-only channel. The feed does not subscribe to that channel.
 

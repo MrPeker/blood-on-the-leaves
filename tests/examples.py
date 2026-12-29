@@ -807,7 +807,12 @@ def polymorphic(port, first, other, table, field, page_path):
     assert a[field] in rendered and b[field] not in rendered
     assert f"href='{path}/{a['id']}'" in rendered
     assert f"href='{path}/new'" in rendered
-    assert f"href='{second}'" in rendered
+    assert f"href='{parent}{second}'" in rendered
+    assert f"href='{second}'" in page(port, child)
+    assert f"href='{parent}{second}'" in page(port, parent + child)
+    assert request(port, "GET", parent + second, 200) == [b]
+    assert f"href='{parent}{child}'" in page(port, f"{parent}{second}/{b['id']}")
+    request(port, "GET", f"{parent}{second}/{a['id']}", 404)
     assert f"href='{parent}'" in page(port, f"{path}/{a['id']}")
     assert f"href='{child}'" in page(port, f"{base}/{b['id']}")
     assert f"href='{child}'" in page(port, f"{second}/{b['id']}")
@@ -1002,6 +1007,83 @@ def check_sqlite(app):
             verify(True)
             test.execute("ALTER TABLE visits DROP COLUMN lock_version")
             verify(False)
+
+
+def check_deep_routes(app, options):
+    journal = app.name == "journal"
+    owner, child, table, field, feed = (
+        ("post", "comment", "labels", "name", "/read")
+        if journal
+        else ("project", "task", "notes", "body", "/board")
+    )
+    parent = f"/{owner}s"
+    with server(app, **options) as port:
+        parents = []
+        for title in ["First scope", "Next scope"]:
+            fields = {"title": title, "body": "A"} if journal else {"name": title}
+            parents.append(request(port, "POST", parent, 201, fields)["id"])
+        first, next_id = parents
+        origin = f"{parent}/{first}"
+        destination = f"{parent}/{next_id}"
+        values = (
+            {"author": "Ada", "body": "View"}
+            if journal
+            else {"title": "New sign", "done": False}
+        )
+        row = request(port, "POST", f"{origin}/{child}s", 201, values)
+        middle = f"/{child}s/{row['id']}"
+        base = f"{origin}{middle}/{table}"
+        other = f"{destination}{middle}/{table}"
+        data = {field: "Inside <scope>"}
+        assert f"href='{base}'" in page(port, feed)
+        assert f"action='{base}'" in page(port, base + "/new")
+        assert "subject_id" not in page(port, base + "/new")
+        assert "subject_type" not in page(port, base + "/new")
+        for invalid in (
+            other,
+            base.replace(origin, parent + "/0"),
+            base.replace(origin, parent + "/bad"),
+            base.replace(middle, f"/{child}s/99999999"),
+        ):
+            request(port, "GET", invalid, 404)
+            request(port, "GET", invalid + "/new", 404, Accept="text/html")
+            request(port, "POST", invalid, 404, data)
+        for key, value in (("subject_id", row["id"]), ("subject_type", child.title())):
+            request(port, "POST", base, 422, {**data, key: value})
+            post_form(port, base, {**data, key: value}, 422)
+        saved = request(port, "POST", base, 201, data)
+        assert (
+            saved["subject_type"] == child.title() and saved["subject_id"] == row["id"]
+        )
+        member = f"{base}/{saved['id']}"
+        assert request(port, "GET", base + "?q=inside&limit=1", 200) == [saved]
+        assert "Inside &lt;scope&gt;" in page(port, base)
+        assert f"href='{origin}{middle}'" in page(port, member)
+        assert f"action='{member}'" in page(port, member + "/edit")
+        request(port, "PUT", member, 200, {field: "Replace"})
+        request(port, "PATCH", member, 422, {"subject_id": row["id"]})
+        changed = request(port, "PATCH", member, 200, {field: "Keep"})
+        stale = {field: "Stale", "_method": "patch"}
+        request(port, "PATCH", middle, 200, {owner + "_id": next_id})
+        moved = member.replace(origin, destination)
+        for method in ("GET", "PATCH", "PUT", "DELETE"):
+            request(
+                port, method, member, 404, data if method in ("PUT", "PATCH") else None
+            )
+        post_form(port, member, stale, 404)
+        post_form(port, member, {"_method": "delete"}, 404)
+        assert request(port, "GET", moved, 200) == changed
+        assert f"href='{other}'" in page(port, feed)
+    with server(app, **options) as port:
+        request(port, "GET", base, 404)
+        assert request(port, "GET", other, 200) == [changed]
+        post_form(port, moved, {field: "Updated", "_method": "patch"}, 303, moved)
+        assert request(port, "GET", moved, 200)[field] == "Updated"
+        post_form(port, moved, {"_method": "delete"}, 303, other)
+        assert request(port, "GET", other, 200) == []
+        for path in (middle, origin, destination):
+            request(port, "DELETE", path, 204)
+    print(f"{table} full parent paths, forms, reassignment and restart passed")
 
 
 def check_join(app, options):
@@ -2012,6 +2094,8 @@ def verify(base, databases=None):
     check_singular_owner(board, options)
     check_join(base / "journal", journal_options)
     check_join(board, options)
+    check_deep_routes(base / "journal", journal_options)
+    check_deep_routes(board, options)
     check_sources(base / "journal", journal_options)
     check_sources(board, options)
     verify_mailbox(base / "journal", journal_options, "comments", "CommentsChannel")

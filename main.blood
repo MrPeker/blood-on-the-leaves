@@ -1,6 +1,6 @@
 namespace leaves
 
-priv const USAGE: str = r#"Blood on the Leaves 0.34.0
+priv const USAGE: str = r#"Blood on the Leaves 0.35.0
   leaves new DIRECTORY [--database=postgresql|libpq]
   leaves generate scaffold Post title:string body:text published:boolean
   leaves generate scaffold Invoice amount:money:USD --lock
@@ -12,12 +12,13 @@ priv const USAGE: str = r#"Blood on the Leaves 0.34.0
   leaves generate scaffold Clipping body:text post:references:optional:nullify
   leaves generate scaffold Label subject:polymorphic:Post,Comment name:string
   leaves generate scaffold Credit byline:string owner:polymorphic:Post,Clipping:unique
+  leaves generate routes Post Comment Label --via=subject
   leaves generate routes Post Credit --via=owner --singular
   leaves generate nested Post Label --via=subject [--allow-destroy]
   leaves generate nested Post Comment [--allow-destroy]
   leaves generate nested Post Location [--update-only | --replace=explicit | --replace=auto] [--allow-destroy]
   leaves generate scaffold Masthead title:string --singleton
-  leaves generate routes [Parent] Resource [--prefix=/api/v1] [--as=name] [--via=association] [--shallow | --singular] [--only=index,show | --except=destroy]
+  leaves generate routes [Parent ...] Resource [--prefix=/api/v1] [--as=name] [--via=association] [--shallow | --singular] [--only=index,show | --except=destroy]
   leaves generate channel BoardChannel Project Task [--editor-only]
   leaves generate channel TasksChannel Task --record [--editor-only]
   leaves generate action TasksChannel set_done done --record
@@ -154,7 +155,7 @@ priv fn execute(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
     }
     let action = args[0]
     if action == "--version" || action == "-v" {
-        std.sys.Stdio.write_out("Leaves 0.34.0\n")?
+        std.sys.Stdio.write_out("Leaves 0.35.0\n")?
         return 0
     }
     if action == "new" && (args.len() == 2 || args.len() == 3) {

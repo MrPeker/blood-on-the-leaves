@@ -41,6 +41,14 @@ test "a label resolves its own subject when two subjects share an ID" {
                 assert polymorphic_path(other, under(second))? == "/comments/${reply.id}/labels/${other.id}"
                 assert (try polymorphic_path(label, under(second))).ok().is_none()
                 assert (try polymorphic_path(other, under(first))).ok().is_none()
+                let chain = under(first).under(second)
+                let path = "/posts/${post.id}/comments/${reply.id}/labels/${other.id}"
+                assert polymorphic_path(other, chain)? == path
+                assert route_post_comment_labels(post.id, reply.id).member(other.id) == path
+                assert (try polymorphic_path(label, chain)).is_err()
+                let unrelated = resource_posts.create_in(mut tx, resource_posts.Input { title: "June", body: "Flowers" })?
+                assert (try polymorphic_path(other, under(unrelated).under(second))).is_err()
+                assert (try polymorphic_path(resource_labels.collection(), under(unrelated).under(second))).is_err()
                 let draft = resource_labels.Input { name: "Flower", subject_type: "Comment", subject_id: reply.id }
                 assert polymorphic_path(draft, under(second))? == "/comments/${reply.id}/labels"
                 assert (try polymorphic_path(draft, under(first))).ok().is_none()

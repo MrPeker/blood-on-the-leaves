@@ -7,6 +7,7 @@ priv const ROUTE_HELPERS: str = r###"namespace app
 pub struct RouteKey {
     pub resource: str,
     pub id: Option<i64> = .None,
+    pub references: Vec<(str, i64)> = [],
 }
 
 pub trait Routable {
@@ -27,6 +28,7 @@ pub fn route_key<T: Routable>(row: T) -> RouteKey { Routable.route_key(row) }
 
 pub struct RouteOptions {
     pub parent: RouteKey = RouteKey { resource: "" },
+    pub ancestors: Vec<RouteKey> = [],
     pub prefix: str = "",
     pub singular: Option<bool> = .None,
     pub action: Option<Action> = .None,
@@ -36,6 +38,34 @@ pub struct RouteOptions {
 
 pub fn under<T: Routable>(parent: T) -> RouteOptions {
     RouteOptions { parent: route_key(parent) }
+}
+
+pub fn RouteOptions.under<T: Routable>(move options: RouteOptions, parent: T) -> RouteOptions {
+    options.ancestors.push(options.parent.clone())
+    options.parent = route_key(parent)
+    move options
+}
+
+priv fn RouteKey.references_id(key: RouteKey, field: str, id: i64) -> bool {
+    for pair in key.references {
+        if pair.0 == field && pair.1 == id { return true }
+    }
+    false
+}
+
+priv fn matches_ancestors(route: Mount, options: RouteOptions) -> bool {
+    if route.ancestors.len() != options.ancestors.len() || route.edges.len() != route.ancestors.len() { return false }
+    for i in 0..route.ancestors.len() {
+        let ancestor = options.ancestors[i]
+        if ancestor.resource != route.ancestors[i] { return false }
+        let id = ancestor.id ?? return false
+        let field = route.edges[i].1
+        let matches = if i+1 == route.ancestors.len() {
+            options.parent.references_id(field, id)
+        } else { options.ancestors[i+1].references_id(field, id) }
+        if !matches { return false }
+    }
+    true
 }
 
 priv fn registered_resource(name: str) -> bool {
@@ -53,19 +83,26 @@ priv fn route_for(key: RouteKey, options: RouteOptions) -> Links fails { sql.Err
     let parent = options.parent
     let id = parent.id ?? 0
     if parent.resource.is_empty() {
-        if parent.id.is_some() { fail .Usage }
+        if parent.id.is_some() || !options.ancestors.is_empty() { fail .Usage }
     } else if id <= 0 || !registered_resource(parent.resource) { fail .Usage }
     if options.prefix.is_empty() && parent.resource.is_empty() {
         let route = standard(key.resource)
         if options.singular is .Some(single) && single != !route.singular.is_empty() { fail .NotFound }
         return route.links(0)
     }
+    let ids: Vec<i64> = []
+    for ancestor in options.ancestors {
+        let value = ancestor.id ?? fail sql.Error.Usage
+        if value <= 0 { fail .Usage }
+        ids.push(value)
+    }
     let picked: Option<Links> = .None
     for route in mounts() {
         if route.resource != key.resource || route.parent != parent.resource || route.prefix != options.prefix { continue }
+        if !matches_ancestors(route, options) { continue }
         if options.singular is .Some(single) && single != !route.singular.is_empty() { continue }
         if picked.is_some() { fail .Usage }
-        picked = .Some(route.links(id))
+        picked = .Some(route.links(id, ids))
     }
     picked ?? fail .NotFound
 }
@@ -135,7 +172,7 @@ priv const ROUTE_RECORD: str = r###"pub fn collection() -> app.Resource { app.Re
 
 impl app.Routable for Record {
     fn route_key(row: Record) -> app.RouteKey {
-        app.RouteKey { resource: "@name", id: .Some(row.id) }
+        app.RouteKey { resource: "@name", id: .Some(row.id)@references }
     }
 
     fn matches_route(@row: Record, links: app.Links) -> bool {

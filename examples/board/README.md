@@ -1,6 +1,6 @@
 # Project board
 
-An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.34 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
+An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.35 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
 Run these commands from this directory. Seed a new database once.
 
@@ -215,11 +215,16 @@ curl http://127.0.0.1:3000/projects/1/notes \
   -d '{"body":"Use recycled paper"}'
 curl http://127.0.0.1:3000/projects/1/notes
 curl http://127.0.0.1:3000/tasks/1/notes
+curl http://127.0.0.1:3000/projects/1/tasks/1/notes
 ```
+
+The last two URLs show the same notes. The [nested route](https://leaves.mrpeker.com/docs#nested-routes) also checks the project. If the task moves, the old project URL returns 404. Follow the task from its new project before saving again.
+
+Use `app.route_project_task_notes(project.id, task.id).new_path()` for the scoped form. Editing and deleting a note keep both IDs in the path.
 
 The two parent records have the same ID. Each list contains only its own notes. Send `notes_attributes` to add notes when saving either parent. Only requests to `/projects/:id` accept `_destroy` for this association. Delete or move the notes before deleting their parent.
 
-Open a note from each list. Follow the parent link at the bottom. Check that the first link opens the project and the second opens the task.
+Open a note from each of the first two lists. Follow the parent link at the bottom. Check that the first link opens the project and the second opens the task.
 
 The [route helper](https://leaves.mrpeker.com/docs#route-helpers) in `app/views/notes.blood` chooses a path from the saved parent type. Use these calls inside a function with database access that can return `sql.Error`.
 
@@ -359,7 +364,7 @@ The first notice appears on the board. The second appears only on the page for t
 
 A notice appears as plain text. It does not reload the page. New subscribers receive future messages only. The database retains up to 256 messages across all channels. Keep sensitive data out of messages and shell arguments. See [live updates](https://leaves.mrpeker.com/docs#access).
 
-Back up the database. Update the application and gateway together to 0.34. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
+Back up the database. Update the application and gateway together to 0.35. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
 
 Open `/board` over HTTPS. Run `./app-server broadcast BoardChannel` in the same database environment to refresh connected pages. Run `./app-server broadcast ReviewChannel` to notify subscribers to the editor-only channel. The board does not subscribe to that channel.
 

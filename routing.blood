@@ -40,10 +40,24 @@ priv fn action_names(option: str) -> str fails { std.Malformed } {
 }
 
 priv fn mount_resource(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
-    let nested_route = args.len() > 3 && !args[3].starts_with("--")
-    let first = snake(args[2])
-    let child = if nested_route { snake(args[3]) } else { first.clone() }
-    if !identifier(first) || !identifier(child) { fail std.Malformed { at: 0 } }
+    let start: u64 = 2
+    let names: Vec<str> = []
+    let vias: Vec<str> = []
+    while start < args.len() && !args[start].starts_with("--") {
+        let parts = args[start].split(":")
+        let name = snake(parts[0])
+        if !identifier(name) || parts.len() > 2 || (parts.len() == 2 && (names.is_empty() || !identifier(parts[1]))) {
+            fail std.Malformed { at: 0 }
+        }
+        names.push(name)
+        vias.push(if parts.len() == 2 { parts[1].clone() } else { "" })
+        start += 1
+    }
+    if names.is_empty() || names.len() > 64 { fail std.Malformed { at: 0 } }
+    let depth = names.len() - 1
+    let nested_route = depth > 0
+    let first = if nested_route { names[depth-1].clone() } else { names[0].clone() }
+    let child = names[depth]
     let resource = plural(child)
     let parent = if nested_route { plural(first) } else { "" }
     let owner = if nested_route { "${first}_id" } else { "" }
@@ -52,8 +66,7 @@ priv fn mount_resource(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio }
     let filter = ""
     let shallow = false
     let singular = false
-    let via = ""
-    let start: u64 = if nested_route { 4 } else { 3 }
+    let via = vias[depth].clone()
     for arg in args[start..args.len()] {
         if arg == "--shallow" && nested_route && !shallow {
             shallow = true
@@ -91,6 +104,47 @@ priv fn mount_resource(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio }
         std.sys.Stdio.eprintln("Upgrade the resource controller before adding routes.")
         return 1
     }
+    let ancestry = ""
+    let extra = ""
+    let params: Vec<str> = []
+    let ids: Vec<str> = []
+    if depth > 1 {
+        if !controller.contains("links.check_ancestors(true)?") || !controller.contains("links.member_position()")
+            || !std.sys.Fs.read_text("app/routing.blood")?.contains("pub fn Links.check_ancestors(") {
+            std.sys.Stdio.eprintln("Update the routing and resource controller templates before nesting multiple parents.")
+            return 1
+        }
+        let ancestors: Vec<str> = []
+        let edges: Vec<str> = []
+        let joins = ""
+        let conditions: Vec<str> = []
+        for i in 0..depth {
+            let table = plural(names[i])
+            let param = "${names[i]}_id"
+            if !resources.contains(table) || ids.contains(param) {
+                std.sys.Stdio.eprintln("Each parent needs a distinct scaffold.")
+                return 1
+            }
+            params.push("$param: i64")
+            ids.push(param.clone())
+            conditions.push("t$i.id=?")
+            if i == 0 { joins = "FROM \"$table\" t0" }
+            else {
+                let j = i - 1
+                let source = std.sys.Fs.read_text("app/models/$table.blood")?
+                let .Some(key) = chain_reference(source, names[j], vias[i]) else {
+                    std.sys.Stdio.eprintln("Expected a reference from ${names[i]} to ${names[j]}. For a polymorphic step, append :association to ${names[i]}.")
+                    return 1
+                }
+                joins.push(" JOIN \"$table\" t$i ON t$i.\"$key\"=t$j.id")
+                edges.push("(\"${names[j]}_id\", \"$key\")")
+            }
+            if i < depth-1 { ancestors.push(literal(table)) }
+        }
+        ancestry = "ancestors: [${std.text.join(ancestors, ", ")}], "
+        let query = "SELECT t0.id AS id $joins WHERE ${std.text.join(conditions, " AND ")}"
+        extra = "edges: [${std.text.join(edges, ", ")}], ancestor_query: ${literal(query)}, "
+    }
     let model = std.sys.Fs.read_text("app/models/$resource.blood")?
     let binding = ""
     if !via.is_empty() {
@@ -125,21 +179,27 @@ priv fn mount_resource(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio }
         }
     }
     if alias.is_empty() {
-        let stem = if nested_route { "${first}_$segment" } else { segment.clone() }
+        let stem = ""
+        for i in 0..depth { stem.push("${names[i]}_") }
+        stem.push(segment)
         alias = if prefix.is_empty() { stem.clone() } else { "${prefix[1..prefix.len()].clone().replace("/", "_")}_$stem" }
     }
     let single = if singular { "singular: \"$child\", " } else { "" }
-    let spec = "resource: \"$resource\", parent: \"$parent\", prefix: \"$prefix\", ${single}owner:"
+    let spec = "resource: \"$resource\", parent: \"$parent\", prefix: \"$prefix\", ${single}${ancestry}owner:"
     let config = std.sys.Fs.read_text(path)?
     let marker = if standard_route { "    Mount { resource: resource.clone() }" } else { "    return routes" }
     if config.split(marker).len() != 2 || config.contains(spec) || config.contains("fn mount_$alias(") || (standard_route && config.contains("if resource == \"$resource\"")) {
         std.sys.Stdio.eprintln("Cannot register route. Check the path, helper name and config/resources.blood.")
         return 1
     }
-    let param = if nested_route { "parent_id: i64" } else { "" }
-    let id = if nested_route { "parent_id" } else { "0" }
+    let param = if depth > 1 { std.text.join(params, ", ") } else if nested_route { "parent_id: i64" } else { "" }
+    let id = if depth > 1 {
+        let previous: Vec<str> = []
+        for i in 0..depth-1 { previous.push(ids[i].clone()) }
+        "${ids[depth-1]}, [${std.text.join(previous, ", ")}]"
+    } else if nested_route { "parent_id" } else { "0" }
     let registration = if standard_route { "    if resource == \"$resource\" { return mount_$alias() }\n" } else { "    routes.push(mount_$alias())\n" }
-    let code = "\npriv fn mount_$alias() -> Mount {\n    Mount { $spec \"$owner\", $binding${filter}shallow: $shallow }\n}\n\npub fn route_$alias($param) -> Links {\n    mount_$alias().links($id)\n}\n"
+    let code = "\npriv fn mount_$alias() -> Mount {\n    Mount { $spec \"$owner\", $binding${extra}${filter}shallow: $shallow }\n}\n\npub fn route_$alias($param) -> Links {\n    mount_$alias().links($id)\n}\n"
     let updated = config.replace(marker, "$registration$marker")
     updated.push(code)
     std.sys.Fs.write_atomic(path, updated)?
@@ -155,6 +215,10 @@ pub enum Action { Index, Create, New, Show, Edit, Update, Destroy, Attachment }
 pub struct Mount {
     pub resource: str,
     pub parent: str = "",
+    pub ancestors: Vec<str> = [],
+    // Each edge pairs a URL parameter with the foreign key on the next model.
+    pub edges: Vec<(str, str)> = [],
+    pub ancestor_query: str = "",
     pub owner: str = "",
     pub via: str = "",
     pub target: str = "",
@@ -183,18 +247,51 @@ pub fn Mount.allows(route: Mount, action: Action) -> bool {
 pub struct Links {
     pub route: Mount,
     pub parent_id: i64,
+    pub ancestor_ids: Vec<i64> = [],
     pub base: str,
     pub locale: Locale = DEFAULT_LOCALE,
 }
 
-priv fn Mount.collection(route: Mount, id: str) -> str {
-    let segment = if route.singular.is_empty() { route.resource.clone() } else { route.singular.clone() }
-    if route.parent.is_empty() { return "${route.prefix}/$segment" }
-    "${route.prefix}/${route.parent}/$id/$segment"
+priv fn capture(index: u64) -> str {
+    if index == 0 { return "{id}" }
+    if index == 1 { return "{child_id}" }
+    "{nested_$index}"
 }
 
-pub fn Mount.links(route: Mount, id: i64) -> Links {
-    Links { route: route.clone(), parent_id: id, base: route.collection("$id") }
+priv fn Mount.collection(route: Mount, id: str, ids: Vec<i64> = []) -> str {
+    let segment = if route.singular.is_empty() { route.resource.clone() } else { route.singular.clone() }
+    if route.parent.is_empty() { return "${route.prefix}/$segment" }
+    let path = route.prefix.clone()
+    for i in 0..route.ancestors.len() {
+        let value = if i < ids.len() { "${ids[i]}" } else { capture(i) }
+        path.push("/${route.ancestors[i]}/$value")
+    }
+    "$path/${route.parent}/$id/$segment"
+}
+
+pub fn Mount.links(route: Mount, id: i64, ids: Vec<i64> = []) -> Links {
+    Links { route: route.clone(), parent_id: id, base: route.collection("$id", ids), ancestor_ids: ids.clone() }
+}
+
+pub fn Links.member_position(links: Links) -> u64 {
+    if links.route.parent.is_empty() { 0 } else { links.ancestor_ids.len() + 1 }
+}
+
+@derive(Copy, sql.Row)
+priv struct RouteRoot {
+    id: i64,
+}
+
+// Recheck the entire path inside the write transaction. A parent can move
+// after request dispatch and before an edit acquires its record lock.
+pub fn Links.check_ancestors(links: Links, writing: bool) needs { sql.Db } fails { sql.Error } {
+    if links.route.ancestors.is_empty() { return }
+    if links.route.ancestor_query.is_empty() || links.ancestor_ids.len() != links.route.ancestors.len() { fail .NotFound }
+    let params: Vec<sql.Val> = []
+    for id in links.ancestor_ids { params.push(sql.int(id)) }
+    params.push(sql.int(links.parent_id))
+    let lock = if writing && sql.Db.dialect() is .Postgres { " FOR SHARE" } else { "" }
+    let _ = sql.query_one<RouteRoot>("${links.route.ancestor_query}$lock", params)?
 }
 
 pub fn Links.allows(links: Links, action: Action) -> bool {
@@ -249,7 +346,12 @@ priv fn describe(endpoint: Endpoint) -> str {
         let route = mounts()[slot-count].clone()
         if !route.owner.is_empty() {
             let param = if route.param.is_empty() { route.owner.clone() } else { route.param.clone() }
-            return endpoint.path.replace("{id}", ":$param").replace("{child_id}", ":id")
+            let path = endpoint.path.clone()
+            for i in 0..route.edges.len() {
+                path = path.replace(capture(i), ":${route.edges[i].0}")
+            }
+            let depth = route.ancestors.len()
+            return path.replace(capture(depth), ":$param").replace(capture(depth+1), ":id")
         }
     }
     endpoint.path.replace("{id}", ":id")
@@ -264,7 +366,8 @@ priv fn endpoints() -> Vec<Endpoint> {
     let slot: u32 = 0
     for route in routes {
         let start = 3 + slot * ACTIONS
-        let base = route.collection("{id}")
+        let depth = route.ancestors.len()
+        let base = route.collection(capture(depth))
         if slot >= RESOURCE_COUNT && slot.to_u64() < count {
             entries.push(Endpoint { method: .Get, path: base.clone(), id: start })
             slot += 1
@@ -279,7 +382,7 @@ priv fn endpoints() -> Vec<Endpoint> {
         }
         if route.allows(.New) { entries.push(Endpoint { method: .Get, path: "$base/new", id: start+2 }) }
         if !route.shallow {
-            let path = if single { base.clone() } else if route.parent.is_empty() { "$base/{id}" } else { "$base/{child_id}" }
+            let path = if single { base.clone() } else if route.parent.is_empty() { "$base/{id}" } else { "$base/${capture(depth+1)}" }
             if route.allows(.Show) { entries.push(Endpoint { method: .Get, path: path.clone(), id: start+3 }) }
             if route.allows(.Edit) { entries.push(Endpoint { method: .Get, path: "$path/edit", id: start+4 }) }
             if route.allows(.Update) {
@@ -314,16 +417,23 @@ priv fn controller_index(slot: u32) -> u32 fails { sql.Error } {
     fail .NotFound
 }
 
-pub fn links_for(req: http.Request, resource: str) -> Links fails { sql.Error } {
+pub fn links_for(req: http.Request, resource: str) -> Links needs { sql.Db } fails { sql.Error } {
     let slot = ((req.route_id-3)/ACTIONS).to_u64()
     let count = paths().len()
     let route = if slot < count { standard(resource) } else { mounts()[slot-count].clone() }
     let id: i64 = 0
+    let ids: Vec<i64> = []
+    for i in 0..route.ancestors.len() {
+        let ancestor = std.num.parse_i64(req.param(i) ?? "") ?? fail .NotFound
+        if ancestor <= 0 { fail .NotFound }
+        ids.push(ancestor)
+    }
     if !route.owner.is_empty() {
-        id = std.num.parse_i64(req.param(0) ?? "") ?? fail .NotFound
+        id = std.num.parse_i64(req.param(ids.len()) ?? "") ?? fail .NotFound
         if id <= 0 { fail .NotFound }
     }
-    let links = route.links(id)
+    let links = route.links(id, ids)
+    links.check_ancestors(false)?
     if wants_html(req) || media(req) == "application/x-www-form-urlencoded" { links.locale = locale_for(req) }
     links
 }

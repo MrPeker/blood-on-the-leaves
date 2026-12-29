@@ -1111,6 +1111,74 @@ pub fn receive(mut tx: app.Transaction, event: app.ChannelAction) -> str needs {
     subprocess.run(["blood", "build", "--dev", "-o", "app-server"], cwd=app, check=True)
 
 
+def check_nested_paths(app, port):
+    routes = subprocess.check_output(
+        ["./app-server", "routes"], cwd=app, env=ENV, text=True
+    )
+    pattern = "/api/projects/:project_id/briefs/:brief_id/marks/:mark_id/reviews"
+    assert f"GET {pattern}/:id/edit\n" in routes
+    assert f"DELETE {pattern}/:id\n" not in routes
+    assert "GET /team/projects/:project_id/briefs/:brief_id/marks/:id\n" not in routes
+    first = request(port, "POST", "/projects", 201, {"name": "Art"})["id"]
+    other = request(port, "POST", "/projects", 201, {"name": "Other"})["id"]
+    brief = request(
+        port, "POST", "/briefs", 201, {"project_id": first, "summary": "Plate"}
+    )
+    path = f"/projects/{first}/briefs/{brief['id']}"
+    wrong = f"/projects/{other}/briefs/{brief['id']}"
+    mark = request(port, "POST", path + "/marks", 201, {"title": "Print"})
+    assert mark["subject_id"] == brief["id"] and mark["subject_type"] == "Brief"
+    request(port, "POST", "/team" + wrong + "/marks", 404, {"title": "Hidden"})
+    request(
+        port,
+        "POST",
+        "/team" + path + "/marks",
+        201,
+        {"title": "Short"},
+        location=f"/marks/{mark['id'] + 1}",
+    )
+    request(port, "GET", f"/team{path}/marks/{mark['id']}", 404)
+    same_id = request(
+        port,
+        "POST",
+        "/marks",
+        201,
+        {"title": "Other type", "subject_type": "Project", "subject_id": brief["id"]},
+    )
+    reviews = f"/api{path}/marks/{mark['id']}/reviews"
+    request(
+        port,
+        "POST",
+        f"/api{path}/marks/{same_id['id']}/reviews",
+        404,
+        {"body": "Other type"},
+    )
+    review = request(port, "POST", reviews, 201, {"body": "Approved"})
+    item = f"{reviews}/{review['id']}"
+    request(port, "PATCH", item, 200, {"body": "Updated"})
+    request(port, "DELETE", item, 405)
+    request(
+        port, "POST", path + "/cover", 201, {"title": "Cover"}, location=path + "/cover"
+    )
+    request(port, "GET", wrong + "/cover", 404)
+    assert request(port, "GET", path + "/cover", 200)["brief_id"] == brief["id"]
+    request(
+        port,
+        "PATCH",
+        f"/briefs/{brief['id']}",
+        200,
+        {"project_id": other, "lock_version": 0},
+    )
+    request(port, "GET", item, 404)
+    request(port, "PATCH", item, 404, {"body": "Stale"})
+    request(port, "DELETE", path + "/cover", 404)
+    assert request(port, "GET", item.replace(path, wrong), 200)["body"] == "Updated"
+    request(port, "DELETE", wrong + "/cover", 204)
+    print(
+        "Three parent IDs, polymorphic intermediates, filters, shallow and singular routes passed"
+    )
+
+
 def check_join_models(app):
     subprocess.run([CLI, "new", app], check=True)
     for model in (
@@ -1151,6 +1219,22 @@ def check_join_models(app):
         ["scaffold", "Brief", "project:references:unique", "summary:string", "--lock"],
         ["routes", "Project", "Brief", "--singular"],
         ["nested", "Project", "Brief", "--replace=explicit", "--allow-destroy"],
+        ["scaffold", "Mark", "title:string", "subject:polymorphic:Project,Brief"],
+        ["scaffold", "Review", "mark:references", "body:text"],
+        ["scaffold", "Cover", "brief:references:unique", "title:string"],
+        ["routes", "Project", "Brief", "Cover", "--singular"],
+        ["routes", "Project", "Brief", "Mark", "--via=subject"],
+        ["routes", "Project", "Brief", "Mark:subject", "--prefix=/team", "--shallow"],
+        [
+            "routes",
+            "Project",
+            "Brief",
+            "Mark:subject",
+            "Review",
+            "--prefix=/api",
+            "--as=activity",
+            "--except=destroy",
+        ],
         ["through", "Post", "Tagging", "Topic", "Tagging", "Post"],
         [
             "through",
@@ -1251,6 +1335,7 @@ def check_join_models(app):
         request(
             port, "DELETE", ref + f"?lock_version=1&_record_id={current['id']}", 204
         )
+        check_nested_paths(app, port)
     print("Versioned models and singular replacement conflicts passed")
 
 

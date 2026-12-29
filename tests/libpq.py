@@ -136,6 +136,63 @@ def verify_concurrency(env, call, reader, editor, project):
     return saved
 
 
+def verify_parent_move(env, call, reader, editor, project_id):
+    """Commit a reassignment after dispatch, while the write waits on the task."""
+    (task,) = call("GET", "/tasks", 200, reader)
+    other = call("POST", "/projects", 201, editor, {"name": "Moving"})["id"]
+    task_id = task["id"]
+    notes = f"/projects/{project_id}/tasks/{task_id}/notes"
+    moved = f"/projects/{other}/tasks/{task_id}/notes"
+    original = call("POST", notes, 201, editor, {"body": "Keep"})
+    member = f"{notes}/{original['id']}"
+    call("DELETE", member, 403, reader)
+    waiting = """SELECT count(*) FROM pg_stat_activity
+        WHERE datname=current_database() AND application_name='leaves'
+        AND state='active' AND wait_event_type='Lock' AND query LIKE '%FOR SHARE%'"""
+    for method, path, data in (
+        ("POST", notes, {"body": "Stale"}),
+        ("PATCH", member, {"body": "Stale"}),
+        ("DELETE", member, None),
+    ):
+        with (
+            ThreadPoolExecutor(1) as pool,
+            subprocess.Popen(
+                ["psql", "-XAtqw", "-v", "ON_ERROR_STOP=1"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                env=env,
+                text=True,
+            ) as holder,
+        ):
+            try:
+                holder.stdin.write(
+                    f"BEGIN; UPDATE tasks SET project_id={other} WHERE id={task_id} RETURNING id;\n"
+                )
+                holder.stdin.flush()
+                assert holder.stdout.readline().strip() == str(task_id)
+                pending = pool.submit(call, method, path, 404, editor, data)
+                for _ in range(60):
+                    if psql(env, waiting) == "1":
+                        break
+                    if pending.done():
+                        pending.result()
+                        raise AssertionError("The request did not wait for the parent")
+                    time.sleep(0.025)
+                else:
+                    raise AssertionError("No parent lock observed")
+                holder.communicate("COMMIT;\n", timeout=5)
+                assert holder.returncode == 0
+                pending.result()
+            finally:
+                if holder.poll() is None:
+                    holder.communicate("ROLLBACK;\n", timeout=5)
+        assert call("GET", moved, 200, reader) == [original]
+        call("PATCH", f"/tasks/{task_id}", 200, editor, {"project_id": project_id})
+    call("DELETE", member, 204, editor)
+    call("DELETE", f"/projects/{other}", 204, editor)
+    print("Concurrent parent moves rejected stale nested creates, edits and deletes")
+
+
 def verify_publications(app, options):
     env = {**ENV, **options}
     start = int(psql(env, "SELECT seq FROM leaves_streams WHERE name='@messages'"))
@@ -503,6 +560,7 @@ def verify_service(base, options):
         assert call("GET", "/tasks", 200, reader) == []
         assert call("GET", "/briefs", 200, reader) == []
         saved = verify_concurrency(monitored, call, reader, editor, project)
+        verify_parent_move(monitored, call, reader, editor, saved["id"])
         (brief,) = call("GET", "/briefs", 200, reader)
         assert brief["project_id"] == saved["id"]
         change = {
@@ -721,6 +779,7 @@ def verify_service(base, options):
         assert 'leaves_jobs{state="delayed"} 1\n' in report
         assert 'leaves_mail{state="pending"} 1\n' in report
         assert 'route="/projects/{id}/notes"' in report
+        assert 'route="/projects/{id}/tasks/{child_id}/notes/{nested_2}"' in report
     logs = log_path.read_text()
     events = [json.loads(line) for line in logs.splitlines() if line.startswith("{")]
     assert any(

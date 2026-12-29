@@ -336,6 +336,7 @@ priv struct Code { schema: str, pg_schema: str, model: str, controller: str, vie
 @derive(Copy)
 priv struct Features {
     routable: bool = false,
+    deep_routes: bool = false,
     record_streams: bool = false,
     nested: bool = false,
     routing: bool = false,
@@ -367,6 +368,7 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
     let associations = ""
     let parents = ""
     let owners = ""
+    let references: Vec<str> = []
     let lookups = ""
     let guards: Vec<str> = []
     let collections = ""
@@ -452,6 +454,11 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
                 variants.push("    Row_$parent { row: app.resource_$parent.Record },\n")
                 parents.push("        \"$guard\" => app.resource_$parent.exists(links.parent_id)?,\n")
                 if features.routable {
+                    if features.deep_routes {
+                        let ref_id = if field.optional { "row.$member ?? 0" } else { "row.$member" }
+                        let kind_check = if field.optional { "row.r#$tag is .Some(tag) && tag == \"$target\"" } else { "row.r#$tag == \"$target\"" }
+                        references.push("(\"$guard\", if $kind_check { $ref_id } else { 0 })")
+                    }
                     route_keys.push("            .Row_$parent { row } => app.route_key(row),\n")
                     checks.push("            .Row_$parent { row } => app.Routable.matches_route(row, links),\n")
                     owners.push("            \"$guard\" => ${condition.replace("@id", "links.parent_id")},\n")
@@ -488,6 +495,10 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
         }
         if !field.parent.is_empty() {
             let parent = plural(field.parent)
+            if features.deep_routes {
+                let ref_id = if field.optional { "row.$member ?? 0" } else { "row.$member" }
+                references.push("(\"$key\", $ref_id)")
+            }
             parents.push("        \"$key\" => app.resource_$parent.exists(links.parent_id)?,\n")
             if features.routable { owners.push("    ") }
             let expected = if field.optional { ".Some(links.parent_id)" } else { "links.parent_id" }
@@ -574,6 +585,7 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
     }
     if features.routable {
         associations.push(ROUTE_RECORD.replace("@owners", owners)
+            .replace("@references", if references.is_empty() { "" } else { ", references: [${std.text.join(references, ", ")}]" })
             .replace("@row", if owners.is_empty() { "_row" } else { "row" }))
     }
     let resolve = features.singular_routes && !lookups.is_empty()
@@ -630,6 +642,8 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
             let new_form = if defaults.is_empty() { " return editor(0, app.query(req)?, \"\", links) " }
                 else { "\n        let pairs = app.query(req)?\n${defaults}        return editor(0, pairs, \"\", links)\n    " }
             transaction_code(version_controller(versioned), callbacks)
+                .replace("@member_position", if features.deep_routes { "links.member_position()" } else { "if links.parent_id > 0 { 1 } else { 0 }" })
+                .replace("@guard_path", if features.deep_routes { "            links.check_ancestors(true)?\n" } else { "" })
                 .replace("@new_form", new_form)
                 .replace("@type_error", if formatted { "app.format_error(pairs, form_fields())" } else if features.localized { "\"errors.types\"" } else { "\"Check the field types.\"" })
                 .replace("@missing_error", if features.localized { "errors.required" } else { "Complete all fields." })

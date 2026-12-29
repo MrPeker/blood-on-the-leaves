@@ -348,6 +348,20 @@ test "resource routes validate registration, references and action selection" {
         assert std.sys.Fs.read_text("config/resources.blood")? == config
         assert scaffold(["g", "scaffold", "Book", "title:string"])? == 0
         assert std.sys.Fs.read_text("config/resources.blood")? == config
+        assert scaffold(["g", "scaffold", "Vote", "comment:references", "value:integer"])? == 0
+        assert mount_resource(["g", "routes", "Book", "Comment", "Vote"])? == 1
+        assert mount_resource(["g", "routes", "Post", "Book", "Vote"])? == 1
+        assert mount_resource(["g", "routes", "Missing", "Comment", "Vote"])? == 1
+        assert mount_resource(["g", "routes", "Post", "Post", "Vote"])? == 1
+        assert mount_resource(["g", "routes", "Post", "Comment:source", "Vote"])? == 1
+        assert invalid_route(["g", "routes", "Post", "Comment:../bad", "Vote"])?
+        assert std.sys.Fs.read_text("config/resources.blood")? == config
+        assert mount_resource(["g", "routes", "Comment", "Vote"])? == 0
+        assert mount_resource(["g", "routes", "Post", "Comment", "Vote"])? == 0
+        let deep = std.sys.Fs.read_text("config/resources.blood")?
+        assert deep.contains("pub fn route_post_comment_votes(post_id: i64, comment_id: i64)")
+        assert mount_resource(["g", "routes", "Post", "Comment", "Vote", "--as=other"])? == 1
+        assert std.sys.Fs.read_text("config/resources.blood")? == deep
     }
 }
 

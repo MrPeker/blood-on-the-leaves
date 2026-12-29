@@ -35,7 +35,7 @@ priv fn render(locale: app.Locale) -> http.Response needs { sql.Db } fails { sql
                 shortcut = "<p><a href='$path'>${locale.text("board.recent")}</a></p>"
             }
             let edit = app.edit_polymorphic_path(task, parent)?
-            let list = app.polymorphic_path(app.resource_notes.collection(), app.under(task))?
+            let list = app.polymorphic_path(app.resource_notes.collection(), app.under(project).under(task))?
             let card = "<a class='task' data-read='$path' href='$edit'>${html.escape_text(task.title)}</a><a href='$list'>${locale.text("board.notes")}</a>"
             card.push(app.tasks_channel.control(task, false, locale))
             if task.done {

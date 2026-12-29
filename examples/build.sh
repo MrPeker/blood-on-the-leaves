@@ -30,6 +30,7 @@ case "$1" in
     leaves g scaffold Label name:string subject:polymorphic:Post,Comment
     leaves g routes Post Label --via=subject
     leaves g routes Comment Label --via=subject
+    leaves g routes Post Comment Label --via=subject
     leaves g nested Post Label --via=subject --allow-destroy
     leaves g nested Comment Label --via=subject
     leaves g scaffold Clipping body:text post:references:optional:nullify source:polymorphic:Comment,Location:optional:nullify
@@ -78,6 +79,7 @@ case "$1" in
     leaves g scaffold Note body:text subject:polymorphic:Project,Task
     leaves g routes Project Note --via=subject
     leaves g routes Task Note --via=subject
+    leaves g routes Project Task Note --via=subject
     leaves g nested Project Note --via=subject --allow-destroy
     leaves g nested Task Note --via=subject
     leaves g job CloseProject 'UPDATE tasks SET done=TRUE WHERE project_id=CAST(? AS BIGINT)'
@@ -145,13 +147,17 @@ if source.count(signature) != 1 or source.count(footer) != 1 or actions.count(sh
 main_field, child_field = ("title", "author") if name == "comments" else ("name", "title")
 link = """
     let subject = parent_subject(row)?
-    let path_to_owner = app.polymorphic_path(subject)?
+    let path_to_owner = if links.ancestor_ids.is_empty() {
+        app.polymorphic_path(subject)?
+    } else {
+        app.route_@base_@child(links.ancestor_ids[0]).member(links.parent_id)
+    }
     let label = match subject {
         .Row_@parent { row: owner } => html.escape_text(owner.@main_field),
         .Row_@child { row: owner } => html.escape_text(owner.@child_field),
     }
     body.push("<a href='$path_to_owner'>$label</a>")"""
-link = link.replace("@main_field", main_field).replace("@child_field", child_field)
+link = link.replace("@main_field", main_field).replace("@child_field", child_field).replace("@base", parent[:-1])
 view.write_text(source.replace(signature, signature + " needs { sql.Db } fails { sql.Error }")
                 .replace(footer, footer + link.replace("@parent", parent).replace("@child", name)))
 handler.write_text(actions.replace(show, show + "?"))
@@ -311,8 +317,18 @@ for table in (name, second_table):
     if details.count(footer) != 1:
         raise SystemExit("Expected a source detail footer")
     action = '    if links.allows(.Update) { body.push("<a href=\'${app.route_@base_@child(row.id).new_path()}\'>${locale.text("source.save")}</a>") }'
-    path.write_text(details.replace(footer, footer + "\n" + action.replace("@base", table[:-1])
-                                   .replace("@child", optional)))
+    action = action.replace("@base", table[:-1]).replace("@child", optional)
+    if table == name:
+        collection = """
+    let related = if links.parent_id > 0 {
+        app.route_@base_@child_@items(links.parent_id, row.id)
+    } else {
+        app.route_@child_@items(row.id)
+    }
+    body.push("<a href='${related.base}'>${locale.text("@caption")}</a>")"""
+        action += (collection.replace("@base", parent[:-1]).replace("@child", name[:-1])
+                   .replace("@items", poly).replace("@caption", "labels.list" if name == "comments" else "board.notes"))
+    path.write_text(details.replace(footer, footer + "\n" + action))
 
 if name == "tasks":
     task = Path("app/views/tasks.blood")

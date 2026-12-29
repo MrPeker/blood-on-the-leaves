@@ -2,7 +2,7 @@
 
 Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite by default. You can generate a PostgreSQL application for development and testing.
 
-[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.34.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.34.0/leaves-0.34.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
+[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.35.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.35.0/leaves-0.35.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
 
 ## Run a blog
 
@@ -199,6 +199,7 @@ A polymorphic association lets a record refer to one of several models. A label 
 leaves g scaffold Label name:string subject:polymorphic:Post,Comment
 leaves g routes Post Label --via=subject
 leaves g routes Comment Label --via=subject
+leaves g routes Post Comment Label --via=subject
 leaves g nested Post Label --via=subject --allow-destroy
 leaves g nested Comment Label --via=subject
 leaves db:migrate
@@ -206,6 +207,10 @@ leaves server
 ```
 
 Open [the label form for post 1](http://127.0.0.1:3000/posts/1/labels/new). Enter a label and save. The route supplies both `subject_type` and `subject_id`. A comment with the same ID has its own labels. Use `labels_attributes` to save labels with a post or comment.
+
+Open [labels for comment 1 on post 1](http://127.0.0.1:3000/posts/1/comments/1/labels). Use IDs from your own records. A comment under the wrong post returns 404. Creating a label through this URL supplies the comment as its subject.
+
+Use `app.route_post_comment_labels(post.id, comment.id).base` for the collection. Use `app.polymorphic_path(label, app.under(post).under(comment))?` for a saved label. See [Nested routes](https://leaves.mrpeker.com/docs#nested-routes) for longer paths.
 
 The database checks the parent type and requires an existing record. Delete or move the labels before deleting their parent. See [Models](https://leaves.mrpeker.com/docs#models) for typed lookups and batch loading.
 
@@ -480,7 +485,9 @@ Leaves and the two examples use the [MIT + No Capture License, version 1.1](LICE
 
 ## Upgrading
 
-Install 0.34 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
+Install 0.35 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
+
+Version 0.35 supports multiple parents on resource routes. Update the routing, route helpers, models and controllers together. Both examples retain their shorter paths. The upgrade from 0.34 needs no schema changes.
 
 Version 0.34 adds read-only association chains. Generate a chain after you create its models. Both examples use their existing tables. An upgrade from 0.33 requires no new migrations.
 
@@ -503,7 +510,7 @@ The design draws on the [Rails guides](https://guides.rubyonrails.org/). Leaves 
 | Area | Available now | Remaining work |
 | --- | --- | --- |
 | Models | Typed CRUD, optimistic locking, filters, association preloading, read-only association chains, many-to-many links with extra fields and ID lists, optional links with deletion rules, polymorphic references with one or many children, one-to-one and collection writes, optional child replacement, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination and constraints | Adding parent types without a schema change, routing across databases and replicas |
-| Controllers and views | Singular, nested and shallow resource routes, prefixes, action filters, named paths, polymorphic paths and URLs, standalone pages, HTML forms, JSON, PATCH, custom routes, local and shared HTTPS sessions, origin checks, one-time notices, English and Turkish pages, calendar dates, fixed-currency amounts, translation helpers and development page refresh | Deeper nesting, mounted engines, host constraints, time zones, variable decimal scales and code reload within a running process |
+| Controllers and views | Singular, multi-level nested and shallow resource routes, prefixes, action filters, named paths, polymorphic paths and URLs, standalone pages, HTML forms, JSON, PATCH, custom routes, local and shared HTTPS sessions, origin checks, one-time notices, English and Turkish pages, calendar dates, fixed-currency amounts, translation helpers and development page refresh | Mounted engines, host constraints, time zones, variable decimal scales and code reload within a running process |
 | Operations | SQLite and PostgreSQL migrations, pooled PostgreSQL connections with verified TLS, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery, a service launcher, JSON access logs, health checks and local Prometheus metrics | Multi-node orchestration, distributed tracing, alerts and disaster recovery drills at scale |
 | Other Rails components | Shared layout, fingerprinted assets, automatic stylesheet updates, CSS and script references, binary attachments, inbound mailboxes, outgoing mail queue, sendmail adapter, cache, inline formatting, named and per-record WebSocket subscriptions, ordered JSON broadcasts, transactional channel actions and reader/editor roles | Provider-specific mail adapters, automatic replies, visual editor, durable event delivery and replay, account recovery, per-record permissions |
 

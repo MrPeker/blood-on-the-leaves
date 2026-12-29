@@ -68,7 +68,7 @@ priv fn render(locale: app.Locale) -> http.Response needs { sql.Db } fails { sql
                 let path = app.polymorphic_path(reply, parent)?
                 shortcut = "<p><a href='$path'>${locale.text("journal.recent")}</a></p>"
             }
-            let list = app.polymorphic_path(app.resource_labels.collection(), app.under(reply))?
+            let list = app.polymorphic_path(app.resource_labels.collection(), app.under(post).under(reply))?
             body.push("<blockquote>${html.escape_text(reply.body)}<cite>${html.escape_text(reply.author)}</cite><a href='$list'>${locale.text("labels.list")}</a></blockquote>")
         }
         body.push("<a href='${app.route_post_comments(post.id).new_path()}'>${locale.text("journal.comment", [("id", "${post.id}")])}</a>")

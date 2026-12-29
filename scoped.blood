@@ -94,7 +94,7 @@ priv fn index(req: http.Request, links: app.Links) -> http.Response needs { sql.
 priv fn persist(id: i64, submission: Submission, groups: Vec<app.Collection>, links: app.Links@lock_param) -> Record needs { sql.Db } fails { sql.Error, http.Answered } {
     @scope -> Record {
         provide { sql.InTx(tx.id()) } {
-            if links.parent_id > 0 && id > 0 { owned(locked(id)?, links)? }
+@guard_path            if links.parent_id > 0 && id > 0 { owned(locked(id)?, links)? }
             let saved = match submission {
                 .Full { input } => @full_save,
                 .Partial { changes } => change(@tx_argid, changes@lock_arg)@stale,
@@ -109,7 +109,7 @@ priv fn remove(id: i64, links: app.Links@lock_param) needs { sql.Db } fails { sq
     if links.parent_id == 0 { return destroy(id@lock_arg)@stale }
     @scope -> () {
         provide { sql.InTx(tx.id()) } {
-            owned(locked(id)?, links)?
+@guard_path            owned(locked(id)?, links)?
             destroy@in_tx(@tx_argid@lock_arg)@stale
         }
     })?
@@ -151,7 +151,7 @@ pub fn handle(req: http.Request) -> http.Response needs { sql.Db } fails { sql.E
     check_parent(links)?
     if action == 0 { return index(req, links)? }
     if action == 2 {@new_form}
-    let position: u64 = if links.parent_id > 0 { 1 } else { 0 }
+    let position: u64 = @member_position
     let id = std.num.parse_i64(req.param(position) ?? "") ?? 0
 @single_id    if action != 1 && id <= 0 { fail .NotFound }
     if action == 3 || action == 4 {

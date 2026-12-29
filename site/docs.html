@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.34.0/leaves-0.34.0.zip">Leaves 0.34.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.34.0.zip
-cd leaves-0.34.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.35.0/leaves-0.35.0.zip">Leaves 0.35.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.35.0.zip
+cd leaves-0.35.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -136,7 +136,7 @@ for post in posts {
       <h1>Optional references</h1>
       <p>An idea can exist before it belongs to a project. An optional reference stores a database NULL until you assign a project. A foreign key checks every assigned ID.</p>
       <h2>Create an unassigned idea</h2>
-      <p>Use Leaves 0.34 in a new directory. Generate the parent first. This example keeps the idea when a project is deleted.</p>
+      <p>Use Leaves 0.35 in a new directory. Generate the parent first. This example keeps the idea when a project is deleted.</p>
       <pre>leaves new planning
 cd planning
 leaves g scaffold Project name:string
@@ -312,7 +312,7 @@ assert first.len() == topics.len()</pre>
       <p>Use <code>posts_for_topic(id)</code> or <code>preload_posts_for_topic(rows)</code> for the reverse direction. Results use ascending target IDs. The map omits owners with no links.</p>
       <p>Call <code>app.resource_taggings.replace_topics_for_post(1, [1, 2])?</code> to set both links. Inside an existing transaction, use <code>replace_topics_for_post_in(mut tx, 1, [1, 2])?</code>. The writer preserves unchanged links. It runs model callbacks for created and deleted links.</p>
       <h2>Store a value on a link</h2>
-      <p>One topic can be the main subject of a post and a related subject of another post. Store that context on each tagging. Stop the server in the notes project. Back up the database. Run these commands with Leaves 0.34.</p>
+      <p>One topic can be the main subject of a post and a related subject of another post. Store that context on each tagging. Stop the server in the notes project. Back up the database. Run these commands with Leaves 0.35.</p>
       <pre>leaves g join_fields Tagging post:references topic:references context:string:default=Related
 leaves db:migrate
 leaves db:verify
@@ -386,7 +386,7 @@ leaves db:migrate</pre>
       <h1>Nested writes</h1>
       <p>Save a post and its comments in one transaction. If any change fails, the database rolls back the entire request.</p>
       <h2>Enable a collection</h2>
-      <p>Start in a new directory with Leaves 0.34. Generate the parent first. The child needs a reference to the parent.</p>
+      <p>Start in a new directory with Leaves 0.35. Generate the parent first. The child needs a reference to the parent.</p>
       <pre>leaves new notebook
 cd notebook
 leaves g scaffold Post title:string body:text
@@ -471,7 +471,7 @@ curl http://127.0.0.1:3200/projects/1/brief</pre>
       <h1>Optimistic locking</h1>
       <p>Two people open the same invoice. The first person saves a change. The second person still sees the old invoice. Optimistic locking checks the version at save time. It keeps the first change and gives the second person a chance to review it.</p>
       <h2>Try two edits</h2>
-      <p>Use Leaves 0.34 in a new directory. Put <code>--lock</code> last.</p>
+      <p>Use Leaves 0.35 in a new directory. Put <code>--lock</code> last.</p>
       <pre>leaves new billing
 cd billing
 leaves g scaffold Invoice number:integer --lock
@@ -731,7 +731,57 @@ leaves routes</pre>
       <p>Use this option when the parent is required only for list, new and create actions. This example uses a separate prefix.</p>
       <pre>leaves g routes Post Comment --prefix=/team --shallow</pre>
       <p>List comments at <code>/team/posts/1/comments</code>. Read and change individual records at <code>/comments/:id</code>. The individual routes use the original resource permissions. Restrict shallow routes only by collection actions.</p>
-      <p>Generated routes support one parent level. Use <a href="#controllers">custom routes</a> for other URL patterns.</p>
+      <p>Use <a href="#nested-routes">nested routes</a> for more than one parent. Use <a href="#controllers">custom routes</a> for other URL patterns.</p>
+    </article>
+    <article id="nested-routes">
+      <h1>Nested routes</h1>
+      <p>Open the labels on a comment in the context of its post. If the comment moves to another post, the old URL returns 404.</p>
+      <h2>Register both parents</h2>
+      <p>Start a new application. List the scaffolds in URL order. Each record after the first must have a reference to the previous record.</p>
+      <pre>leaves new fieldnotes
+cd fieldnotes
+leaves g scaffold Post title:string
+leaves g scaffold Comment post:references body:text
+leaves g scaffold Label subject:polymorphic:Post,Comment name:string
+leaves g routes Post Comment
+leaves g routes Comment Label --via=subject
+leaves g routes Post Comment Label --via=subject
+leaves db:migrate
+leaves routes
+leaves server</pre>
+      <p>Look for <code>GET /posts/:post_id/comments/:comment_id/labels/:id</code>. The last ID identifies a label. The <code>--via</code> option selects its polymorphic reference. The shorter comment route remains available.</p>
+      <h2>Create a label</h2>
+      <p>Run these commands in a second terminal with a new database. For an existing database, use the IDs in each response.</p>
+      <pre>base=http://127.0.0.1:3000
+curl -i "$base/posts" -H 'Content-Type: application/json' -d '{"title":"Lake"}'
+curl -i "$base/posts/1/comments" -H 'Content-Type: application/json' -d '{"body":"Quiet shore"}'
+curl -i "$base/posts/1/comments/1/labels" -H 'Content-Type: application/json' -d '{"name":"Water"}'
+curl "$base/posts/1/comments/1/labels/1"</pre>
+      <p>Creation returns 201. The <code>Location</code> header includes both parent IDs. Omit <code>subject_type</code> and <code>subject_id</code> from the body. Supplying either field returns 422.</p>
+      <p>Open <a href="http://127.0.0.1:3000/posts/1/comments/1/labels">the label list</a>. Select a record and edit its name. The form and its redirect keep the full path.</p>
+      <h2>Move the comment</h2>
+      <pre>curl "$base/posts" -H 'Content-Type: application/json' -d '{"title":"Reeds"}'
+curl -X PATCH "$base/comments/1" -H 'Content-Type: application/json' -d '{"post_id":2}'
+curl -i "$base/posts/1/comments/1/labels/1"
+curl -i "$base/posts/2/comments/1/labels/1"</pre>
+      <p>The first GET returns 404. The second GET returns the saved label. The server checks all parents at dispatch and checks them again in the write transaction. A stale form cannot change the label under the old post.</p>
+      <h2>Build links</h2>
+      <p>Use the named helper with IDs. Use <a href="#route-helpers">polymorphic helpers</a> with saved records. Load the current post and comment after a move.</p>
+      <pre>let list = app.route_post_comment_labels(post.id, comment.id)
+let add = list.new_path()
+let parents = app.under(post).under(comment)
+let show = app.polymorphic_path(label, parents)?
+let edit = app.edit_polymorphic_path(label, parents)?</pre>
+      <p>The named helper formats the supplied IDs. The record helpers check the references in memory. A collection link checks the links between parents. The server checks stored relationships on each request.</p>
+      <h2>Add another level</h2>
+      <p>Stop the server before generating these files.</p>
+      <pre>leaves g scaffold Review label:references body:text
+leaves g routes Post Comment Label:subject Review --prefix=/api --as=activity --only=index,show
+leaves db:migrate
+leaves routes</pre>
+      <p>The suffix on <code>Label:subject</code> selects the reference to the comment. A label attached to a post with the same ID cannot match. Use <code>app.route_activity(post.id, comment.id, label.id).base</code> to link to this list.</p>
+      <p>Use distinct parent scaffolds. Each parent uses its plural path and a positive ID. The last resource can be singular or shallow. A shallow route keeps the parents on collection paths and uses the standard path for a record.</p>
+      <p>Use <a href="#nested">nested writes</a> to submit related records together. Route depth does not change the allowed request body. Restrict other routes separately if you need to control access.</p>
     </article>
     <article id="route-helpers">
       <h1>Polymorphic routes</h1>
@@ -769,7 +819,7 @@ let review = app.polymorphic_path(comment,
       <p>Use <code>app.new_polymorphic_url</code> and <code>app.edit_polymorphic_url</code> for form URLs. Both take the target, origin and optional route settings.</p>
       <h2>Handle failure</h2>
       <p>Missing routes, disabled actions and parent mismatches return <code>sql.Error.NotFound</code>. Invalid origins, missing record IDs for edits and ambiguous groups return <code>sql.Error.Usage</code>. Handle these errors before sending a response.</p>
-      <p>The helper works with generated resources and one parent level. It does not load records or check access rights. Controllers must still check permissions and current ownership. Custom pages, file format suffixes and mounted engines need their own links.</p>
+      <p>For <a href="#nested-routes">several parents</a>, use <code>app.under(post).under(comment)</code>. The helper does not load records or check access rights. Controllers must still check permissions and current ownership. Custom pages, file format suffixes and mounted engines need their own links.</p>
     </article>
     <article id="controllers">
       <h1>Controllers &amp; views</h1>
@@ -834,7 +884,7 @@ leaves server</pre>
       <h1>Dates and currency</h1>
       <p>A visit has a calendar date and a cost. An expense has a date and an amount. Change your browser language to change the display. The saved date, amount and currency stay the same.</p>
       <h2>Save an expense</h2>
-      <p>Start in a new directory with Leaves 0.34. Generate an expense form with a US dollar amount.</p>
+      <p>Start in a new directory with Leaves 0.35. Generate an expense form with a US dollar amount.</p>
       <pre>leaves new ledger
 cd ledger
 leaves g scaffold Expense spent_on:date amount:money:USD description:string
@@ -1072,6 +1122,7 @@ cd leaves-board
 leaves db:seed
 leaves server -p 3200</pre>
       <p>Open <a href="http://127.0.0.1:3200/board">the board</a>. Select New project. Add a brief and tasks, then save. Editors can select the project name to edit the project and its brief. Readers can select a project or task to view its details. Select the brief to edit it separately. Try <code>/api/v1/projects/1/brief</code> for read-only access. Select Open recent task to view a task saved in the last hour. Select an existing task to change its status. The project URL identifies which tasks you can edit there. Try the read-only <a href="http://127.0.0.1:3200/api/v1/tasks">task list</a>. Use <strong>Add note</strong> for a project. Select <strong>Task notes</strong> for a task. The README shows how to close a project with a queued job.</p>
+      <p>Select <strong>Labels</strong> under a comment or <strong>Task notes</strong> under a task. The <a href="#nested-routes">nested route</a> keeps both parent IDs when you add or edit a record.</p>
       <p>Use <a href="#mailboxes">inbound mail</a> to add a comment or task. Both examples include a handler. The HTTPS relay stays off until you configure it.</p>
       <p>Try <a href="#optional">optional references</a>. Save a clipping or idea before choosing a post or project. Assign it later from the edit form. Use <a href="#sources">source links</a> to save text from another record.</p>
       <p>Open <strong>By Mira Tan</strong> in Journal or <strong>Contact · Mira Tan</strong> in Board. Then open the first clipping or idea. Each record has <a href="#one-owner">its own credit or contact</a>.</p>
@@ -1403,6 +1454,8 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.35.0</h2>
+      <p>Use <a href="#nested-routes">nested routes</a> with several parents. Journal keeps the post and comment in label URLs. Board keeps the project and task in note URLs. Upgrade the routing, controller and model templates together. Both examples retain the 0.34 schema.</p>
       <h2>0.34.0</h2>
       <p>Use <a href="#chains">association chains</a> to read, count and preload records through several models. Journal shows comments by topic. Board shows project tasks by member. Both examples use the existing 0.33 schema.</p>
       <h2>0.33.0</h2>

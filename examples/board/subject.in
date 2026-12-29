@@ -25,6 +25,14 @@ test "a note resolves its own subject when two subjects share an ID" {
                 assert polymorphic_path(other, under(second))? == "/tasks/${task.id}/notes/${other.id}"
                 assert (try polymorphic_path(note, under(second))).ok().is_none()
                 assert (try polymorphic_path(other, under(first))).ok().is_none()
+                let chain = under(first).under(second)
+                let path = "/projects/${project.id}/tasks/${task.id}/notes/${other.id}"
+                assert polymorphic_path(other, chain)? == path
+                assert route_project_task_notes(project.id, task.id).member(other.id) == path
+                assert (try polymorphic_path(note, chain)).is_err()
+                let unrelated = resource_projects.create_in(mut tx, resource_projects.Input { name: "June" })?
+                assert (try polymorphic_path(other, under(unrelated).under(second))).is_err()
+                assert (try polymorphic_path(resource_notes.collection(), under(unrelated).under(second))).is_err()
                 assert polymorphic_path(second, under(first))? == "/projects/${project.id}/tasks/${task.id}"
                 assert polymorphic_path(task, prefix: "/api/v1")? == "/api/v1/tasks/${task.id}"
                 assert (try edit_polymorphic_path(task, prefix: "/api/v1")).ok().is_none()
