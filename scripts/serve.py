@@ -97,6 +97,42 @@ def profiles(parser, adapter, path):
     return targets
 
 
+def database_prefixes(parser, adapter, targets):
+    if adapter == "sqlite":
+        check_path(parser, os.environ, "LEAVES_DATABASE")
+        return {}
+    prefixes = {}
+    for pair in os.environ.get("LEAVES_SHARDS", "").split(","):
+        host, _, target = pair.partition("=")
+        cluster, colon, _ = target.partition(":")
+        if colon:
+            prefixes[host] = f"LEAVES_CLUSTER_{cluster}_"
+    if prefixes and prefixes.keys() != targets.keys():
+        parser.error(
+            "Use named clusters for every host or use a single PostgreSQL server"
+        )
+    for prefix in set(prefixes.values()) or {"PG"}:
+        for field in ("SSLROOTCERT", "PASSFILE"):
+            check_path(parser, os.environ, prefix + field)
+    return prefixes
+
+
+def task_environment(env, host, prefixes):
+    if not host:
+        return env
+    # Only connection settings for the selected cluster reach the worker.
+    # Every identifier is needed to detect two hosts mapped to the same database.
+    settings = {
+        k: v
+        for k, v in env.items()
+        if not prefixes
+        or not k.startswith("LEAVES_CLUSTER_")
+        or k.startswith(prefixes[host])
+        or k.endswith("_SYSTEM_ID")
+    }
+    return {**settings, "LEAVES_SHARD": host}
+
+
 def stop(process):
     if process.poll() is None:
         process.terminate()
@@ -127,14 +163,11 @@ def main():
     adapter = Path("config/database").read_text().strip()
     if adapter not in ("sqlite", "libpq"):
         parser.error("Use a SQLite or libpq build in production")
-    database_files = (
-        ("LEAVES_DATABASE",) if adapter == "sqlite" else ("PGSSLROOTCERT", "PGPASSFILE")
-    )
-    for key in (*database_files, "LEAVES_GATE_FILE"):
-        check_path(parser, os.environ, key)
+    check_path(parser, os.environ, "LEAVES_GATE_FILE")
     if not os.environ.get("PORT"):
         parser.error("Set PORT")
     targets = profiles(parser, adapter, args.gateways)
+    prefixes = database_prefixes(parser, adapter, targets)
     if adapter == "sqlite":
         subprocess.run(
             [
@@ -157,7 +190,7 @@ def main():
     }
     tasks = {}
     for host, profile in targets.items():
-        env = {**app_env, "LEAVES_SHARD": host} if host else app_env
+        env = task_environment(app_env, host, prefixes)
         checks = ["db:verify"]
         if args.worker_seconds:
             checks.append("jobs:status")
@@ -217,6 +250,7 @@ def main():
                     "LEAVES_REPLICA_",
                     "LEAVES_READY_DIR",
                     "LEAVES_SHARD",
+                    "LEAVES_CLUSTER_",
                 )
             )
         }

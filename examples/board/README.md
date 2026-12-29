@@ -1,6 +1,6 @@
 # Project board
 
-An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.38 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
+An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.39 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
 Run these commands from this directory. Seed a new database once.
 
@@ -362,6 +362,21 @@ In the same shell, stop the server. Run `LEAVES_SHARD=south.localhost ./app-serv
 
 Use [Database shards](https://leaves.mrpeker.com/docs#shards) for HTTPS and access controls. For one database, unset `LEAVES_SHARDS` and restore `PGDATABASE`.
 
+### Use independent PostgreSQL servers
+
+To try the same workflow with two servers, use a fresh native build and two empty databases called `board`. Configure [named clusters](https://leaves.mrpeker.com/docs#clusters) for NORTH and SOUTH in a clean shell. Use development credentials. Run these commands in the native app.
+
+```sh
+export LEAVES_ENV=development
+export LEAVES_SHARDS='north.localhost=NORTH:board,south.localhost=SOUTH:board'
+leaves build
+LEAVES_SHARD=north.localhost ./app-server db:seed
+LEAVES_SHARD=south.localhost ./app-server db:seed
+PORT=3100 ./app-server
+```
+
+Queue `close_project` on south as shown above. Check that the task states on north stay unchanged. For each server, you can configure a separate standby. Check each configured standby with `db:replica:check` and the corresponding `LEAVES_SHARD`.
+
 ## Import projects and tasks
 
 Run this command on a new local database. Each array item starts a [savepoint](https://leaves.mrpeker.com/docs#callbacks). A savepoint lets the server undo one group of writes and continue with the next group.
@@ -406,7 +421,7 @@ The first notice appears on the board. The second appears only on the page for t
 
 A notice appears as plain text. It does not reload the page. New subscribers receive future messages only. The database retains up to 256 messages across all channels. Keep sensitive data out of messages and shell arguments. See [live updates](https://leaves.mrpeker.com/docs#access).
 
-Back up the database. Update the application, launcher and gateway together to 0.38. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
+Back up the database. Update the application, launcher and gateway together to 0.39. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
 
 Open `/board` over HTTPS. Run `./app-server broadcast BoardChannel` in the same database environment to refresh connected pages. Run `./app-server broadcast ReviewChannel` to notify subscribers to the editor-only channel. The board does not subscribe to that channel.
 

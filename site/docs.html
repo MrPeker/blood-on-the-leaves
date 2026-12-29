@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.38.0/leaves-0.38.0.zip">Leaves 0.38.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.38.0.zip
-cd leaves-0.38.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.39.0/leaves-0.39.0.zip">Leaves 0.39.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.39.0.zip
+cd leaves-0.39.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -136,7 +136,7 @@ for post in posts {
       <h1>Optional references</h1>
       <p>An idea can exist before it belongs to a project. An optional reference stores a database NULL until you assign a project. A foreign key checks every assigned ID.</p>
       <h2>Create an unassigned idea</h2>
-      <p>Use Leaves 0.38 in a new directory. Generate the parent first. This example keeps the idea when a project is deleted.</p>
+      <p>Use Leaves 0.39 in a new directory. Generate the parent first. This example keeps the idea when a project is deleted.</p>
       <pre>leaves new planning
 cd planning
 leaves g scaffold Project name:string
@@ -312,7 +312,7 @@ assert first.len() == topics.len()</pre>
       <p>Use <code>posts_for_topic(id)</code> or <code>preload_posts_for_topic(rows)</code> for the reverse direction. Results use ascending target IDs. The map omits owners with no links.</p>
       <p>Call <code>app.resource_taggings.replace_topics_for_post(1, [1, 2])?</code> to set both links. Inside an existing transaction, use <code>replace_topics_for_post_in(mut tx, 1, [1, 2])?</code>. The writer preserves unchanged links. It runs model callbacks for created and deleted links.</p>
       <h2>Store a value on a link</h2>
-      <p>One topic can be the main subject of a post and a related subject of another post. Store that context on each tagging. Stop the server in the notes project. Back up the database. Run these commands with Leaves 0.38.</p>
+      <p>One topic can be the main subject of a post and a related subject of another post. Store that context on each tagging. Stop the server in the notes project. Back up the database. Run these commands with Leaves 0.39.</p>
       <pre>leaves g join_fields Tagging post:references topic:references context:string:default=Related
 leaves db:migrate
 leaves db:verify
@@ -386,7 +386,7 @@ leaves db:migrate</pre>
       <h1>Nested writes</h1>
       <p>Save a post and its comments in one transaction. If any change fails, the database rolls back the entire request.</p>
       <h2>Enable a collection</h2>
-      <p>Start in a new directory with Leaves 0.38. Generate the parent first. The child needs a reference to the parent.</p>
+      <p>Start in a new directory with Leaves 0.39. Generate the parent first. The child needs a reference to the parent.</p>
       <pre>leaves new notebook
 cd notebook
 leaves g scaffold Post title:string body:text
@@ -471,7 +471,7 @@ curl http://127.0.0.1:3200/projects/1/brief</pre>
       <h1>Optimistic locking</h1>
       <p>Two people open the same invoice. The first person saves a change. The second person still sees the old invoice. Optimistic locking checks the version at save time. It keeps the first change and gives the second person a chance to review it.</p>
       <h2>Try two edits</h2>
-      <p>Use Leaves 0.38 in a new directory. Put <code>--lock</code> last.</p>
+      <p>Use Leaves 0.39 in a new directory. Put <code>--lock</code> last.</p>
       <pre>leaves new billing
 cd billing
 leaves g scaffold Invoice number:integer --lock
@@ -586,7 +586,7 @@ WHERE NOT EXISTS (SELECT 1 FROM posts WHERE title = 'Hello');</pre>
     <article id="shards">
       <h1>Database shards</h1>
       <p>A shard is a separate database with the same tables as the other databases in the app. For example, record 1 on north can differ from record 1 on south.</p>
-      <p>Use the <a href="#postgresql">native PostgreSQL client</a>. All shards share one PostgreSQL server, a login and an optional physical standby. The app selects one database for the entire request. It does not join records across databases or move data between them.</p>
+      <p>Use the <a href="#postgresql">native PostgreSQL client</a>. The examples below share a server and login. For separate servers and credentials, see <a href="#clusters">Independent clusters</a>. The app selects one database for the entire request. It does not join records across databases or move data between them.</p>
       <h2>Try two local hosts</h2>
       <p>Build the ledger from the PostgreSQL guide. Create two empty development databases. Set the connection variables and allow access to both names in the password file.</p>
       <pre>unset PGDATABASE LEAVES_SHARD
@@ -637,6 +637,61 @@ python3 scripts/serve.py --gateways secrets/gateways.json</pre>
       <p>With registered jobs, add <code>--worker-seconds 30</code>. For incoming mail, use <code>--mailbox-seconds 5</code>. Each enabled worker runs separately for each database. A missing worker stops startup. Set the target host when you enqueue work or revoke sessions.</p>
       <p>The web app shares its worker limit across hosts. Each host can keep up to <code>LEAVES_DB_POOL</code> primary connections and the same number on the standby. Add one primary connection for each running worker. With two hosts and a pool size of four, allow eight primary web connections.</p>
       <p>To return to a single database, stop the service. Unset both shard variables. Set <code>PGDATABASE</code> and the single gateway variables. Start the launcher without <code>--gateways</code>. This change keeps the other databases intact.</p>
+    </article>
+    <article id="clusters">
+      <h1>Independent clusters</h1>
+      <p>A PostgreSQL cluster has its own primary server and an optional standby. Use a named cluster for each group of <a href="#shards">database shards</a> that shares a login and connection settings.</p>
+      <p>In this example, two servers have a database called <code>ledger</code>. Each database holds separate records. The app selects a server and database from the configured host before it runs the request.</p>
+      <h2>Check each server</h2>
+      <p>Build the ledger with the <a href="#postgresql">native adapter</a>. Create an empty ledger database on each server. Use different logins and private password files. Connect to each primary through a trusted administrator connection. Record its system identifier.</p>
+      <pre>SELECT current_database(), system_identifier
+FROM pg_catalog.pg_control_system();</pre>
+      <p>Check that each migration and application login can run this query. The administrator can grant <code>EXECUTE</code> on <code>pg_catalog.pg_control_system()</code> in the target database if necessary. See the <a href="https://www.postgresql.org/docs/15/functions-info.html#FUNCTIONS-PG-CONTROL-SYSTEM">PostgreSQL control functions</a>.</p>
+      <h2>Configure the two clusters</h2>
+      <p>Start with a clean shell. Replace the example hostnames, paths, logins and numeric identifiers. Use the identifier from each primary. Keep password files private with mode <code>0600</code>. Supply one entry for each database, port and login.</p>
+      <pre>export LEAVES_SHARDS='north.localhost=NORTH:ledger,south.localhost=SOUTH:ledger'
+export LEAVES_CLUSTER_NORTH_HOST=north.db.example.org
+export LEAVES_CLUSTER_NORTH_PORT=5432
+export LEAVES_CLUSTER_NORTH_USER=north_app
+export LEAVES_CLUSTER_NORTH_SSLROOTCERT=/run/secrets/north-ca.pem
+export LEAVES_CLUSTER_NORTH_PASSFILE=/run/secrets/north.pgpass
+export LEAVES_CLUSTER_NORTH_SYSTEM_ID=7123456789012345678
+export LEAVES_CLUSTER_SOUTH_HOST=south.db.example.org
+export LEAVES_CLUSTER_SOUTH_PORT=5432
+export LEAVES_CLUSTER_SOUTH_USER=south_app
+export LEAVES_CLUSTER_SOUTH_SSLROOTCERT=/run/secrets/south-ca.pem
+export LEAVES_CLUSTER_SOUTH_PASSFILE=/run/secrets/south.pgpass
+export LEAVES_CLUSTER_SOUTH_SYSTEM_ID=7654321098765432109</pre>
+      <p>Use 1 to 32 uppercase ASCII letters or digits for each cluster name. All hosts must use named clusters when you select this format. The same cluster can serve different databases. Each pair of system identifier and database name must be unique.</p>
+      <p>Leave global PostgreSQL connection variables, <code>LEAVES_DATABASE_URL</code> and <code>LEAVES_REPLICA_</code> settings unset. Named clusters always use <code>verify-full</code>. Set <code>HOSTADDR</code> under the cluster prefix to connect to a specific address. Keep <code>HOST</code> for certificate checks. To use a client certificate, supply both <code>SSLCERT</code> and <code>SSLKEY</code> as absolute paths under that prefix.</p>
+      <h2>Run each migration</h2>
+      <p>Use your migration logins for this step. For an existing application, <a href="#recovery">back up each database</a> first. A failure on one server cannot undo an earlier migration on the other.</p>
+      <pre>LEAVES_SHARD=north.localhost ./app-server db:migrate
+LEAVES_SHARD=south.localhost ./app-server db:migrate</pre>
+      <p>Switch to the application logins and password files. Keep the system identifiers for both clusters. Use the following commands for a local test.</p>
+      <pre>LEAVES_SHARD=north.localhost ./app-server db:verify
+LEAVES_SHARD=south.localhost ./app-server db:verify
+PORT=3000 ./app-server</pre>
+      <p>Open <a href="http://north.localhost:3000/entries">north</a> and <a href="http://south.localhost:3000/entries">south</a>. Create one entry on each server with different titles. Reload both pages. Each list should contain only its own title.</p>
+      <h2>Choose a standby for each server</h2>
+      <p>Follow <a href="#replicas">Read replicas</a> for the database grants and operating requirements. A cluster can serve all requests on its primary while another sends eligible reads to a standby.</p>
+      <pre>export LEAVES_CLUSTER_NORTH_REPLICA_HOST=reader.north.db.example.org
+export LEAVES_CLUSTER_NORTH_REPLICA_PORT=5432
+export LEAVES_CLUSTER_NORTH_REPLICA_USER=north_reader
+LEAVES_SHARD=north.localhost ./app-server db:replica:check</pre>
+      <p>Use a separate reader login. Include the standby in the cluster password file and certificate trust chain. If you set <code>HOSTADDR</code>, set <code>REPLICA_HOSTADDR</code> too. Repeat this step with SOUTH if it also has a standby.</p>
+      <h2>Start the HTTPS service</h2>
+      <p>Use the gateway file and application key from <a href="#shards">Database shards</a>. Use your production hostnames in both places. Keep the cluster settings above with the production values.</p>
+      <pre>unset LEAVES_SHARD
+export LEAVES_ENV=production PORT=3000
+export LEAVES_GATE_FILE="$PWD/secrets/gate"
+export LEAVES_SHARDS='north.example.org=NORTH:ledger,south.example.org=SOUTH:ledger'
+python3 scripts/serve.py --gateways secrets/gateways.json</pre>
+      <p>Each gateway receives its own HTTPS settings. The application holds the database settings. Each background worker receives the connection settings for its target cluster and the identifiers for all clusters.</p>
+      <h2>Handle an outage</h2>
+      <p>The server checks all configured primary connections before startup. During service, a failed connection cannot switch the request to another shard. Each new connection checks the configured system identifier. A connection failure can return HTTP 503. Check the saved data before repeating a write.</p>
+      <p>The console and schema dump check the target first. They then start a separate PostgreSQL client. Keep the endpoint stable while the command runs. A physical copy can share its source identifier. Verify the replication history before changing servers.</p>
+      <p>To repeat the isolation tests on a development computer, run <code>make test-clusters</code>. The test starts two temporary primary servers and two physical standbys. It uses PostgreSQL 15, OpenSSL 3 and the gateway build tools.</p>
     </article>
     <article id="replicas">
       <h1>Read replicas</h1>
@@ -1026,7 +1081,7 @@ leaves server</pre>
       <h1>Dates and currency</h1>
       <p>A visit has a calendar date and a cost. An expense has a date and an amount. Change your browser language to change the display. The saved date, amount and currency stay the same.</p>
       <h2>Save an expense</h2>
-      <p>Start in a new directory with Leaves 0.38. Generate an expense form with a US dollar amount.</p>
+      <p>Start in a new directory with Leaves 0.39. Generate an expense form with a US dollar amount.</p>
       <pre>leaves new ledger
 cd ledger
 leaves g scaffold Expense spent_on:date amount:money:USD description:string
@@ -1241,6 +1296,7 @@ X-Leaves-Envelope-To: tasks+1@inbox.example.invalid</pre>
     </article>
     <article id="examples">
       <h1>Example projects</h1>
+      <p>Use the native examples with <a href="#clusters">independent clusters</a> to try two servers with the same database name.</p>
       <p>Try <a href="#shards">database shards</a> with Journal or Board. Seed both development databases. Post a reply or complete a task on north. Check that south stays unchanged.</p>
       <p>With the native database builds, open the feed or board and check which server handled the request. See <a href="#replicas">Read replicas</a>.</p>
       <p>Compare the <a href="#hosts">review hosts</a>. Open <a href="http://localhost:3100/review">comments</a> or <a href="http://localhost:3200/review">tasks</a>. Change the host to <code>desk.localhost</code> to edit the same records.</p>
@@ -1537,6 +1593,7 @@ leaves build</pre>
       <tr><td>LEAVES_DATABASE</td><td>Override the database path. The default is development.sqlite3 in the working directory.</td></tr>
       <tr><td>LEAVES_DATABASE_URL</td><td>Connection URL for the <a href="#postgresql">Blood PostgreSQL driver</a>. Change it when switching between development and test databases.</td></tr>
       <tr><td>LEAVES_DB_POOL</td><td>Maximum simultaneous requests per native PostgreSQL web server. The default is 4 or the Blood worker limit, whichever is lower. See <a href="#postgresql">PostgreSQL</a>.</td></tr>
+      <tr><td>LEAVES_CLUSTER_</td><td>Prefix for the connection settings of each <a href="#clusters">named PostgreSQL cluster</a>.</td></tr>
       <tr><td>LEAVES_SHARDS, LEAVES_SHARD</td><td>Map hosts to <a href="#shards">database shards</a>. Set LEAVES_SHARD only for a command that targets one host.</td></tr>
       <tr><td>LEAVES_REPLICA_HOST, LEAVES_REPLICA_PORT, LEAVES_REPLICA_USER</td><td>Optional <a href="#replicas">read replica</a> for libpq. Set LEAVES_REPLICA_HOSTADDR if PGHOSTADDR is set.</td></tr>
       <tr><td>PGHOST, PGUSER, PGDATABASE, PGSSLMODE</td><td>Use the <a href="#postgresql">native client settings</a> for libpq apps. Production also requires PGSSLROOTCERT and PGPASSFILE.</td></tr>
@@ -1546,6 +1603,7 @@ leaves build</pre>
       <p>Use <code>leaves about</code> to verify the environment. The local HTTP server has no TLS. Use disposable credentials only.</p>
       <h2>Test the framework</h2>
       <p>Run <code>make test</code> in the Leaves source directory. The Python integration test compiles a temporary project and runs it on a local port. Run <code>make test-postgres</code> as a non-root user with PostgreSQL 15 tools on PATH. It creates a temporary server with three databases and checks the blog and both examples.</p>
+      <p>Use <code>make test-clusters</code> to check separate servers, credentials, console commands and reconnects.</p>
       <p>Run <code>make test-shards</code> to check host selection, workers, mail, sessions and standby reads on both HTTPS examples. Install the tools for the replica and native tests first.</p>
       <p>Use <code>make test-replica</code> with <code>pg_basebackup</code> to check both examples with a temporary standby.</p>
       <p>For the native adapter, run <code>make test-libpq</code>. Install libpq, the client headers, OpenSSL 3 and the gateway build tools first. The test uses a temporary certificate. It checks concurrent requests, shared sessions across gateway processes, session cleanup, overload, startup failure and a restore to an empty database.</p>
@@ -1604,6 +1662,8 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.39.0</h2>
+      <p>Use <a href="#clusters">independent PostgreSQL clusters</a> with separate logins, certificates and optional read replicas. The native adapter checks the system identifier on each new connection. Update the native adapter, server, shard configuration and launcher together. Both examples keep the 0.38 schema.</p>
       <h2>0.38.0</h2>
       <p>Route each configured HTTPS host to its own <a href="#shards">PostgreSQL database</a>. Use a separate gateway for each origin. The launcher verifies each database and each requested worker before startup. Update the server, native adapter, gateway and launcher together. Both examples retain the 0.37 schema.</p>
       <h2>0.37.0</h2>

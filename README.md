@@ -2,7 +2,7 @@
 
 Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite by default. You can generate a PostgreSQL application for development and testing.
 
-[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.38.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.38.0/leaves-0.38.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
+[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.39.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.39.0/leaves-0.39.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
 
 ## Run a blog
 
@@ -334,7 +334,7 @@ Keep page and resource GET handlers read-only. Custom handlers use the primary u
 
 ## Select a PostgreSQL database by host
 
-A shard holds records for one host. Use the same libpq app and schema for both databases on one PostgreSQL server. Configure the connection and password file for each database. Start with empty development databases.
+A shard holds records for one host. Each database uses the same libpq application and schema. This example uses one PostgreSQL server. Configure the connection and password file for each database. Start with empty development databases.
 
 ```sh
 unset PGDATABASE LEAVES_SHARD
@@ -348,6 +348,18 @@ PORT=3000 ./app-server
 Open `north.localhost:3000` and `south.localhost:3000`. The server selects the database before each request. Unlisted hosts receive HTTP 421. Local clients can set any host. Keep development data disposable.
 
 Set `LEAVES_SHARD` for each database command. Leave it unset for the web server. In production, configure one HTTPS gateway per origin. See [Database shards](https://leaves.mrpeker.com/docs#shards) for the gateway file, worker settings and connection limits.
+
+### Use separate PostgreSQL clusters
+
+For independent servers, set up [named clusters](https://leaves.mrpeker.com/docs#clusters). A cluster is a PostgreSQL installation with its own primary server and optional standby. Use a clean shell. Supply the connection settings for NORTH and SOUTH before running these commands.
+
+```sh
+export LEAVES_SHARDS='north.localhost=NORTH:ledger,south.localhost=SOUTH:ledger'
+LEAVES_SHARD=north.localhost ./app-server db:verify
+LEAVES_SHARD=south.localhost ./app-server db:verify
+```
+
+The servers can use the same database name. Each cluster has its own login, password file, certificate authority and PostgreSQL system identifier. Every pool connection verifies the certificate and system identifier. A failed connection cannot redirect a request to another shard.
 
 ## Try the example projects
 
@@ -411,6 +423,7 @@ Run `leaves assets:precompile` to export the files and inspect `public/assets/.m
 - Run `make test-reload` to test the development server, failed builds, startup recovery and shutdown.
 - Run `make test-postgres` with PostgreSQL 15 tools on PATH as a non-root user. It starts a temporary cluster on loopback and runs the HTTP suite and both examples.
 - Run `make test-examples` to generate, build and test both applications over HTTP.
+- Run `make test-clusters` for two PostgreSQL primary servers and two physical standbys. The test uses separate credentials and the same database names.
 - Run `make test-shards` to check database selection, HTTPS sessions, standby reads, workers, incoming mail and restarts across two hosts.
 - Run `make test-replica` with PostgreSQL 15 and `pg_basebackup`. It checks replica routing, replay delays, outages and recovery in both HTTPS examples.
 - Run `make test-libpq` with the PostgreSQL development files, OpenSSL 3 and the gateway build tools. It checks TLS, concurrent requests, overload, session cleanup, both examples, the production launcher and a database restore.
@@ -534,7 +547,9 @@ Leaves and the two examples use the [MIT + No Capture License, version 1.1](LICE
 
 ## Upgrading
 
-Install 0.38 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
+Install 0.39 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
+
+Version 0.39 adds named clusters and separate standby settings. Update the native adapter, server, `config/shards.blood` and launcher together. Existing single-server settings still work. Both examples keep the 0.38 schema.
 
 Version 0.38 adds host selection for separate PostgreSQL databases. Update the native adapter, server, `config/shards.blood`, gateway and launcher together. The launcher checks each requested worker before startup. Neither example needs a schema change from 0.37.
 
@@ -564,9 +579,9 @@ The design draws on the [Rails guides](https://guides.rubyonrails.org/). Leaves 
 
 | Area | Available now | Remaining work |
 | --- | --- | --- |
-| Models | Typed CRUD, optimistic locking, filters, association preloading, read-only association chains, many-to-many links with extra fields and ID lists, optional links with deletion rules, polymorphic references with one or many children, one-to-one and collection writes, optional child replacement, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination and constraints | Adding parent types without a schema change, independent database clusters, cross-database associations and multiple replicas |
+| Models | Typed CRUD, optimistic locking, filters, association preloading, read-only association chains, many-to-many links with extra fields and ID lists, optional links with deletion rules, polymorphic references with one or many children, one-to-one and collection writes, optional child replacement, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination and constraints | Adding parent types without a schema change, cross-database associations, vertical partitioning and multiple replicas per primary |
 | Controllers and views | Singular, multi-level nested and shallow resource routes, host and subdomain rules, prefixes, action filters, named paths, polymorphic paths and URLs, standalone pages, HTML forms, JSON, PATCH, custom routes, local and shared HTTPS sessions, origin checks, one-time notices, English and Turkish pages, calendar dates, fixed-currency amounts, translation helpers and development page refresh | Mounted engines, time zones, variable decimal scales and code reload within a running process |
-| Operations | SQLite and PostgreSQL migrations, pooled PostgreSQL connections with verified TLS, host-based sharding and optional standby reads, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery, a service launcher, JSON access logs, health checks and local Prometheus metrics | Multi-node orchestration, distributed tracing, alerts and disaster recovery drills at scale |
+| Operations | SQLite and PostgreSQL migrations, pooled PostgreSQL connections with verified TLS, host-based sharding across independent clusters and optional standby reads, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery, a service launcher, JSON access logs, health checks and local Prometheus metrics | Multi-node orchestration, distributed tracing, alerts and disaster recovery drills at scale |
 | Other Rails components | Shared layout, fingerprinted assets, automatic stylesheet updates, CSS and script references, binary attachments, inbound mailboxes, outgoing mail queue, sendmail adapter, cache, inline formatting, named and per-record WebSocket subscriptions, ordered JSON broadcasts, transactional channel actions and reader/editor roles | Provider-specific mail adapters, automatic replies, visual editor, durable event delivery and replay, account recovery, per-record permissions |
 
 This release is experimental. It has no independent security audit, load certification or high-availability guarantee. Only the tested compiler version is supported. The Blood project describes its runtime as pre-alpha. See the [upstream notes](https://github.com/anomalyco/blood/tree/v0.0.26) before using it.

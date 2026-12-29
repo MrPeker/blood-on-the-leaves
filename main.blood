@@ -1,6 +1,6 @@
 namespace leaves
 
-priv const USAGE: str = r#"Blood on the Leaves 0.38.0
+priv const USAGE: str = r#"Blood on the Leaves 0.39.0
   leaves new DIRECTORY [--database=postgresql|libpq]
   leaves generate scaffold Post title:string body:text published:boolean
   leaves generate scaffold Invoice amount:money:USD --lock
@@ -159,7 +159,7 @@ priv fn execute(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
     }
     let action = args[0]
     if action == "--version" || action == "-v" {
-        std.sys.Stdio.write_out("Leaves 0.38.0\n")?
+        std.sys.Stdio.write_out("Leaves 0.39.0\n")?
         return 0
     }
     if action == "new" && (args.len() == 2 || args.len() == 3) {
@@ -197,7 +197,10 @@ priv fn execute(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
     if action == "dbconsole" && args.len() == 1 {
         let adapter = if std.sys.Fs.exists("config/database")? { std.sys.Fs.read_text("config/database")?.trim() } else { "sqlite" }
         if adapter == "sqlite" {
-            if std.sys.Env.var("LEAVES_SHARDS").is_some() || std.sys.Env.var("LEAVES_SHARD").is_some() {
+            let clusters = for pair in std.sys.Env.vars() {
+                if pair.0.starts_with("LEAVES_CLUSTER_") { break true }
+            } else { false }
+            if clusters || std.sys.Env.var("LEAVES_SHARDS").is_some() || std.sys.Env.var("LEAVES_SHARD").is_some() {
                 std.sys.Stdio.eprintln("Shards require a libpq application.")
                 return 2
             }

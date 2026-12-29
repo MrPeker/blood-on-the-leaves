@@ -24,6 +24,7 @@ Start with an empty directory. Record the generator commands, the request and th
 | Nested writes and replacement | `nested.blood`, `models.blood`, `scaffold.blood`, `views.blood`, `live.blood` | `make test`, `make test-examples`, `make test-postgres` and `make test-libpq` |
 | PostgreSQL, including both examples | Database templates and `tests/postgres.py` | `make test-postgres` |
 | PostgreSQL read replicas and fallback | `libpq.blood`, `routing.blood`, `gateway/access.go`, `gateway/metrics.go`, `tests/replica.py` | `make test-replica` and `make test-production` |
+| Independent PostgreSQL clusters and system identity | `shards.blood`, `libpq.blood`, `scripts/serve.py`, `tests/clusters.py` | `make test-clusters` and `make test-shards` |
 | PostgreSQL shards and gateway selection | `shards.blood`, `libpq.blood`, `scripts/serve.py`, `gateway/`, `tests/shards.py` | `make test-shards`, `make test-libpq` and `make test-replica` |
 | Native PostgreSQL, TLS and recovery | `libpq.blood`, `scripts/serve.py`, `tests/libpq.py` | `make test-libpq` |
 | Access logs, health checks and queue metrics | `monitoring.blood`, `server.blood`, `gateway/access.go`, `gateway/metrics.go`, `gateway/live.go` | `make test-production` and `make test-libpq` |
@@ -35,7 +36,7 @@ Start with an empty directory. Record the generator commands, the request and th
 | HTTPS, shared sessions, access control and live updates | `gateway/`, `gateway_sessions.blood`, `scripts/` | `make test-production` and `make test-libpq` |
 | Guides and landing page | `site/` | `make site` |
 
-The PostgreSQL test requires a non-root account and PostgreSQL 15 server and client programs on PATH. It creates a temporary cluster with separate databases for each application. The native test also requires PostgreSQL client headers, libpq, OpenSSL 3 and the gateway build tools. It creates its own certificates and password file. The replica and shard tests also need `pg_basebackup`. Each starts a primary and a standby on separate loopback ports.
+The PostgreSQL test requires a non-root account and PostgreSQL 15 server and client programs on PATH. It creates a temporary cluster with separate databases for each application. The native test also requires PostgreSQL client headers, libpq, OpenSSL 3 and the gateway build tools. It creates its own certificates and password file. The replica and shard tests also need `pg_basebackup`. Each starts a primary and a standby on separate loopback ports. The cluster test uses the same tools and starts two primary servers and two standbys.
 
 Edit the template when a change applies to every new application. Generate a fresh application to check the result. The CLI leaves existing applications unchanged. Add a regression test that runs the affected path.
 

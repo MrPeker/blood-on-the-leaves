@@ -5,12 +5,21 @@ priv const PG_SHARDS: str = r###"namespace app
 priv struct Shard {
     host: str,
     database: str,
+    cluster: str,
 }
 
 priv fn shard_database(value: str) -> bool {
     if value.is_empty() || value.len() > 63 { return false }
     for c in value.chars() {
         if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '-') { return false }
+    }
+    true
+}
+
+priv fn cluster_name(value: str) -> bool {
+    if value.is_empty() || value.len() > 32 { return false }
+    for c in value.chars() {
+        if !(c >= 'A' && c <= 'Z' || c >= '0' && c <= '9') { return false }
     }
     true
 }
@@ -22,13 +31,68 @@ priv fn shard_map(value: str) -> Vec<Shard> fails { sql.Error } {
     for item in value.split(",") {
         let parts = item.split("=")
         if parts.len() != 2 || parts[0].is_empty() || parts[0].contains(":") || route_hostname(parts[0]) != parts[0]
-            || !shard_database(parts[1]) { fail .Usage }
+            || parts[1].is_empty() { fail .Usage }
+        let target = parts[1].split(":")
+        let cluster = ""
+        if target.len() == 2 {
+            if !cluster_name(target[0]) { fail .Usage }
+            cluster = target[0].clone()
+        } else if target.len() != 1 { fail .Usage }
+        let database = target[target.len() - 1]
+        if !shard_database(database) { fail .Usage }
         for other in shards {
-            if other.host == parts[0] || other.database == parts[1] { fail .Usage }
+            if other.host == parts[0] || other.cluster.is_empty() != cluster.is_empty()
+                || (other.cluster == cluster && other.database == database) { fail .Usage }
         }
-        shards.push(Shard { host: parts[0].clone(), database: parts[1].clone() })
+        shards.push(Shard { host: parts[0].clone(), database: database.clone(), cluster: move cluster })
     }
     shards
+}
+
+priv fn cluster_id(cluster: str) -> str needs { std.sys.Env } fails { sql.Error } {
+    if cluster.is_empty() { return "" }
+    let raw = std.sys.Env.var("LEAVES_CLUSTER_${cluster}_SYSTEM_ID") ?? ""
+    let number = std.num.parse_i64(raw) ?? 0
+    if number == 0 || raw != "$number" { fail .Usage }
+    raw
+}
+
+priv fn validate_clusters(shards: Vec<Shard>) needs { std.sys.Env, std.sys.Stdio } fails { sql.Error } {
+    let named = !shards[0].cluster.is_empty()
+    for item in std.sys.Env.vars() {
+        let key = item.0.clone()
+        if key.starts_with("LEAVES_CLUSTER_") {
+            let field = key["LEAVES_CLUSTER_".len()..key.len()].clone()
+            let parts = field.split("_")
+            if parts.len() < 2 || !cluster_name(parts[0]) { fail .Usage }
+            let known = for shard in shards {
+                if shard.cluster == parts[0] { break true }
+            } else { false }
+            let suffix = field[parts[0].len()+1..field.len()]
+            if !known || !match suffix {
+                "HOST" | "HOSTADDR" | "PORT" | "USER" | "SSLROOTCERT" | "PASSFILE" | "SYSTEM_ID"
+                | "SSLCERT" | "SSLKEY" | "REPLICA_HOST" | "REPLICA_HOSTADDR" | "REPLICA_PORT" | "REPLICA_USER" => true,
+                _ => false,
+            } { fail .Usage }
+        }
+        if named && (key.starts_with("LEAVES_REPLICA_") || match key {
+            "PGHOST" | "PGHOSTADDR" | "PGPORT" | "PGUSER" | "PGSERVICE" | "PGSERVICEFILE" | "PGPASSWORD" | "PGPASSFILE"
+            | "PGSSLMODE" | "PGSSLROOTCERT" | "PGSSLCERT" | "PGSSLKEY" | "PGOPTIONS" | "PGREQUIRESSL" | "PGSSLPASSWORD" => true,
+            _ => false,
+        }) {
+            std.sys.Stdio.eprintln("Unset global PostgreSQL and replica connection settings when using named clusters.")
+            fail .Usage
+        }
+    }
+    for i in 0..shards.len() {
+        let id = cluster_id(shards[i].cluster)?
+        for j in 0..i {
+            if shards[j].database == shards[i].database && cluster_id(shards[j].cluster)? == id {
+                std.sys.Stdio.eprintln("Two shards select the same PostgreSQL system and database.")
+                fail .Usage
+            }
+        }
+    }
 }
 
 priv fn configured_shards(server: bool) -> Vec<Shard> needs { std.sys.Env, std.sys.Stdio } fails { sql.Error } {
@@ -39,7 +103,12 @@ priv fn configured_shards(server: bool) -> Vec<Shard> needs { std.sys.Env, std.s
             std.sys.Stdio.eprintln("Set PGDATABASE or configure LEAVES_SHARDS. Unset LEAVES_SHARD for a single database.")
             fail .Usage
         }
-        return [Shard { host: "", database: database ?? "" }]
+        let single: Vec<Shard> = [Shard { host: "", database: database ?? "", cluster: "" }]
+        validate_clusters(single) ?? {
+            std.sys.Stdio.eprintln("LEAVES_CLUSTER_ settings require named targets in LEAVES_SHARDS.")
+            fail .Usage
+        }
+        return single
     }
     if database.is_some() || (server && selected.is_some()) {
         std.sys.Stdio.eprintln("Unset PGDATABASE for sharded applications. Unset LEAVES_SHARD when starting the server.")
@@ -47,6 +116,10 @@ priv fn configured_shards(server: bool) -> Vec<Shard> needs { std.sys.Env, std.s
     }
     let shards = shard_map(value) ?? {
         std.sys.Stdio.eprintln("Use unique lowercase hosts and distinct database names in LEAVES_SHARDS. Example: north.localhost=app_north,south.localhost=app_south")
+        fail .Usage
+    }
+    validate_clusters(shards) ?? {
+        std.sys.Stdio.eprintln("Check LEAVES_SHARDS and the named cluster settings, including each SYSTEM_ID.")
         fail .Usage
     }
     if server { return shards }
@@ -72,7 +145,9 @@ test "a request can only select a configured shard" {
     assert shard_index(shards, "other.localhost").is_none()
     assert shard_index(shards, "").is_none()
     assert shard_index(shards, "north.localhost:0").is_none()
-    for bad in ["", "a=one,a=two", "a=one,b=one", "a=one,", "A=one", "a:80=db", "a.=db", "a=", "a=../test", "a=one,,b=two", "a=b=c"] {
+    let remote = shard_map("a=EAST:books,b=WEST:books,c=EAST:other")?
+    assert remote[1].cluster == "WEST" && remote[1].database == "books"
+    for bad in ["a=EAST:books,b=EAST:books", "a=EAST:books,b=other", "a=east:books", "a=:books", "a=EAST:", "a=EAST:db:extra", "", "a=one,a=two", "a=one,b=one", "a=one,", "A=one", "a:80=db", "a.=db", "a=", "a=../test", "a=one,,b=two", "a=b=c"] {
         assert (try shard_map(bad)).is_err()
     }
 }

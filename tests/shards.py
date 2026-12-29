@@ -119,8 +119,8 @@ def secret(path):
     return str(path)
 
 
-def gateways(base, databases, pair, settings):
-    app = base / pair[0]
+def gateways(base, name, options):
+    app = base / name
     cert, key = base / "gateway.crt", base / "gateway.key"
     subprocess.run(
         [
@@ -151,8 +151,7 @@ def gateways(base, databases, pair, settings):
         ports.add(local_port())
     env = {
         **ENV,
-        **shard_env(databases, pair),
-        **settings,
+        **options,
         "LEAVES_ENV": "production",
         "LEAVES_SESSION_STORE": "database",
         "LEAVES_DB_POOL": "2",
@@ -196,10 +195,9 @@ def gateways(base, databases, pair, settings):
     return app, env, profiles, manifest, passwords
 
 
-def verify_service(base, databases, pair, settings, replica):
-    app, env, profiles, manifest, passwords = gateways(base, databases, pair, settings)
-    primary = {**ENV, **databases[pair[0]]}
-    journal = pair[0] == "journal"
+def verify_service(base, name, options, connections):
+    app, env, profiles, manifest, passwords = gateways(base, name, options)
+    journal = name == "journal"
     path, field, child, content = (
         ("/posts", "title", "comments", "body")
         if journal
@@ -358,6 +356,7 @@ def verify_service(base, databases, pair, settings, replica):
         assert saved[0]["id"] == saved[1]["id"]
         member = f"{path}/{saved[0]['id']}"
         for i in range(2):
+            primary, replica = connections[i]
             caught_up(primary, replica)
             before = reads(i, "replica")
             for _ in range(30):
@@ -369,21 +368,31 @@ def verify_service(base, databases, pair, settings, replica):
                 raise AssertionError("No replica reads")
             assert (
                 psql(
-                    {**replica, "PGDATABASE": pair[i]},
+                    replica,
                     "SELECT count(*) FROM pg_stat_activity JOIN pg_stat_ssl USING(pid) WHERE datname=current_database() AND application_name='leaves-reader' AND ssl AND usename='leaf_reader'",
                 )
                 != "0"
             )
-        psql(replica, "SELECT pg_wal_replay_pause()")
-        try:
-            for i in range(2):
+        for i, (primary, replica) in enumerate(connections):
+            psql(replica, "SELECT pg_wal_replay_pause()")
+            try:
+                for _ in range(50):
+                    if (
+                        psql(replica, "SELECT pg_get_wal_replay_pause_state()")
+                        == "paused"
+                    ):
+                        break
+                    time.sleep(0.05)
+                else:
+                    raise TimeoutError("standby replay did not pause")
                 before = reads(i, "lag")
                 label = f"During lag {HOSTS[i]}"
                 call(i, "PATCH", member, 200, editors[i], {field: label})
                 assert call(i, "GET", member, 200, readers[i])[field] == label
                 assert reads(i, "lag") == before + 1
-        finally:
-            psql(replica, "SELECT pg_wal_replay_resume()")
+            finally:
+                psql(replica, "SELECT pg_wal_replay_resume()")
+            caught_up(primary, replica)
         for i in range(2):
             sender = profiles[i]["LEAVES_MAILBOX_SENDERS"]
             raw = (
@@ -433,7 +442,8 @@ def verify_service(base, databases, pair, settings, replica):
                 raise AssertionError("South worker did not close the project")
             assert any(not x["done"] for x in call(0, "GET", "/tasks", 200, editors[0]))
     task(app, {**env, "LEAVES_SHARD": HOSTS[1]}, "sessions:clear")
-    caught_up(primary, replica)
+    for primary, replica in connections:
+        caught_up(primary, replica)
     with service(app, env, ready, gateways=manifest, jobs=not journal):
         assert (
             call(0, "GET", member, 200, editors[0])[field] == "During lag " + HOSTS[0]
@@ -443,7 +453,7 @@ def verify_service(base, databases, pair, settings, replica):
             call(1, "GET", member, 200, login(1, "reader"))[field]
             == "During lag " + HOSTS[1]
         )
-    print(f"{pair[0]} HTTPS shards, sessions, writes, standby, mail and restart passed")
+    print(f"{name} HTTPS shards, sessions, writes, standby, mail and restart passed")
 
 
 def verify(base, databases):
@@ -451,7 +461,11 @@ def verify(base, databases):
         prepare(base, databases, pair)
     with standby(base, databases, additional=PAIRS) as (settings, replica, _):
         for pair in PAIRS:
-            verify_service(base, databases, pair, settings, replica)
+            options = {**shard_env(databases, pair), **settings}
+            connections = [
+                ({**ENV, **databases[db]}, {**replica, "PGDATABASE": db}) for db in pair
+            ]
+            verify_service(base, pair[0], options, connections)
 
 
 if __name__ == "__main__":

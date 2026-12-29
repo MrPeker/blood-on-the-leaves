@@ -2191,7 +2191,7 @@ def verify(base, databases=None):
     print("Both example applications passed")
 
 
-def build(base, databases=None):
+def build(base, databases=None, *, seed=True):
     flags = []
     if databases:
         flags = [
@@ -2215,11 +2215,13 @@ def build(base, databases=None):
         assert (directory / "CONTRIBUTING.md").read_bytes() == (
             CLI.parent / "examples/CONTRIBUTING.md"
         ).read_bytes()
-        for args in (
+        commands = [
             ["blood", "test"],
             ["blood", "build", "--dev", "-o", "app-server"],
-            ["./app-server", "db:seed"],
-        ):
+        ]
+        if seed:
+            commands.append(["./app-server", "db:seed"])
+        for args in commands:
             subprocess.run(args, cwd=directory, check=True, env=env)
 
 

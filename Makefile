@@ -6,7 +6,7 @@ endif
 BLOOD ?= blood
 SOURCES := $(wildcard *.blood)
 
-.PHONY: all test check site dist test-examples test-production test-postgres test-libpq test-replica test-shards test-reload gateway
+.PHONY: all test check site dist test-examples test-production test-postgres test-libpq test-replica test-shards test-clusters test-reload gateway
 all: leaves
 
 leaves: $(SOURCES)
@@ -31,6 +31,9 @@ test-replica: leaves gateway
 
 test-shards: leaves gateway
 	python3 tests/shards.py
+
+test-clusters: leaves gateway
+	python3 tests/clusters.py
 
 test-postgres: leaves
 	python3 tests/postgres.py
