@@ -32,7 +32,7 @@ pub fn count() -> i64 needs { sql.Db } fails { sql.Error } {
     sql.scalar<i64>("SELECT count(*) FROM \"@name\"", [])?
 }
 
-priv fn bound(limit: i64) -> i64 {
+@decimal_queriespriv fn bound(limit: i64) -> i64 {
     if limit < 0 { 9223372036854775807 } else { limit }
 }
 
@@ -48,7 +48,7 @@ pub fn where(field: str, value: sql.Val, limit: i64 = -1, offset: i64 = 0) -> Ve
             [sql.int(bound(limit)), sql.int(offset)])?
     }
     sql.query_as<Record>("SELECT id, @columns FROM \"@name\" WHERE \"$field\" = ? ORDER BY id LIMIT ? OFFSET ?",
-        [value.clone(), sql.int(bound(limit)), sql.int(offset)])?
+        [@where_value, sql.int(bound(limit)), sql.int(offset)])?
 }
 
 pub struct Scope {
@@ -75,7 +75,7 @@ pub fn Scope.filter(move q: Scope, column: str, value: sql.Val) -> Scope fails {
         return q
     }
     q.filters.push("\"$column\" = ?")
-    q.params.push(value.clone())
+    q.params.push(@filter_value)
     q
 }
 
@@ -97,8 +97,7 @@ pub fn Scope.with_ids(move q: Scope, column: str, ids: Vec<i64>) -> Scope fails 
 
 pub fn Scope.order(move q: Scope, column: str, descending: bool = false) -> Scope fails { sql.Error } {
     check_column(column)?
-    let direction = if descending { "DESC" } else { "ASC" }
-    q.sort = "\"$column\" $direction, id"
+@query_order
     q
 }
 
@@ -119,7 +118,7 @@ pub fn Scope.load(move q: Scope) -> Vec<Record> needs { sql.Db } fails { sql.Err
 pub fn search(term: str, order: str = "id", descending: bool = false, limit: i64 = -1, offset: i64 = 0, owner: str = "", parent_id: i64 = 0) -> Vec<Record> needs { sql.Db } fails { sql.Error } {
     let allowed: Vec<str> = ["id", @keys]
     if !allowed.contains(order) || offset < 0 || limit < -1 { fail .Usage }
-    let direction = if descending { "DESC" } else { "ASC" }
+    @search_order
     let filter = if term.is_empty() { "" } else if sql.Db.dialect() is .Postgres { "@pg_search" } else { "@search" }
     let args: Vec<sql.Val> = []
     if !term.is_empty() { args.push(sql.text(term)) }
@@ -132,7 +131,7 @@ pub fn search(term: str, order: str = "id", descending: bool = false, limit: i64
     if !filter.is_empty() { filter = "WHERE $filter" }
     args.push(sql.int(bound(limit)))
     args.push(sql.int(offset))
-    sql.query_as<Record>("SELECT id, @columns FROM \"@name\" $filter ORDER BY \"$order\" $direction, id LIMIT ? OFFSET ?", args)?
+    sql.query_as<Record>("SELECT id, @columns FROM \"@name\" $filter ORDER BY @search_sort LIMIT ? OFFSET ?", args)?
 }
 
 pub fn exists(id: i64) -> bool needs { sql.Db } fails { sql.Error } {
@@ -186,11 +185,11 @@ priv const MODEL_WRITES: str = r###"priv fn save(@tx_paramid: i64, input: Input)
 
 priv fn change(@tx_paramid: i64, input: Patch) -> Record needs { sql.Db } fails { sql.Error } {
     let draft = locked(id)?
-    let changed = false
+@prepare_patch    let changed = false
 @apply_patch    if !changed { return draft }
     on_change(.BeforeSave, draft)?
     on_change(.BeforeUpdate, draft)?
-    let saved = sql.patch_one<Record, Patch, i64>(id, input)?
+    let saved = sql.patch_one<Record, Patch, i64>(id, @patch_data)?
 @changed    on_change(.AfterUpdate, saved)?
     on_change(.AfterSave, saved)?
     saved
@@ -214,6 +213,8 @@ priv struct Field {
     unique: bool,
     optional: bool = false,
     nullify: bool = false,
+    precision: u64 = 0,
+    scale: u64 = 0,
     via: str = "",
     targets: Vec<str> = [],
     initial: str = "",
@@ -272,7 +273,16 @@ priv fn parse_fields(specs: [str], join: bool = false) -> Vec<Field> fails { std
                 _ => fail std.Malformed { at: 0 },
             }
         }
-        let flags_at: u64 = if money { 3 } else { 2 }
+        let decimal = widget == "decimal"
+        let precision: u64 = 0
+        let scale: u64 = 0
+        if decimal {
+            if parts.len() < 4 { fail std.Malformed { at: 0 } }
+            precision = decimal_size(parts[2])?
+            scale = decimal_size(parts[3])?
+            if precision == 0 || scale > precision { fail std.Malformed { at: 0 } }
+        }
+        let flags_at: u64 = if decimal { 4 } else if money { 3 } else { 2 }
         let unique = false
         let optional = false
         let nullify = false
@@ -296,15 +306,15 @@ priv fn parse_fields(specs: [str], join: bool = false) -> Vec<Field> fails { std
             associations.push(key.clone())
         }
         let (kind, storage, bind) = match widget {
-            "string" | "text" | "rich_text" | "date" | "datetime" => ("str", "TEXT", "text"),
+            "string" | "text" | "rich_text" | "date" | "datetime" | "decimal" => ("str", "TEXT", "text"),
             "integer" | "references" | "money" => ("i64", "INTEGER", "int"),
             "boolean" => ("bool", "INTEGER", "bool"),
             "float" => ("f64", "REAL", "real"),
             _ => fail std.Malformed { at: 0 },
         }
         keys.push(key.clone())
-        let control = if money { "money:${parts[2]}" } else { widget.clone() }
-        fields.push(Field { key, kind, storage, bind, widget: control, parent, unique, optional, nullify, initial })
+        let control = if decimal { "decimal:$precision:$scale" } else if money { "money:${parts[2]}" } else { widget.clone() }
+        fields.push(Field { key, kind, storage, bind, widget: control, parent, unique, optional, nullify, initial, precision, scale })
     }
     if fields.len() > 100 { fail std.Malformed { at: 0 } }
     fields
@@ -377,6 +387,7 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
     let form = ""
     let controls = ""
     let widgets: Vec<str> = []
+    let decimal_fields = ""
     let formatted = false
     let timed = false
     let pairs = ""
@@ -415,9 +426,13 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
         patches.push("    pub $member: std.FieldPatch<$kind> = .Unchanged,\n")
         let copy = if kind == "str" { ".clone()" } else { "" }
         from_row.push("        $member: row.$member$copy,\n")
-        from_input.push("        $member: input.$member$copy,\n")
+        let decimal = field.precision > 0
+        let value = if decimal { "app.parse_decimal(input.$member, \"${field.widget}\") ?? fail sql.Error.Constraint" } else { "input.$member$copy" }
+        from_input.push("        $member: $value,\n")
         if field.optional {
             apply_patch.push("    match input.$member {\n        .Set(value) => { draft.$member = .Some(value$copy)\n            changed = true },\n        .Clear => { draft.$member = .None\n            changed = true },\n        .Unchanged => {},\n    }\n")
+        } else if decimal && !versioned {
+            apply_patch.push("    if input.$member is .Set(value) {\n        draft.$member = app.parse_decimal(value, \"${field.widget}\") ?? fail sql.Error.Constraint\n        normalized.$member = .Set(draft.$member.clone())\n        changed = true\n    }\n")
         } else {
             apply_patch.push("    if input.$member is .Set(value) {\n        draft.$member = value$copy\n        changed = true\n    }\n")
         }
@@ -529,8 +544,12 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
         let datetime = field.widget == "datetime"
         if datetime { timed = true }
         let money = field.widget.starts_with("money:")
-        if date || datetime || money { formatted = true }
-        if date || datetime {
+        if date || datetime || money || decimal { formatted = true }
+        if decimal {
+            decimal_fields.push("        \"$key\" => .Some(\"${field.widget}\"),\n")
+            validate.push("    if app.parse_decimal(input.$member, \"${field.widget}\").is_none() { return false }\n")
+            check_patch.push("    if input.$member is .Set(value) && app.parse_decimal(value, \"${field.widget}\").is_none() { return false }\n")
+        } else if date || datetime {
             validate.push("    if !app.valid_${field.widget}(input.$member) { return false }\n")
             check_patch.push("    if input.$member is .Set(value) && !app.valid_${field.widget}(value) { return false }\n")
         } else if kind == "str" && !field.optional {
@@ -544,7 +563,7 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
             "i64" => "BIGINT",
             "f64" => "DOUBLE PRECISION",
             "bool" => "BOOLEAN",
-            _ => "TEXT",
+            _ => if decimal { "TEXT COLLATE \"C\"" } else { "TEXT" },
         }
         if !field.optional || field.via.is_empty() {
             let pg_definition = definition.replace("] ${field.storage} ", "] $pg_type ").replace("[", "\"").replace("]", "\"")
@@ -561,24 +580,31 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
                 pg_definition.push(" CHECK (length(\"$key\") = 20 AND to_char(CAST(\"$key\" AS TIMESTAMP), 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') = \"$key\")")
             }
             if money { definition.push(" CHECK (typeof([$key]) = 'integer')") }
+            if decimal {
+                definition.push(decimal_check(field, false))
+                pg_definition.push(decimal_check(field, true))
+            }
             pg_schema.push(pg_definition)
             schema.push(definition)
         }
         columns.push("\\\"$key\\\"")
         terms.push("instr(lower(CAST(\\\"$key\\\" AS TEXT)), lower(?1)) > 0")
         if field.optional { bindings.push("sql.ToVal.to_val(input.$member)?") }
+        else if decimal { bindings.push("sql.text(draft.$member)") }
         else { bindings.push("sql.${field.bind}(input.$member)") }
         assignments.push("\\\"$key\\\" = ?")
         params.push("?")
         let choice = field.optional && kind == "str"
-        let reader = if date || datetime { field.widget.clone() } else if money { "money" } else if choice { "optional_choice" } else if field.optional { "optional_reference" } else { kind.clone() }
+        let reader = if decimal { "decimal" } else if date || datetime { field.widget.clone() } else if money { "money" } else if choice { "optional_choice" } else if field.optional { "optional_reference" } else { kind.clone() }
         let widget = if choice { "optional_${field.widget}" } else if field.optional { "optional_reference" } else { field.widget.clone() }
         let propagate = if choice { "" } else { "?" }
-        let extra = if datetime { ", zone" } else { "" }
+        let extra = if datetime { ", zone" } else if decimal { ", \"${field.widget}\"" } else { "" }
         form.push("        $member: app.read_$reader(pairs, \"$key\"$extra)$propagate,\n")
         widgets.push("(\"$key\", \"$widget\")")
         controls.push("    body.push(app.control(\"$key\", \"$widget\", pairs))\n")
-        let display = if datetime {
+        let display = if decimal {
+            "match language { .Some(locale) => locale.decimal(row.$member), .None => row.$member.clone() }"
+        } else if datetime {
             "match language { .Some(locale) => zone.datetime(row.$member, locale), .None => row.$member.clone() }"
         } else if date {
             "match language { .Some(locale) => locale.date(row.$member), .None => row.$member.clone() }"
@@ -619,7 +645,16 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
     let snapshot_copy = if copy_join { "" } else { ".clone()" }
     let scoped_view = if features.localized { SCOPED_VIEW } else { LEGACY_SCOPED_VIEW }
     let mutations = if versioned { LOCKED_WRITES } else { MODEL_WRITES }
+    let decimals = !decimal_fields.is_empty()
     let model = transaction_code(source.replace("@mutations", mutations).replace("@associations", associations), callbacks)
+        .replace("@decimal_queries", if decimals { DECIMAL_QUERIES.replace("@decimal_fields", decimal_fields) } else { "" })
+        .replace("@where_value", if decimals { "filter_value(field, value)?" } else { "value.clone()" })
+        .replace("@filter_value", if decimals { "filter_value(column, value)?" } else { "value.clone()" })
+        .replace("@query_order", if decimals { "    q.sort = sort_clause(column, descending)" } else { "    let direction = if descending { \"DESC\" } else { \"ASC\" }\n    q.sort = \"\\\"$$column\\\" $$direction, id\"" })
+        .replace("@search_order", if decimals { "let sorting = sort_clause(order, descending)" } else { "let direction = if descending { \"DESC\" } else { \"ASC\" }" })
+        .replace("@search_sort", if decimals { "$$sorting" } else { "\\\"$$order\\\" $$direction, id" })
+        .replace("@prepare_patch", if decimals { "    let normalized = input.clone()\n" } else { "" })
+        .replace("@patch_data", if decimals { "normalized" } else { "input" })
         .replace("@insert_columns", insert_columns)
         .replace("@draft_input", from_row.replace("row.", "draft."))
         .replace("@owner_check", owner_check)

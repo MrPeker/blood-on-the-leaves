@@ -163,6 +163,10 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
         let fields = parse_fields(args[pos + 1..end], join)?
         for field in fields {
             if versioned && field.key == "lock_version" { fail std.Malformed { at: 0 } }
+            if field.precision > 0 && (!localized || !std.sys.Fs.exists("app/decimals.blood")?) {
+                std.sys.Stdio.eprintln("Generate a fresh application with decimal support.")
+                return 1
+            }
             if field.widget == "datetime" && !zoned {
                 std.sys.Stdio.eprintln("Generate a fresh application with time zone support.")
                 return 1

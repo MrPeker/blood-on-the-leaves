@@ -75,3 +75,22 @@ test "related tasks follow the current selection of members" {
         assert through_members_tasks.load(2)?[0].id == 1
     }
 }
+
+test "a decimal survives a nested write and sorts before pagination" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory, Web("", "", Zones {}) } {
+        let _ = migrate()?
+        let json = "Content-Type: application/json"
+        assert http.call(.Post, "/projects", json, r#"{"name":"Top"}"#).status == 201
+        let child = "/projects/1/estimates"
+        for number in ["10", "2.50", "-3", "-12", "-1.1"] {
+            let body = "{\"activity\":\"Field\", \"hours\":\"$number\"}"
+            assert http.call(.Post, child, json, body).status == 201
+        }
+        let sorted = resource_estimates.search("", "hours")?
+        assert sorted.len() == 5 && sorted[0].hours.starts_with("-12.") && sorted[3].hours == "2.500"
+        let page = resource_estimates.search("", "hours", true, 2, 1)?
+        assert page.len() == 2 && page[0].id == sorted[3].id && page[1].hours.starts_with("-1.1")
+        assert http.call(.Patch, "$child/2", json, r#"{"hours":"1e2","lock_version":0}"#).status == 422
+        assert resource_estimates.find(2)?.hours == "2.500"
+    }
+}

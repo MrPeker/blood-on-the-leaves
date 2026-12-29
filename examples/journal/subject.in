@@ -102,3 +102,22 @@ test "related comments follow the current selection of topics" {
         assert through_topics_comments.load(2)?[0].id == 1
     }
 }
+
+test "a decimal survives a nested write and sorts before pagination" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory, Web("", "", Zones {}) } {
+        let _ = migrate()?
+        let json = "Content-Type: application/json"
+        assert http.call(.Post, "/posts", json, r#"{"title":"Top","body":"Text"}"#).status == 201
+        let child = "/posts/1/readings"
+        for number in ["10", "2.50", "-3", "-12", "-1.1"] {
+            let body = "{\"site\":\"Field\", \"elevation\":\"$number\"}"
+            assert http.call(.Post, child, json, body).status == 201
+        }
+        let sorted = resource_readings.search("", "elevation")?
+        assert sorted.len() == 5 && sorted[0].elevation.starts_with("-12.") && sorted[3].elevation == "2.500000"
+        let page = resource_readings.search("", "elevation", true, 2, 1)?
+        assert page.len() == 2 && page[0].id == sorted[3].id && page[1].elevation.starts_with("-1.1")
+        assert http.call(.Patch, "$child/2", json, r#"{"elevation":"1e2","lock_version":0}"#).status == 422
+        assert resource_readings.find(2)?.elevation == "2.500000"
+    }
+}

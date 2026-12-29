@@ -61,7 +61,10 @@ case "$1" in
     leaves g scaffold Observation observed_at:datetime description:string post:references --lock
     leaves g routes Post Observation
     leaves g nested Post Observation --allow-destroy
-    leaves g channel JournalChannel Post Location Masthead Label Clipping Credit Topic Tagging Visit Observation
+    leaves g scaffold Reading site:string elevation:decimal:24:6 post:references --lock
+    leaves g routes Post Reading
+    leaves g nested Post Reading --allow-destroy
+    leaves g channel JournalChannel Post Location Masthead Label Clipping Credit Topic Tagging Visit Observation Reading
     leaves g channel CommentsChannel Comment --record
     cp "$src/actions.in" app/channels/comments_channel.blood
     leaves g action CommentsChannel reply post_id body
@@ -116,7 +119,10 @@ case "$1" in
     leaves g scaffold Milestone due_at:datetime title:string project:references --lock
     leaves g routes Project Milestone
     leaves g nested Project Milestone --allow-destroy
-    leaves g channel BoardChannel Project Brief Note Idea Contact Member Membership Expense Milestone
+    leaves g scaffold Estimate activity:string hours:decimal:8:3 project:references --lock
+    leaves g routes Project Estimate
+    leaves g nested Project Estimate --allow-destroy
+    leaves g channel BoardChannel Project Brief Note Idea Contact Member Membership Expense Milestone Estimate
     leaves g channel TasksChannel Task --record
     cp "$src/actions.in" app/channels/tasks_channel.blood
     leaves g action TasksChannel move_task task_id done

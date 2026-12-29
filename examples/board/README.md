@@ -1,6 +1,6 @@
 # Project board
 
-An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.41 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
+An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.42 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
 Run these commands from this directory. Seed a new database once.
 
@@ -42,6 +42,17 @@ curl -i -H 'Host: desk.localhost:3000' http://127.0.0.1:3000/review/projects/1/t
 ```
 
 The [host rules](https://leaves.mrpeker.com/docs#hosts) in `config/resources.blood` and `config/custom.blood` apply to these paths. Other routes remain available. Keep role checks in place. Each HTTPS gateway accepts one configured origin.
+
+## Estimate work
+
+Select **Add an estimate** under a project. Enter an activity and the number of hours. Use up to three decimal places. The form accepts `2.75` or `2,75`. Save and reopen the record. Check the value in JSON.
+
+```sh
+curl -i -H 'Content-Type: application/json' -d '{"activity":"Proofreading","hours":"2.75"}' http://127.0.0.1:3000/projects/1/estimates
+curl 'http://127.0.0.1:3000/projects/1/estimates?sort=hours&direction=asc'
+```
+
+The server returns `"2.750"`. Send `"0.1234"` to check that excess decimal places return HTTP 422. The parent form also accepts records through `estimates_attributes`. Include `lock_version` when you change or delete an existing record. See [Exact decimals](https://leaves.mrpeker.com/docs#decimals).
 
 ## Use a personal time zone
 
@@ -455,7 +466,7 @@ The first notice appears on the board. The second appears only on the page for t
 
 A notice appears as plain text. It does not reload the page. New subscribers receive future messages only. The database retains up to 256 messages across all channels. Keep sensitive data out of messages and shell arguments. See [live updates](https://leaves.mrpeker.com/docs#access).
 
-Back up the database. Update the application, launcher and gateway together to 0.41. Keep existing migrations. Version 0.41 adds an account settings table during migration. Version 0.40 adds two migrations for `milestones`. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
+Back up the database. Update the application, launcher and gateway together to 0.42. Keep existing migrations. Version 0.42 adds two migrations for `estimates`. Version 0.41 adds an account settings table during migration. Version 0.40 adds two migrations for `milestones`. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
 
 Open `/board` over HTTPS. Run `./app-server broadcast BoardChannel` in the same database environment to refresh connected pages. Run `./app-server broadcast ReviewChannel` to notify subscribers to the editor-only channel. The board does not subscribe to that channel.
 

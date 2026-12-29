@@ -2,7 +2,7 @@
 
 Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite by default. You can generate a PostgreSQL application for development and testing.
 
-[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.41.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.41.0/leaves-0.41.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
+[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.42.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.42.0/leaves-0.42.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
 
 ## Run a blog
 
@@ -43,6 +43,15 @@ leaves db:migrate
 ```
 
 Open `/expenses/new` after you start the server. Enter `1234.50` or `1234,50` in the form. JSON uses `123450` cents and a date such as `"2024-02-29"`. The model rejects invalid dates. Forms reject excess precision. Each field keeps its currency across languages. See [Dates and currency](https://leaves.mrpeker.com/docs#formats).
+
+## Record an exact decimal
+
+```sh
+leaves g scaffold Reading site:string elevation:decimal:24:6 --lock
+leaves db:migrate
+```
+
+Precision sets the total number of digits. Scale sets the number of decimal places. Enter `1245,0075` or `1245.0075` in the form. Send `"1245.0075"` as a JSON string. The server stores `"1245.007500"` and rejects excess digits. See [Exact decimals](https://leaves.mrpeker.com/docs#decimals) for sorting, filters and limits.
 
 ## Record local times
 
@@ -406,6 +415,7 @@ The journal accepts `POST /imports/posts`. The board accepts `POST /imports/proj
 | Path in the generated project | Purpose |
 | --- | --- |
 | app/time_preferences.blood | Personal settings, allowed zones and stale form checks |
+| app/decimals.blood | Decimal input, validation and display |
 | app/zones.blood | Local time conversion and display, UTC validation and form fields |
 | app/channels.blood | Stream counters, database triggers and revision updates |
 | app/gateway_sessions.blood | Shared HTTPS sessions, login limits and revocation |
@@ -569,7 +579,9 @@ Leaves and the two examples use the [MIT + No Capture License, version 1.1](LICE
 
 ## Upgrading
 
-Install 0.41 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
+Install 0.42 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
+
+Version 0.42 adds `app/decimals.blood`. Copy the updated format, translation, nested write and layout helpers. Existing fields keep their types. Journal adds readings. Board adds estimates. Each example needs two new migrations. Back up each database. Run `leaves db:migrate` and `leaves db:verify`. Skip the seed script on an existing database.
 
 Version 0.41 adds `app/time_preferences.blood`. Update the server, gateway, layout, browser script, form templates and test providers together. Back up the database. Run `leaves db:migrate` and `leaves db:verify` for each database. Migration creates the settings table even when it reports zero application migrations. Rebuild the assets. Omit `LEAVES_TIME_ZONES` to keep the application default for all users.
 
@@ -605,8 +617,8 @@ The design draws on the [Rails guides](https://guides.rubyonrails.org/). Leaves 
 
 | Area | Available now | Remaining work |
 | --- | --- | --- |
-| Models | Typed CRUD, optimistic locking, filters, association preloading, read-only association chains, many-to-many links with extra fields and ID lists, optional links with deletion rules, polymorphic references with one or many children, one-to-one and collection writes, optional child replacement, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination and constraints | Adding parent types without a schema change, cross-database associations, vertical partitioning and multiple replicas per primary |
-| Controllers and views | Singular, multi-level nested and shallow resource routes, host and subdomain rules, prefixes, action filters, named paths, polymorphic paths and URLs, standalone pages, HTML forms, JSON, PATCH, custom routes, local and shared HTTPS sessions, origin checks, one-time notices, English and Turkish pages, calendar dates, UTC timestamps with application and account time zones, fixed-currency amounts, translation helpers and development page refresh | Mounted engines, variable decimal scales and code reload within a running process |
+| Models | Typed CRUD, optimistic locking, filters, association preloading, read-only association chains, many-to-many links with extra fields and ID lists, optional links with deletion rules, polymorphic references with one or many children, one-to-one and collection writes, optional child replacement, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination and constraints | Adding parent types without a schema change, decimal arithmetic in the model, cross-database associations, vertical partitioning and multiple replicas per primary |
+| Controllers and views | Singular, multi-level nested and shallow resource routes, host and subdomain rules, prefixes, action filters, named paths, polymorphic paths and URLs, standalone pages, HTML forms, JSON, PATCH, custom routes, local and shared HTTPS sessions, origin checks, one-time notices, English and Turkish pages, calendar dates, UTC timestamps with application and account time zones, exact decimals with configurable precision and scale, fixed-currency amounts, translation helpers and development page refresh | Mounted engines and code reload within a running process |
 | Operations | SQLite and PostgreSQL migrations, pooled PostgreSQL connections with verified TLS, host-based sharding across independent clusters and optional standby reads, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery, a service launcher, JSON access logs, health checks and local Prometheus metrics | Multi-node orchestration, distributed tracing, alerts and disaster recovery drills at scale |
 | Other Rails components | Shared layout, fingerprinted assets, automatic stylesheet updates, CSS and script references, binary attachments, inbound mailboxes, outgoing mail queue, sendmail adapter, cache, inline formatting, named and per-record WebSocket subscriptions, ordered JSON broadcasts, transactional channel actions and reader/editor roles | Provider-specific mail adapters, automatic replies, visual editor, durable event delivery and replay, account recovery, per-record permissions |
 

@@ -86,3 +86,41 @@ test "UTC conversion preserves dates outside the nanosecond timestamp range" {
     let repeated: Vec<(str, str)> = [("seen", "2024-02-20T13:45"), ("seen", "2024-02-20T14:45")]
     assert (try read_datetime(repeated, "seen", zone)).is_err()
 }
+
+test "exact decimals accept whole and fractional bounds without rounding" {
+    assert parse_decimal("-000", "decimal:1:0") == .Some("0")
+    assert parse_decimal("0.1", "decimal:4:4") == .Some("0.1000")
+    assert parse_decimal("-0.001", "decimal:3:3") == .Some("-0.001")
+    assert parse_decimal("1", "decimal:3:3").is_none()
+    assert parse_decimal("100", "decimal:4:2").is_none()
+    assert parse_decimal("0.00", "decimal:4:0").is_none()
+    let digits = ""
+    for _ in 0..1000 { digits.push("9") }
+    assert parse_decimal(digits, "decimal:1000:0") == .Some(digits.clone())
+    assert parse_decimal("-0.$digits", "decimal:1000:1000") == .Some("-0.$digits")
+    let en: Locale = .En
+    let tr: Locale = .Tr
+    assert en.decimal("-9007199254740993.1200") == "-9,007,199,254,740,993.1200"
+    assert tr.decimal("-9007199254740993.1200") == "-9.007.199.254.740.993,1200"
+    for value in ["", "-", "+1", ".2", "1.", "1e2", "1.2.3", "1,1", "-0.00001", "1 0", "１２"] {
+        assert parse_decimal(value, "decimal:8:4").is_none()
+    }
+}
+
+test "decimal values filter and sort at the declared scale" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
+        let _ = migrate()?
+        for number in ["10", "2.50", "-3", "-12", "-1.1"] {
+            let _ = resource_readings.create(.{ value: number.clone(), ratio: "0.5", count: "2" })?
+        }
+        let matches = resource_readings.where("value", sql.text("2.5"))?
+        assert matches.len() == 1 && matches[0].value == "2.500000000000"
+        let selected = resource_readings.scope().filter("value", sql.text("02.5"))?.load()?
+        assert selected.len() == 1 && selected[0].id == matches[0].id
+        let sorted = resource_readings.scope().order("value")?.load()?
+        assert sorted.len() == 5 && sorted[0].value.starts_with("-12.") && sorted[3].id == matches[0].id
+        let found = resource_readings.scope().order("value", true)?.page(2, 1)?.load()?
+        assert found.len() == 2 && found[0].id == matches[0].id && found[1].value.starts_with("-1.1")
+        assert (try resource_readings.where("value", sql.text("1e2"))).is_err()
+    }
+}

@@ -77,6 +77,30 @@ test "date and money declarations generate typed readers and preserve the curren
     }
 }
 
+test "decimal declarations require an exact precision and scale" {
+    for bad in ["x:decimal", "x:decimal:5", "x:decimal:2:3", "x:decimal:0:0", "x:decimal:01:0", "x:decimal:1:-1", "x:decimal:1001:1", "x:decimal:2:1:optional", "x:decimal:2:1:unique:unique", "x:decimal:3:2)"] {
+        assert (try parse_fields([bad.clone()])).is_err()
+    }
+    let fields = parse_fields(["ratio:decimal:5:5", "value:decimal:1000:0:unique"])?
+    let code = render("readings", fields, Features { routing: true, localized: true })
+    assert code.schema.contains("[value] TEXT NOT NULL UNIQUE CHECK")
+    assert code.pg_schema.contains("\"ratio\" TEXT COLLATE \"C\" NOT NULL CHECK")
+    assert code.controller.contains("app.read_decimal(pairs, \"ratio\", \"decimal:5:5\")")
+    assert code.view.contains("locale.decimal(row.r#value)")
+    assert code.model.contains("sort_clause(order, descending)")
+    provide { std.sys.MemFs, std.sys.Stdio.Null } {
+        for dir in ["app/controllers", "app/models", "app/views", "app/jobs", "config", "db/migrate", "test"] {
+            std.sys.Fs.make_dir_all(dir)?
+        }
+        std.sys.write_text("app/i18n.blood", "")?
+        let original = routes([], [], [], [], true)
+        std.sys.write_text("config/routes.blood", original)?
+        assert scaffold(["g", "model", "Reading", "value:decimal:5:3"])? == 1
+        assert !std.sys.Fs.exists("app/models/readings.blood")?
+        assert std.sys.Fs.read_text("config/routes.blood")? == original
+    }
+}
+
 test "datetime needs a zone-aware runtime and preserves the legacy route registry" {
     let fields = parse_fields(["starts_at:datetime:unique"])?
     let code = render("events", fields, Features { routing: true, localized: true, zoned: true })

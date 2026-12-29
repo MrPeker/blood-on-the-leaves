@@ -1304,6 +1304,13 @@ def check_join_models(app):
             "context:string:default=Related",
             "priority:integer:default=3",
         ],
+        [
+            "scaffold",
+            "Reading",
+            "value:decimal:32:12:unique",
+            "ratio:decimal:3:3",
+            "count:decimal:5:0",
+        ],
         ["scaffold", "Project", "name:string", "--lock"],
         ["scaffold", "Brief", "project:references:unique", "summary:string", "--lock"],
         ["routes", "Project", "Brief", "--singular"],
@@ -1355,6 +1362,33 @@ def check_join_models(app):
     )
     subprocess.run(["blood", "build", "--dev", "-o", "app-server"], cwd=app, check=True)
     with server(app) as port:
+        data = {
+            "value": "9007199254740993.123456789011",
+            "ratio": "-0.097",
+            "count": "00007",
+        }
+        row = request(port, "POST", "/readings", 201, data)
+        assert row["value"] == data["value"] and row["count"] == "7"
+        for invalid in [
+            {"value": 1.25},
+            {"ratio": "1.000"},
+            {"ratio": "0.0001"},
+            {"count": "-100000"},
+            {"count": "0.0"},
+        ]:
+            request(port, "PATCH", "/readings/1", 422, invalid)
+        assert request(port, "GET", "/readings/1", 200) == row
+        fields = {"value": "2.50", "ratio": "-0", "count": "-98"}
+        updated = request(port, "PATCH", "/readings/1", 200, fields)
+        assert updated == {
+            "id": 1,
+            "value": "2.500000000000",
+            "ratio": "0.000",
+            "count": "-98",
+        }
+        request(port, "POST", "/readings", 409, {**data, "value": "02.5"})
+        assert request(port, "GET", "/readings", 200) == [updated]
+        print("Decimal normalization, uniqueness and partial updates passed")
         parent = request(
             port,
             "POST",

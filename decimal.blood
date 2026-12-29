@@ -1,0 +1,124 @@
+namespace leaves
+
+priv fn decimal_size(part: str) -> u64 fails { std.Malformed } {
+    let size = std.num.parse_u64(part) ?? fail std.Malformed { at: 0 }
+    if size > 1000 || "$size" != part { fail std.Malformed { at: 0 } }
+    size
+}
+
+// Both databases keep canonical text. Check the sign, integer digits and exact scale.
+priv fn decimal_check(field: Field, postgres: bool) -> str {
+    let key = if postgres { "\"${field.key}\"" } else { "[${field.key}]" }
+    let whole = field.precision - field.scale
+    let suffix = if field.scale == 0 { 0u64 } else { field.scale + 1 }
+    let magnitude = "ltrim($key, '-')"
+    let size = "length($magnitude)"
+    let width = if whole == 0 { 1u64 } else { whole }
+    let check = "$key NOT LIKE '--%' AND $size BETWEEN ${1 + suffix} AND ${width + suffix}"
+    if whole == 0 { check.push(" AND substr($magnitude,1,1) = '0'") }
+    else { check.push(" AND ($size = ${1 + suffix} OR substr($magnitude,1,1) <> '0')") }
+    if postgres {
+        let fraction = if field.scale == 0 { "" } else { "[.][0-9]+" }
+        check.push(" AND $magnitude ~ '^[0-9]+$fraction$$'")
+    } else {
+        check.push(" AND typeof($key) = 'text' AND instr($key, char(0)) = 0")
+        check.push(" AND substr($magnitude,1,$size - $suffix) NOT GLOB '*[^0-9]*'")
+        if field.scale > 0 { check.push(" AND substr($magnitude,-${field.scale}) NOT GLOB '*[^0-9]*'") }
+    }
+    if field.scale > 0 { check.push(" AND substr($magnitude,$size - ${field.scale},1) = '.'") }
+    check.push(" AND (substr($key,1,1) <> '-' OR replace(replace($magnitude,'0',''),'.','') <> '')")
+    " CHECK ($check)"
+}
+
+priv const DECIMAL_QUERIES: str = r###"priv fn filter_value(column: str, value: sql.Val) -> sql.Val fails { sql.Error } {
+    let kind = decimal_column(column) ?? return value.clone()
+    let .Text(raw) = value else { fail .Usage }
+    sql.text(app.parse_decimal(raw, kind) ?? fail sql.Error.Usage)
+}
+
+priv fn decimal_column(column: str) -> Option<str> {
+    match column {
+@decimal_fields        _ => .None,
+    }
+}
+
+// The caller has checked the column against the model fields.
+// Compare signed digit counts first. For equal widths, reverse the negative values.
+priv fn sort_clause(column: str, descending: bool) -> str {
+    let direction = if descending { "DESC" } else { "ASC" }
+    let key = "\"$column\""
+    if decimal_column(column).is_none() { return "$key $direction, id" }
+    let reverse = if descending { "ASC" } else { "DESC" }
+    let negative = "substr($key,1,1) = '-'"
+    "CASE WHEN $negative THEN -length($key) ELSE length($key) END $direction, CASE WHEN $negative THEN $key END $reverse, $key $direction, id"
+}
+
+"###
+
+priv const DECIMALS: str = r###"namespace app
+
+priv fn decimal_size(kind: str) -> Option<(u64, u64)> {
+    let parts = kind.split(":")
+    if parts.len() != 3 || parts[0] != "decimal" { return .None }
+    let precision = std.num.parse_u64(parts[1]) ?? return .None
+    let scale = std.num.parse_u64(parts[2]) ?? return .None
+    if precision == 0 || precision > 1000 || scale > precision { return .None }
+    .Some((precision, scale))
+}
+
+// A decimal never passes through a floating-point or machine integer conversion.
+pub fn parse_decimal(text: str, kind: str) -> Option<str> {
+    let (precision, scale) = decimal_size(kind) ?? return .None
+    if text.is_empty() || text.len() > 1024 { return .None }
+    let start = if text.starts_with("-") { 1u64 } else { 0u64 }
+    let parts = text[start..text.len()].clone().split(".")
+    if parts.len() > 2 || !digits_only(parts[0]) { return .None }
+    let fraction = ""
+    if parts.len() == 2 {
+        if parts[1].len() > scale || !digits_only(parts[1]) { return .None }
+        fraction = parts[1].clone()
+    }
+    let skip: u64 = 0
+    while skip < parts[0].len() && parts[0].byte(skip) == '0' { skip += 1 }
+    if parts[0].len() - skip > precision - scale { return .None }
+    let zero = skip == parts[0].len()
+    let whole = if zero { "0" } else { parts[0][skip..parts[0].len()].clone() }
+    let negative = start == 1 && (!zero || !fraction.replace("0", "").is_empty())
+    let result = if negative { "-$whole" } else { whole.clone() }
+    if scale > 0 {
+        result.push(".$fraction")
+        for _ in fraction.len()..scale { result.push("0") }
+    }
+    .Some(move result)
+}
+
+pub fn read_decimal(pairs: [(str, str)], key: str, kind: str) -> str fails { http.Answered } {
+    let value = read_str(pairs, key)?.trim().replace(",", ".")
+    parse_decimal(value, kind) ?? fail reject(422)
+}
+
+priv fn decimal_hint(locale: Locale, kind: str) -> str {
+    let (precision, scale) = decimal_size(kind) ?? return ""
+    let whole = precision - scale
+    if scale == 0 { return locale.text("hint.whole", [("digits", "$whole")]) }
+    if whole == 0 { return locale.text("hint.fraction", [("places", "$scale")]) }
+    locale.text("hint.decimal", [("digits", "$whole"), ("places", "$scale")])
+}
+
+pub fn Locale.decimal(locale: Locale, value: str) -> str {
+    let parts = value.split(".")
+    let sign = if parts[0].starts_with("-") { 1u64 } else { 0u64 }
+    if parts.len() > 2 || !digits_only(parts[0][sign..parts[0].len()]) { return value.clone() }
+    let result = ""
+    for i in 0..parts[0].len() {
+        if i > sign && (parts[0].len()-i)%3 == 0 { result.push(locale.group_separator()) }
+        result.push(parts[0][i..i+1])
+    }
+    if parts.len() == 2 {
+        if !digits_only(parts[1]) { return value.clone() }
+        result.push(locale.t("decimal.separator"))
+        result.push(parts[1])
+    }
+    move result
+}
+"###

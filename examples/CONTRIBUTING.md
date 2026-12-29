@@ -19,6 +19,7 @@ The [framework repository](https://github.com/MrPeker/blood-on-the-leaves/tree/m
 - Register mail handlers in `examples/build.sh`. Use disposable test addresses. Check duplicate delivery, invalid references and the saved record after a restart. Keep message files out of Git.
 - Update channel registrations in `examples/build.sh`. Test committed writes, rollback, access by role and browser refresh over HTTPS. Edit two records. Check that each detail page follows only its own ID.
 - Test the [monitoring port](https://leaves.mrpeker.com/docs#monitoring) over loopback. Check that the HTTPS gateway keeps it private. Verify queue counts before and after a job.
+- Check [exact decimal fields](https://leaves.mrpeker.com/docs#decimals) in both languages. Save a value in a parent form. Verify numeric ordering and the stored JSON string after a restart.
 - Test [personal time zones](https://leaves.mrpeker.com/docs#personal-zones) with a reader and an editor. Change zones in another tab. Verify that the old form cannot change the record. Check the selection after a restart.
 - Test [time zones](https://leaves.mrpeker.com/docs#time-zones) on both the child and parent forms. Check a skipped time and both occurrences of a repeated time. Restart in UTC and compare the JSON timestamps.
 - Check the parent edit forms. An update keeps the location ID. A brief replacement changes the ID. Submit the old form again and verify that the new brief stays intact.

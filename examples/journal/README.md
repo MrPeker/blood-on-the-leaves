@@ -1,6 +1,6 @@
 # Field journal
 
-An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.41 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
+An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.42 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
 Run these commands from this directory. Seed a new database once.
 
@@ -41,6 +41,17 @@ curl -i -H 'Host: desk.localhost:3000' http://127.0.0.1:3000/review/posts/1/comm
 ```
 
 The [host rules](https://leaves.mrpeker.com/docs#hosts) in `config/resources.blood` and `config/custom.blood` apply to these paths. Other routes remain available. Keep role checks in place. Each HTTPS gateway accepts one configured origin.
+
+## Record an elevation
+
+Select **Add a reading** under a post. Enter a site name and an elevation in metres. Use up to six decimal places. The form accepts `-0.0825` or `-0,0825`. Save and reopen the record. Check the value in JSON.
+
+```sh
+curl -i -H 'Content-Type: application/json' -d '{"site":"Lower bank","elevation":"-0.0825"}' http://127.0.0.1:3000/posts/1/readings
+curl 'http://127.0.0.1:3000/posts/1/readings?sort=elevation&direction=asc'
+```
+
+The server returns `"-0.082500"`. Send `"0.1234567"` to check that excess decimal places return HTTP 422. The parent form also accepts records through `readings_attributes`. Include `lock_version` when you change or delete an existing record. See [Exact decimals](https://leaves.mrpeker.com/docs#decimals).
 
 ## Use a personal time zone
 
@@ -454,7 +465,7 @@ To send a notice to everyone on the feed, run this command with the same databas
 
 A notice appears as plain text. It does not reload the page. New subscribers receive future messages only. The database retains up to 256 messages across all channels. Keep sensitive data out of messages and shell arguments. See [live updates](https://leaves.mrpeker.com/docs#access).
 
-Back up the database. Update the application, launcher and gateway together to 0.41. Keep existing migrations. Version 0.41 adds an account settings table during migration. Version 0.40 adds two migrations for `observations`. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
+Back up the database. Update the application, launcher and gateway together to 0.42. Keep existing migrations. Version 0.42 adds two migrations for `readings`. Version 0.41 adds an account settings table during migration. Version 0.40 adds two migrations for `observations`. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
 
 Open `/read` over HTTPS. Run `./app-server broadcast JournalChannel` in the same database environment to refresh connected pages. Run `./app-server broadcast ReviewChannel` to notify subscribers to the editor-only channel. The feed does not subscribe to that channel.
 

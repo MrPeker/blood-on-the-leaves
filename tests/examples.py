@@ -317,6 +317,165 @@ def post_form(port, path, data, status, target=None, language="en"):
         client.close()
 
 
+def check_decimals(app, options):
+    journal = app.name == "journal"
+    if journal:
+        owner, child, key, label, feed = (
+            "/posts/1",
+            "readings",
+            "elevation",
+            "site",
+            "/read",
+        )
+        whole, scale = 18, 6
+        english, turkish = "1,245.007500 m", "1.245,007500 m"
+    else:
+        owner, child, key, label, feed = (
+            "/projects/1",
+            "estimates",
+            "hours",
+            "activity",
+            "/board",
+        )
+        whole, scale = 5, 3
+        english, turkish = "12.375 h", "12,375 sa"
+    path = f"{owner}/{child}"
+    maximum = "9" * whole + "." + "9" * scale
+    prior = maximum[:-1] + "8"
+    excess = "1" + "0" * whole
+    fraction = "0." + "0" * scale + "1"
+    tiny = "0." + "0" * (scale - 1) + "1"
+    zero = "0." + "0" * scale
+    with server(app, **options) as port:
+        (seed,) = request(port, "GET", path, 200)
+        assert english in page(port, feed)
+        assert turkish in page(port, feed, "tr")
+        form = page(port, path + "/1/edit")
+        assert "inputmode='decimal'" in form and f"value='{seed[key]}'" in form
+        parent = request(port, "GET", owner, 200)
+        before = channel_revisions(port)
+        for invalid in [
+            None,
+            True,
+            1,
+            1.25,
+            "",
+            " 1",
+            ".",
+            "2.",
+            "--1",
+            "+1",
+            "1e3",
+            "1,2",
+            "NaN",
+            "1.0.1",
+            excess,
+            "-" + excess,
+            fraction,
+            "1\u0000",
+            "1" * 1025,
+        ]:
+            request(port, "POST", path, 422, {label: "Invalid", key: invalid})
+            request(port, "PATCH", path + "/1", 422, {key: invalid, "lock_version": 0})
+        bad = {label: "Invalid <site>", key: fraction}
+        error = post_form(port, path, bad, 422, language="tr")
+        assert "Basamak sayısını" in error and f"value='{fraction}'" in error
+        assert "Invalid &lt;site&gt;" in error
+        attr = child + "_attributes"
+        request(
+            port,
+            "PATCH",
+            owner,
+            422,
+            {
+                "title" if journal else "name": "Rolled back",
+                attr: [{label: "Valid", key: "1"}, bad],
+            },
+        )
+        assert request(port, "GET", owner, 200) == parent
+        assert request(port, "GET", path, 200) == [seed]
+        assert channel_revisions(port) == before
+        made = []
+        values = [
+            maximum,
+            "-" + prior,
+            "2",
+            "-" + maximum,
+            "-0.00",
+            "-" + tiny,
+            tiny,
+            "00010.5",
+            prior,
+            "-2",
+            "2.0",
+        ]
+        for value in values:
+            made.append(request(port, "POST", path, 201, {label: "Sample", key: value}))
+        assert made[0][key] == maximum and made[4][key] == zero
+        assert made[7][key] == "10.5" + "0" * (scale - 1)
+        assert made[2][key] == made[-1][key]
+        order = [3, 1, 9, 5, 4, 6, 2, 10, 7, 8, 0]
+        for direction, positions in [
+            ("asc", order),
+            ("desc", [0, 8, 7, 2, 10, 6, 4, 5, 9, 1, 3]),
+        ]:
+            url = path + f"?q=Sample&sort={key}&direction={direction}"
+            expected = [made[i] for i in positions]
+            assert request(port, "GET", url, 200) == expected
+            assert request(port, "GET", url + "&limit=3&offset=1", 200) == expected[1:4]
+        member = path + "/" + str(made[0]["id"])
+        assert maximum in page(port, member + "/edit")
+        updated = request(
+            port, "PATCH", member, 200, {key: "-000.50", "lock_version": 0}
+        )
+        assert updated[key] == "-0.5" + "0" * (scale - 1)
+        request(port, "PATCH", member, 409, {key: maximum, "lock_version": 0})
+        post_form(
+            port,
+            member,
+            {label: "Sample", key: " -02,25 ", "_method": "patch", "lock_version": 1},
+            303,
+            member,
+        )
+        final = request(port, "GET", member, 200)
+        assert final[key] == "-2.25" + "0" * (scale - 2) and final["lock_version"] == 2
+        prefix = attr + "[2]"
+        fields = {k: v for k, v in parent.items() if k != "id"}
+        nested = {
+            **fields,
+            "_method": "patch",
+            f"{prefix}[{key}]": fraction,
+            f"{prefix}[{label}]": "Nested",
+        }
+        post_form(port, owner, nested, 422)
+        post_form(port, owner, {**nested, f"{prefix}[{key}]": "009,8"}, 303, owner)
+        (row,) = request(port, "GET", path + "?q=Nested", 200)
+        assert row[key] == "9.8" + "0" * (scale - 1)
+        request(
+            port,
+            "PATCH",
+            owner,
+            200,
+            {attr: [{"id": row["id"], key: maximum, "lock_version": 0}]},
+        )
+    with server(app, **options) as port:
+        assert request(port, "GET", member, 200) == final
+        edited = request(port, "GET", path + "/" + str(row["id"]), 200)
+        assert edited[key] == maximum and edited["lock_version"] == 1
+        for item in [final, *made[1:], edited]:
+            request(
+                port,
+                "DELETE",
+                f"{path}/{item['id']}?lock_version={item['lock_version']}",
+                204,
+            )
+        assert request(port, "GET", path, 200) == [seed]
+    print(
+        app.name,
+        "decimal precision, signed sorting, nested rollback, edit and restart passed",
+    )
+
+
 def check_zone_preferences(app, options):
     if "LEAVES_DATABASE_URL" in options:
         # The pure Blood PostgreSQL adapter does not support production sign-in.
@@ -1130,6 +1289,26 @@ def check_sqlite(app):
     db = sqlite3.connect(app / "development.sqlite3")
     try:
         db.execute("PRAGMA foreign_keys = ON")
+        for invalid in [
+            "1.23",
+            "1.2345678",
+            "01.234567",
+            "-0.000000",
+            "--2.012345",
+            "1e3.004321",
+            "a.000001",
+            "5.000000\x00junk",
+            "1234567890123456789.000000",
+        ]:
+            try:
+                db.execute(
+                    "INSERT INTO readings(elevation,site,post_id) VALUES (?,'Bad',1)",
+                    (invalid,),
+                )
+            except sqlite3.IntegrityError as error:
+                assert "CHECK" in str(error)
+            else:
+                raise AssertionError(f"Invalid decimal stored: {invalid}")
         for stamp in [
             "2023-02-29T00:00:00Z",
             "2024-03-01T24:00:00Z",
@@ -2090,6 +2269,9 @@ def check_sources(app, options):
     dated = "visits" if app.name == "journal" else "expenses"
     column = "context" if app.name == "journal" else "role"
     timed = "observations" if app.name == "journal" else "milestones"
+    decimal = "readings" if app.name == "journal" else "estimates"
+    assert f"lock_{decimal}" in task("db:rollback")
+    assert f"create_{decimal}" in task("db:rollback")
     assert f"lock_{timed}" in task("db:rollback")
     assert f"create_{timed}" in task("db:rollback")
     assert f"add_{column}_to_{join}" in task("db:rollback")
@@ -2105,11 +2287,12 @@ def check_sources(app, options):
         assert "create_contacts" in task("db:rollback")
     assert f"add_source_to_{child}" in task("db:rollback")
     task("db:verify", False)
-    count = 11 if app.name == "journal" else 10
+    count = 13 if app.name == "journal" else 12
     assert f"Applied {count} migration" in task("db:migrate")
     assert "Applied 0" in task("db:migrate")
     task("db:verify")
     with server(app, **options) as port:
+        assert request(port, "GET", f"/{decimal}", 200) == []
         assert request(port, "GET", f"/{timed}", 200) == []
         assert request(port, "GET", f"/{dated}", 200) == []
         assert request(port, "GET", base, 200) == remaining
@@ -2246,6 +2429,8 @@ def verify_mailbox(app, options, prefix, channel):
 def verify(base, databases=None):
     journal_options = databases["journal"] if databases else {}
     options = databases["board"] if databases else {}
+    check_decimals(base / "journal", journal_options)
+    check_decimals(base / "board", options)
     check_zone_preferences(base / "journal", journal_options)
     check_zone_preferences(base / "board", options)
     check_time_zones(base / "journal", journal_options)

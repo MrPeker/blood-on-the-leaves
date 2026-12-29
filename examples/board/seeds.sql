@@ -12,4 +12,5 @@ INSERT INTO members(name) VALUES ('Ece Yilmaz'), ('Lina Park');
 INSERT INTO memberships(project_id,member_id) SELECT p.id,m.id FROM projects p CROSS JOIN members m WHERE p.name='Field guide' AND m.name='Ece Yilmaz';
 INSERT INTO expenses(spent_on,amount,description,project_id) SELECT '2024-03-01',123450,'Paper and printing',id FROM projects WHERE name='Field guide';
 INSERT INTO milestones(due_at,title,project_id) SELECT '2024-03-01T02:15:30Z','Send proofs to the printer',id FROM projects WHERE name='Field guide';
+INSERT INTO estimates(activity,hours,project_id) SELECT 'Layout review','12.375',id FROM projects WHERE name='Field guide';
 COMMIT;

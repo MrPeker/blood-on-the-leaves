@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.41.0/leaves-0.41.0.zip">Leaves 0.41.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.41.0.zip
-cd leaves-0.41.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.42.0/leaves-0.42.0.zip">Leaves 0.42.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.42.0.zip
+cd leaves-0.42.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -62,6 +62,7 @@ leaves server</pre>
       <tr><td>integer</td><td>Signed 64-bit integer</td></tr><tr><td>float</td><td>Double precision number</td></tr>
       <tr><td>date</td><td>Calendar date in YYYY-MM-DD format</td></tr>
       <tr><td>datetime</td><td>UTC timestamp with whole seconds. Forms use the <a href="#time-zones">application time zone</a>.</td></tr>
+      <tr><td>decimal:8:3</td><td><a href="#decimals">Exact decimal</a> with up to five integer digits and three decimal places. JSON uses a string.</td></tr>
       <tr><td>money:USD</td><td>Exact <a href="#formats">currency amount</a> in integer cents. EUR, TRY and GBP are also available.</td></tr>
       <tr><td>boolean</td><td>JSON true or false</td></tr><tr><td>references</td><td>Foreign key to an existing model. Required by default.</td></tr>
       <tr><td>polymorphic</td><td>Reference to one of two or more models. Use <a href="#sources">:optional</a> to allow no source. Use <a href="#one-owner">:unique</a> for one record per owner.</td></tr></table>
@@ -137,7 +138,7 @@ for post in posts {
       <h1>Optional references</h1>
       <p>An idea can exist before it belongs to a project. An optional reference stores a database NULL until you assign a project. A foreign key checks every assigned ID.</p>
       <h2>Create an unassigned idea</h2>
-      <p>Use Leaves 0.41 in a new directory. Generate the parent first. This example keeps the idea when a project is deleted.</p>
+      <p>Use Leaves 0.42 in a new directory. Generate the parent first. This example keeps the idea when a project is deleted.</p>
       <pre>leaves new planning
 cd planning
 leaves g scaffold Project name:string
@@ -313,7 +314,7 @@ assert first.len() == topics.len()</pre>
       <p>Use <code>posts_for_topic(id)</code> or <code>preload_posts_for_topic(rows)</code> for the reverse direction. Results use ascending target IDs. The map omits owners with no links.</p>
       <p>Call <code>app.resource_taggings.replace_topics_for_post(1, [1, 2])?</code> to set both links. Inside an existing transaction, use <code>replace_topics_for_post_in(mut tx, 1, [1, 2])?</code>. The writer preserves unchanged links. It runs model callbacks for created and deleted links.</p>
       <h2>Store a value on a link</h2>
-      <p>One topic can be the main subject of a post and a related subject of another post. Store that context on each tagging. Stop the server in the notes project. Back up the database. Run these commands with Leaves 0.41.</p>
+      <p>One topic can be the main subject of a post and a related subject of another post. Store that context on each tagging. Stop the server in the notes project. Back up the database. Run these commands with Leaves 0.42.</p>
       <pre>leaves g join_fields Tagging post:references topic:references context:string:default=Related
 leaves db:migrate
 leaves db:verify
@@ -387,7 +388,7 @@ leaves db:migrate</pre>
       <h1>Nested writes</h1>
       <p>Save a post and its comments in one transaction. If any change fails, the database rolls back the entire request.</p>
       <h2>Enable a collection</h2>
-      <p>Start in a new directory with Leaves 0.41. Generate the parent first. The child needs a reference to the parent.</p>
+      <p>Start in a new directory with Leaves 0.42. Generate the parent first. The child needs a reference to the parent.</p>
       <pre>leaves new notebook
 cd notebook
 leaves g scaffold Post title:string body:text
@@ -472,7 +473,7 @@ curl http://127.0.0.1:3200/projects/1/brief</pre>
       <h1>Optimistic locking</h1>
       <p>Two people open the same invoice. The first person saves a change. The second person still sees the old invoice. Optimistic locking checks the version at save time. It keeps the first change and gives the second person a chance to review it.</p>
       <h2>Try two edits</h2>
-      <p>Use Leaves 0.41 in a new directory. Put <code>--lock</code> last.</p>
+      <p>Use Leaves 0.42 in a new directory. Put <code>--lock</code> last.</p>
       <pre>leaves new billing
 cd billing
 leaves g scaffold Invoice number:integer --lock
@@ -1082,7 +1083,7 @@ leaves server</pre>
       <h1>Dates and currency</h1>
       <p>A visit has a calendar date and a cost. An expense has a date and an amount. Change your browser language to change the display. The saved date, amount and currency stay the same.</p>
       <h2>Save an expense</h2>
-      <p>Start in a new directory with Leaves 0.41. Generate an expense form with a US dollar amount.</p>
+      <p>Start in a new directory with Leaves 0.42. Generate an expense form with a US dollar amount.</p>
       <pre>leaves new ledger
 cd ledger
 leaves g scaffold Expense spent_on:date amount:money:USD description:string
@@ -1095,6 +1096,7 @@ leaves server</pre>
       <table><tr><th>Field</th><th>Form</th><th>JSON</th></tr>
       <tr><td>date</td><td>Calendar date</td><td><code>"2024-02-29"</code></td></tr>
       <tr><td>datetime</td><td><a href="#time-zones">Local date and time</a></td><td><code>"2024-02-29T21:30:00Z"</code></td></tr>
+      <tr><td>decimal:8:3</td><td><a href="#decimals">Exact decimal</a> with up to five integer digits and three decimal places. JSON uses a string.</td></tr>
       <tr><td>money:USD</td><td>1234.50</td><td>123450</td></tr>
       <tr><td>money:TRY</td><td>1234,50</td><td>123450</td></tr>
       <tr><td>Refund</td><td>-0.01</td><td>-1</td></tr></table>
@@ -1112,11 +1114,48 @@ let amount = html.escape_text(locale.currency(row.amount, .USD))</pre>
       <p>In <a href="#examples">Journal</a>, edit a post and select <strong>Add visit</strong>. In Board, edit a project and select <strong>Add expense</strong>. The <a href="#nested">nested form</a> saves the group in one transaction. If any date or amount fails validation, the entire request rolls back.</p>
       <p>From JSON, send <code>visits_attributes</code> on a post or <code>expenses_attributes</code> on a project. Use integer minor units in each child. To change an existing item, open its dated link and select <strong>Edit</strong>.</p>
     </article>
+    <article id="decimals">
+      <h1>Exact decimals</h1>
+      <p>A survey can record an elevation to six decimal places. A project can estimate work to three decimal places. Use a decimal field to keep every digit when you save, edit and sort the values.</p>
+      <h2>Choose a precision and scale</h2>
+      <p>Use <code>decimal:precision:scale</code>. Precision sets the total number of digits. Scale sets the number of digits after the decimal point. Choose a precision from 1 to 1,000. Scale can be zero through the precision.</p>
+      <table><tr><th>Declaration</th><th>Range</th><th>Example JSON value</th></tr>
+        <tr><td>decimal:5:0</td><td>−99999 to 99999</td><td><code>"36"</code></td></tr>
+        <tr><td>decimal:3:3</td><td>−0.999 to 0.999</td><td><code>"0.125"</code></td></tr>
+        <tr><td>decimal:8:3</td><td>−99999.999 to 99999.999</td><td><code>"12.375"</code></td></tr>
+      </table>
+      <h2>Record a reading</h2>
+      <p>Start in a new directory. Generate a reading with a site name and elevation in metres.</p>
+      <pre>leaves new survey
+cd survey
+leaves g scaffold Reading site:string elevation:decimal:24:6 --lock
+leaves db:migrate
+leaves server</pre>
+      <p>Open <code>/readings/new</code>. Enter a site name and <code>1245.0075</code> or <code>1245,0075</code>. Omit thousands separators. Save the form. An English page shows <code>1,245.007500</code>. A Turkish page shows <code>1.245,007500</code>.</p>
+      <h2>Send a decimal in JSON</h2>
+      <p>Send a string with a period as the decimal point. Keep the quotation marks. Use a leading minus sign for a negative number.</p>
+      <pre>curl -i -H 'Content-Type: application/json' \
+  -d '{"site":"Low bank","elevation":"-0.0825"}' \
+  http://127.0.0.1:3000/readings
+curl 'http://127.0.0.1:3000/readings?sort=elevation&amp;direction=asc'</pre>
+      <p>The server returns <code>"-0.082500"</code>. It removes leading zeros, adds missing fractional zeros and stores negative zero as zero. A unique field treats <code>"2.50"</code> and <code>"02.5"</code> as the same value.</p>
+      <p>An unquoted number, exponent, missing integer part, excess digits or out-of-range value returns HTTP 422. The server rejects excess fractional digits even when they are zeros. A failed <a href="#nested">nested write</a> cancels the parent edit. Include the current <a href="#locking">lock version</a> for an update or deletion.</p>
+      <h2>Query and display values</h2>
+      <pre>let matches = app.resource_readings.where("elevation", sql.text("1245.0075"))?
+let lowest = app.resource_readings.scope().order("elevation")?.page(5)?.load()?
+for row in lowest {
+    let height = html.escape_text(locale.decimal(row.elevation))
+    body.push("&lt;p&gt;$height m&lt;/p&gt;")
+}</pre>
+      <p>Use <code>sql.text</code> for equality filters. Generated queries sort by numeric value before pagination. The model uses a Blood string. SQLite and PostgreSQL store fixed-scale text with a database constraint. Raw text ordering and floating-point calculations can give incorrect results. Use exact decimal arithmetic for calculations. This field supplies storage, validation, formatting and queries.</p>
+      <h2>Try the examples</h2>
+      <p>In <a href="#examples">Journal</a>, select <strong>Add a reading</strong> on a post. In Board, select <strong>Add an estimate</strong> on a project. The parent forms also accept these records. Use <a href="#formats">currency fields</a> for the existing two-place amount format.</p>
+    </article>
     <article id="time-zones">
       <h1>Time zones</h1>
       <p>Use <code>datetime</code> to record an instant, such as a deadline. Forms show the time in the application zone. JSON and the database use Coordinated Universal Time (UTC). Use <a href="#formats">date</a> for a calendar day that stays the same in every zone.</p>
       <h2>Set the application time zone</h2>
-      <p>Install the host time zone data for named zones. For example, use the <code>tzdata</code> package on Linux. Start in a new directory with Leaves 0.41.</p>
+      <p>Install the host time zone data for named zones. For example, use the <code>tzdata</code> package on Linux. Start in a new directory with Leaves 0.42.</p>
       <pre>leaves new agenda
 cd agenda
 leaves g scaffold Event starts_at:datetime title:string --lock
@@ -1140,6 +1179,7 @@ curl http://127.0.0.1:3000/events</pre>
 let text = html.escape_text(stamp)
 let instant = zone.to_utc("2024-11-03T01:30", "later")</pre>
       <p>Use <code>.Short</code>, <code>.Long</code> or <code>.Default</code> for a local date and time with its offset. Use <code>.Iso</code> to keep the UTC string. For local input, <code>to_utc</code> returns <code>.None</code> for a skipped time or invalid input. For a repeated time, supply <code>"earlier"</code> or <code>"later"</code>.</p>
+      <p>Use <strong>Add a reading</strong> in Journal or <strong>Add an estimate</strong> in Board to record <a href="#decimals">exact decimals</a>.</p>
       <p>Try <strong>Log an observation</strong> in Journal or <strong>Add milestone</strong> in Board. Both <a href="#examples">examples</a> show the saved time under the parent record. Edit the parent to add another record in the same transaction.</p>
     </article>
     <article id="personal-zones">
@@ -1366,6 +1406,7 @@ X-Leaves-Envelope-To: tasks+1@inbox.example.invalid</pre>
       <p>Compare the <a href="#hosts">review hosts</a>. Open <a href="http://localhost:3100/review">comments</a> or <a href="http://localhost:3200/review">tasks</a>. Change the host to <code>desk.localhost</code> to edit the same records.</p>
       <p>Open the same visit or expense in two tabs to try <a href="#locking">optimistic locking</a>. When you update an existing item in JSON, include its <code>lock_version</code>.</p>
       <p>Use separate reader and editor accounts to compare <a href="#personal-zones">personal time zones</a>.</p>
+      <p>Use <strong>Add a reading</strong> in Journal or <strong>Add an estimate</strong> in Board to record <a href="#decimals">exact decimals</a>.</p>
       <p>Try <strong>Log an observation</strong> or <strong>Add milestone</strong> with a named <a href="#time-zones">time zone</a>. The JSON fields are <code>observed_at</code> and <code>due_at</code>.</p>
       <p>Use <strong>Log a visit</strong> on a post or <strong>Add expense</strong> on a project. See <a href="#formats">Dates and currency</a> for form and JSON examples.</p>
       <p>Install the CLI from <a href="#start">Getting started</a>. Each example has its own database. Load the seed data once.</p>
@@ -1728,6 +1769,8 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.42.0</h2>
+      <p>Generate <a href="#decimals">exact decimal fields</a> with a precision and scale. Journal adds elevation readings. Board adds work estimates. Update the model, form, translation and nested write helpers together. Each example adds two migrations. Back up each database. Run <code>leaves db:migrate</code> and <code>leaves db:verify</code>. Keep existing records and skip the seed script.</p>
       <h2>0.41.0</h2>
       <p>Offer <a href="#personal-zones">personal time zones</a> to readers and editors. Journal and Board display local times for each account. Generated forms reject a change of zone between opening and saving. Update the server, gateway, layout, translations, browser script and generated forms together. Rebuild assets. Run migrations and database verification on each primary.</p>
       <h2>0.40.0</h2>

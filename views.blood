@@ -77,6 +77,9 @@ pub fn control(key: str, kind: str, pairs: [(str, str)], prefix: str = "", local
         select.push("</select></label>")
         return select
     }
+    if kind.starts_with("decimal:") {
+        return "<label>$label<input required inputmode='decimal' name='$name' value='$value' aria-describedby='hint-$name'><small id='hint-$name'>${decimal_hint(locale, kind)}</small></label>"
+    }
     if kind.starts_with("money:") {
         let unit = html.escape_text(kind[6..kind.len()].clone())
         return "<label>$label ($unit)<input required inputmode='decimal' name='$name' value='$value' aria-describedby='hint-$name'><small id='hint-$name'>${locale.text("hint.money")}</small></label>"
