@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.39.0/leaves-0.39.0.zip">Leaves 0.39.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.39.0.zip
-cd leaves-0.39.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.40.0/leaves-0.40.0.zip">Leaves 0.40.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.40.0.zip
+cd leaves-0.40.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -61,6 +61,7 @@ leaves server</pre>
       <tr><td>rich_text</td><td>Text with **bold**, inline code between backticks and line breaks. The detail page escapes HTML. JSON stores the original text.</td></tr>
       <tr><td>integer</td><td>Signed 64-bit integer</td></tr><tr><td>float</td><td>Double precision number</td></tr>
       <tr><td>date</td><td>Calendar date in YYYY-MM-DD format</td></tr>
+      <tr><td>datetime</td><td>UTC timestamp with whole seconds. Forms use the <a href="#time-zones">application time zone</a>.</td></tr>
       <tr><td>money:USD</td><td>Exact <a href="#formats">currency amount</a> in integer cents. EUR, TRY and GBP are also available.</td></tr>
       <tr><td>boolean</td><td>JSON true or false</td></tr><tr><td>references</td><td>Foreign key to an existing model. Required by default.</td></tr>
       <tr><td>polymorphic</td><td>Reference to one of two or more models. Use <a href="#sources">:optional</a> to allow no source. Use <a href="#one-owner">:unique</a> for one record per owner.</td></tr></table>
@@ -136,7 +137,7 @@ for post in posts {
       <h1>Optional references</h1>
       <p>An idea can exist before it belongs to a project. An optional reference stores a database NULL until you assign a project. A foreign key checks every assigned ID.</p>
       <h2>Create an unassigned idea</h2>
-      <p>Use Leaves 0.39 in a new directory. Generate the parent first. This example keeps the idea when a project is deleted.</p>
+      <p>Use Leaves 0.40 in a new directory. Generate the parent first. This example keeps the idea when a project is deleted.</p>
       <pre>leaves new planning
 cd planning
 leaves g scaffold Project name:string
@@ -312,7 +313,7 @@ assert first.len() == topics.len()</pre>
       <p>Use <code>posts_for_topic(id)</code> or <code>preload_posts_for_topic(rows)</code> for the reverse direction. Results use ascending target IDs. The map omits owners with no links.</p>
       <p>Call <code>app.resource_taggings.replace_topics_for_post(1, [1, 2])?</code> to set both links. Inside an existing transaction, use <code>replace_topics_for_post_in(mut tx, 1, [1, 2])?</code>. The writer preserves unchanged links. It runs model callbacks for created and deleted links.</p>
       <h2>Store a value on a link</h2>
-      <p>One topic can be the main subject of a post and a related subject of another post. Store that context on each tagging. Stop the server in the notes project. Back up the database. Run these commands with Leaves 0.39.</p>
+      <p>One topic can be the main subject of a post and a related subject of another post. Store that context on each tagging. Stop the server in the notes project. Back up the database. Run these commands with Leaves 0.40.</p>
       <pre>leaves g join_fields Tagging post:references topic:references context:string:default=Related
 leaves db:migrate
 leaves db:verify
@@ -386,7 +387,7 @@ leaves db:migrate</pre>
       <h1>Nested writes</h1>
       <p>Save a post and its comments in one transaction. If any change fails, the database rolls back the entire request.</p>
       <h2>Enable a collection</h2>
-      <p>Start in a new directory with Leaves 0.39. Generate the parent first. The child needs a reference to the parent.</p>
+      <p>Start in a new directory with Leaves 0.40. Generate the parent first. The child needs a reference to the parent.</p>
       <pre>leaves new notebook
 cd notebook
 leaves g scaffold Post title:string body:text
@@ -471,7 +472,7 @@ curl http://127.0.0.1:3200/projects/1/brief</pre>
       <h1>Optimistic locking</h1>
       <p>Two people open the same invoice. The first person saves a change. The second person still sees the old invoice. Optimistic locking checks the version at save time. It keeps the first change and gives the second person a chance to review it.</p>
       <h2>Try two edits</h2>
-      <p>Use Leaves 0.39 in a new directory. Put <code>--lock</code> last.</p>
+      <p>Use Leaves 0.40 in a new directory. Put <code>--lock</code> last.</p>
       <pre>leaves new billing
 cd billing
 leaves g scaffold Invoice number:integer --lock
@@ -1063,7 +1064,7 @@ leaves server</pre>
     }
 }</pre>
       <p>Replace <code>index</code> in <code>app/controllers/about_page.blood</code>. Visit <code>/about</code> in each language.</p>
-      <pre>pub fn index(locale: app.Locale) -&gt; http.Response {
+      <pre>pub fn index(locale: app.Locale, _zone: app.Zone) -&gt; http.Response {
     let title = locale.t("about.title", [("name", "Leaves")])
     app.layout(200, title, "&lt;h1&gt;${html.escape_text(title)}&lt;/h1&gt;", locale)
 }</pre>
@@ -1075,13 +1076,13 @@ leaves server</pre>
       <h2>Live updates and sign-in</h2>
       <p>The browser uses the page language for form feedback and session controls. For a live notice, send <code>notice</code> and an optional <code>notice_tr</code> in the same event. Each subscriber sees the matching text. The browser displays the default notice when a translation is missing.</p>
       <p>The HTTPS gateway selects English or Turkish for sign-in before the application receives the request. Its messages are separate from the application dictionary. Set your browser language before signing in. Reload open pages after a language change.</p>
-      <p>See <a href="#formats">Dates and currency</a> for calendar dates and amounts. Time zones and translations of saved content need application code.</p>
+      <p>See <a href="#formats">Dates and currency</a> for calendar dates and amounts. Choose a <a href="#time-zones">time zone</a> separately. Your application supplies translations of saved content.</p>
     </article>
     <article id="formats">
       <h1>Dates and currency</h1>
       <p>A visit has a calendar date and a cost. An expense has a date and an amount. Change your browser language to change the display. The saved date, amount and currency stay the same.</p>
       <h2>Save an expense</h2>
-      <p>Start in a new directory with Leaves 0.39. Generate an expense form with a US dollar amount.</p>
+      <p>Start in a new directory with Leaves 0.40. Generate an expense form with a US dollar amount.</p>
       <pre>leaves new ledger
 cd ledger
 leaves g scaffold Expense spent_on:date amount:money:USD description:string
@@ -1093,6 +1094,7 @@ leaves server</pre>
       <p>Use the record URL in the <code>Location</code> response header. Request it with <code>Accept: text/html</code> and <code>Accept-Language: tr</code> to check the Turkish version. Omit the HTML header to read JSON.</p>
       <table><tr><th>Field</th><th>Form</th><th>JSON</th></tr>
       <tr><td>date</td><td>Calendar date</td><td><code>"2024-02-29"</code></td></tr>
+      <tr><td>datetime</td><td><a href="#time-zones">Local date and time</a></td><td><code>"2024-02-29T21:30:00Z"</code></td></tr>
       <tr><td>money:USD</td><td>1234.50</td><td>123450</td></tr>
       <tr><td>money:TRY</td><td>1234,50</td><td>123450</td></tr>
       <tr><td>Refund</td><td>-0.01</td><td>-1</td></tr></table>
@@ -1109,6 +1111,36 @@ let amount = html.escape_text(locale.currency(row.amount, .USD))</pre>
       <h2>Save a parent and its records</h2>
       <p>In <a href="#examples">Journal</a>, edit a post and select <strong>Add visit</strong>. In Board, edit a project and select <strong>Add expense</strong>. The <a href="#nested">nested form</a> saves the group in one transaction. If any date or amount fails validation, the entire request rolls back.</p>
       <p>From JSON, send <code>visits_attributes</code> on a post or <code>expenses_attributes</code> on a project. Use integer minor units in each child. To change an existing item, open its dated link and select <strong>Edit</strong>.</p>
+    </article>
+    <article id="time-zones">
+      <h1>Time zones</h1>
+      <p>Use <code>datetime</code> to record an instant, such as a deadline. Forms show the time in the application zone. JSON and the database use Coordinated Universal Time (UTC). Use <a href="#formats">date</a> for a calendar day that stays the same in every zone.</p>
+      <h2>Set the application time zone</h2>
+      <p>Install the host time zone data for named zones. For example, use the <code>tzdata</code> package on Linux. Start in a new directory with Leaves 0.40.</p>
+      <pre>leaves new agenda
+cd agenda
+leaves g scaffold Event starts_at:datetime title:string --lock
+leaves db:migrate
+LEAVES_TIME_ZONE=America/New_York leaves server</pre>
+      <p>Open <a href="http://127.0.0.1:3000/events/new">the event form</a>. The label shows the zone. Enter March 1, 2024 at 09:30. Add a title and save. The record shows 09:30:00 UTC-05:00.</p>
+      <p>The server loads <code>LEAVES_TIME_ZONE</code> at startup. An unknown zone stops startup. Omit the variable to use UTC. Restart after a zone change or a time zone data update. The browser language changes the date format. All users share the same application zone.</p>
+      <h2>Check a clock change</h2>
+      <p>In New York, daylight saving time started on March 10, 2024. The clock skipped 02:30. The server returns HTTP 422 for that time. Enter 03:30 and save again.</p>
+      <p>On November 3, 2024, 01:30 occurred twice. Enter that time and save. Choose <strong>First</strong> for 05:30 UTC or <strong>Second</strong> for 06:30 UTC. Save again. The edit form remembers your choice. A nested form also keeps the other fields if you need to choose an occurrence.</p>
+      <h2>Write and read JSON</h2>
+      <p>Use <code>YYYY-MM-DDTHH:MM:SSZ</code> with a capital T and Z. Send whole seconds. The API rejects missing zones, numeric offsets, fractional seconds and invalid dates. In a second terminal, create another event.</p>
+      <pre>curl -i -H 'Content-Type: application/json' \
+  -d '{"starts_at":"2024-11-03T06:30:00Z","title":"Open the gates"}' \
+  http://127.0.0.1:3000/events
+curl http://127.0.0.1:3000/events</pre>
+      <p>The JSON timestamp stays the same after a restart in another zone. Use the current <a href="#locking">lock version</a> for updates and deletes. Both UTC and local values must fit years 0001 through 9999. If conversion goes outside this range, display uses the original UTC value.</p>
+      <h2>Use the zone in a page</h2>
+      <p>The generated page function receives <code>locale: app.Locale</code> and <code>_zone: app.Zone</code>. Rename the second argument to <code>zone</code> to use it.</p>
+      <pre>let stamp = zone.datetime("2024-11-03T06:30:00Z", locale, .Long)
+let text = html.escape_text(stamp)
+let instant = zone.to_utc("2024-11-03T01:30", "later")</pre>
+      <p>Use <code>.Short</code>, <code>.Long</code> or <code>.Default</code> for a local date and time with its offset. Use <code>.Iso</code> to keep the UTC string. For local input, <code>to_utc</code> returns <code>.None</code> for a skipped time or invalid input. For a repeated time, supply <code>"earlier"</code> or <code>"later"</code>.</p>
+      <p>Try <strong>Log an observation</strong> in Journal or <strong>Add milestone</strong> in Board. Both <a href="#examples">examples</a> show the saved time under the parent record. Edit the parent to add another record in the same transaction.</p>
     </article>
     <article id="assets">
       <h1>Assets</h1>
@@ -1301,6 +1333,7 @@ X-Leaves-Envelope-To: tasks+1@inbox.example.invalid</pre>
       <p>With the native database builds, open the feed or board and check which server handled the request. See <a href="#replicas">Read replicas</a>.</p>
       <p>Compare the <a href="#hosts">review hosts</a>. Open <a href="http://localhost:3100/review">comments</a> or <a href="http://localhost:3200/review">tasks</a>. Change the host to <code>desk.localhost</code> to edit the same records.</p>
       <p>Open the same visit or expense in two tabs to try <a href="#locking">optimistic locking</a>. When you update an existing item in JSON, include its <code>lock_version</code>.</p>
+      <p>Try <strong>Log an observation</strong> or <strong>Add milestone</strong> with a named <a href="#time-zones">time zone</a>. The JSON fields are <code>observed_at</code> and <code>due_at</code>.</p>
       <p>Use <strong>Log a visit</strong> on a post or <strong>Add expense</strong> on a project. See <a href="#formats">Dates and currency</a> for form and JSON examples.</p>
       <p>Install the CLI from <a href="#start">Getting started</a>. Each example has its own database. Load the seed data once.</p>
       <p>Set Turkish as the first browser language. Look for <strong>Yazı yaz</strong> on the journal page and <strong>Proje panosu</strong> on the board. See <a href="#localization">Languages and translations</a>.</p>
@@ -1662,6 +1695,8 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.40.0</h2>
+      <p>Save UTC timestamps and use the <a href="#time-zones">application time zone</a> in forms and pages. Generate a fresh application. Update the package lock, server, routing, page signatures, forms, translations and test providers together. Journal adds observations. Board adds milestones. Each example adds two migrations. Back up existing databases. Run <code>leaves db:migrate</code> and <code>leaves db:verify</code> before startup. Skip the seed script when you upgrade.</p>
       <h2>0.39.0</h2>
       <p>Use <a href="#clusters">independent PostgreSQL clusters</a> with separate logins, certificates and optional read replicas. The native adapter checks the system identifier on each new connection. Update the native adapter, server, shard configuration and launcher together. Both examples keep the 0.38 schema.</p>
       <h2>0.38.0</h2>

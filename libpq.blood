@@ -531,7 +531,7 @@ test "PostgreSQL placeholders preserve literals and comments" {
 "###
 
 priv const LIBPQ: str = r###"        if action == "about" {
-            std.sys.Stdio.write_out("Leaves 0.39.0\nEnvironment: $env\nDatabase: PostgreSQL (libpq)\n")?
+            std.sys.Stdio.write_out("Leaves 0.40.0\nEnvironment: $env\nDatabase: PostgreSQL (libpq)\n")?
             return
         }
         let shards = configured_shards(action == "server")?
@@ -571,7 +571,7 @@ priv const LIBPQ: str = r###"        if action == "about" {
                 port = prepare_pool(connections, action, production, check_replica, replicas)?
             }
             if port is .Some(number) {
-                provide { DatabaseWorker(pools, shards, auth, dev, readers) } {
+                provide { DatabaseWorker(pools, shards, auth, dev, readers, zone) } {
                     serve(number, capacity)?
                 }
             }
@@ -762,7 +762,7 @@ priv fn replica_get(mut req: http.Request, auth: str, entries: Vec<Endpoint>) ->
     false
 }
 
-priv layer DatabaseWorker(pools: Vec<ConnectionPool>, shards: Vec<Shard>, auth: str, dev: str, readers: Vec<bool>): http.WorkerHandler needs { Pq, std.sys.Random } {
+priv layer DatabaseWorker(pools: Vec<ConnectionPool>, shards: Vec<Shard>, auth: str, dev: str, readers: Vec<bool>, zone: Zone): http.WorkerHandler needs { Pq, std.sys.Random } {
     let entries: Vec<Endpoint> = endpoints()
 
     fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
@@ -781,7 +781,7 @@ priv layer DatabaseWorker(pools: Vec<ConnectionPool>, shards: Vec<Shard>, auth: 
             if readers[index] && replica_get(mut req, auth, entries) {
                 let source: i32 = 0
                 let selected = Pq.read(connections, db, false, mut source) ?? return http.Outcome.Reply(http.Response.status_json(503))
-                let result = provide { NativePg(selected) } { respond(mut req, auth, dev, entries) }
+                let result = provide { NativePg(selected) } { respond(mut req, auth, dev, entries, zone) }
                 if auth.starts_with("Gateway ") && req.header("X-Leaves-Measure") == .Some("1") {
                     let role = match source { 0 => "replica", 1 => "lag", _ => "unavailable" }
                     return http.Outcome.Reply(result.with_header("X-Leaves-Read-Source", role))
@@ -789,7 +789,7 @@ priv layer DatabaseWorker(pools: Vec<ConnectionPool>, shards: Vec<Shard>, auth: 
                 return http.Outcome.Reply(move result)
             }
             provide { NativePg(db) } {
-                return http.Outcome.Reply(respond(mut req, auth, dev, entries))
+                return http.Outcome.Reply(respond(mut req, auth, dev, entries, zone))
             }
         }
         http.Outcome.Reply(http.Response.status_json(503))

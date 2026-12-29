@@ -1,6 +1,6 @@
 namespace leaves
 
-priv const USAGE: str = r#"Blood on the Leaves 0.39.0
+priv const USAGE: str = r#"Blood on the Leaves 0.40.0
   leaves new DIRECTORY [--database=postgresql|libpq]
   leaves generate scaffold Post title:string body:text published:boolean
   leaves generate scaffold Invoice amount:money:USD --lock
@@ -43,7 +43,7 @@ priv const USAGE: str = r#"Blood on the Leaves 0.39.0
   leaves dbconsole | assets:precompile | assets:clean | assets:clobber
   leaves db:replica:check (libpq)
   leaves db:verify | db:migrate | db:rollback | db:migrate:status | db:seed | db:schema:dump
-Types: string, text, rich_text, integer, boolean, float, date, money:USD, references, polymorphic:Post,Comment.
+Types: string, text, rich_text, integer, boolean, float, date, datetime, money:USD, references, polymorphic:Post,Comment.
 Money units: USD, EUR, GBP, TRY. Use integer minor units in JSON.
 Append :unique to a scalar or a reference for uniqueness.
 On polymorphic links, :unique applies to each pair of type and ID.
@@ -82,6 +82,7 @@ priv fn create(dir: str, adapter: str) needs { std.sys.Fs, std.sys.Stdio } fails
     std.sys.write_text("$dir/app/views/layout.blood", LAYOUT)?
     std.sys.write_text("$dir/app/i18n.blood", I18N)?
     std.sys.write_text("$dir/app/formats.blood", FORMATS)?
+    std.sys.write_text("$dir/app/zones.blood", ZONES)?
     std.sys.write_text("$dir/app/locking.blood", LOCKING)?
     std.sys.write_text("$dir/config/locales.blood", LOCALE_CONFIG)?
     std.sys.write_text("$dir/config/translations.blood", TRANSLATIONS)?
@@ -110,7 +111,7 @@ priv fn create(dir: str, adapter: str) needs { std.sys.Fs, std.sys.Stdio } fails
     std.sys.write_text("$dir/config/custom.blood", CUSTOM)?
     std.sys.write_text("$dir/db/database.blood", DATABASE)?
     std.sys.write_text("$dir/db/seeds.sql", "-- Insert seed records here. Run leaves db:seed to apply them.\n")?
-    std.sys.write_text("$dir/config/routes.blood", callback_registry(routes([], [], [], []), [], true))?
+    std.sys.write_text("$dir/config/routes.blood", callback_registry(routes([], [], [], [], true, true), [], true))?
     let ignore_pg = if native { ".pgpass\n*.pgpass\n*.dump\n" } else { "" }
     std.sys.write_text("$dir/.gitignore", ".blood/\n/app-server\n/public/assets/\n/tmp/\n.env\n/secrets/\n/backups/\n*.pem\n*.key\n*.eml\n*.sqlite3\n*.sqlite3-*\n$ignore_pg")?
 }
@@ -159,7 +160,7 @@ priv fn execute(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
     }
     let action = args[0]
     if action == "--version" || action == "-v" {
-        std.sys.Stdio.write_out("Leaves 0.39.0\n")?
+        std.sys.Stdio.write_out("Leaves 0.40.0\n")?
         return 0
     }
     if action == "new" && (args.len() == 2 || args.len() == 3) {

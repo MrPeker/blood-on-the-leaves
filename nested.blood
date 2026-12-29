@@ -402,6 +402,7 @@ priv fn form_rows(rel: Relation, pairs: [(str, str)]) -> Vec<FormRow> fails { ht
         let known = key == "_new" || (rel.single && (key == "id" || (rel.destroy && key == "_destroy") || (rel.replace && key == "_replace")))
         if rel.versioned && key == "lock_version" { known = true }
         for field in rel.fields {
+            if field.1 == "datetime" && key == "_fold_${field.0}" { known = true }
             if field.0 == key && key != rel.owner && key != rel.type_key { known = true }
         }
         if !known { fail reject(422) }
@@ -417,7 +418,7 @@ priv fn form_rows(rel: Relation, pairs: [(str, str)]) -> Vec<FormRow> fails { ht
     rows
 }
 
-pub fn form_collections(parent: str, pairs: [(str, str)]) -> Vec<Collection> fails { http.Answered } {
+pub fn form_collections(parent: str, pairs: [(str, str)], zone: Zone = Zone {}) -> Vec<Collection> fails { http.Answered } {
     let forms = relations(parent)
     for pair in pairs {
         if !pair.0.contains("_attributes[") && !pair.0.contains("_ids[") { continue }
@@ -476,6 +477,7 @@ pub fn form_collections(parent: str, pairs: [(str, str)]) -> Vec<Collection> fai
                     "integer" | "references" => std.json.encode(read_i64(row.pairs, key)?),
                     "optional_reference" => std.json.encode(read_optional_reference(row.pairs, key)?),
                     "float" => std.json.encode(read_f64(row.pairs, key)?),
+                    "datetime" => std.json.encode(read_datetime(row.pairs, key, zone)?),
                     "date" => std.json.encode(read_date(row.pairs, key)?),
                     _ => if field.1.starts_with("money:") {
                         std.json.encode(read_money(row.pairs, key)?)
@@ -493,7 +495,7 @@ pub fn form_collections(parent: str, pairs: [(str, str)]) -> Vec<Collection> fai
     groups
 }
 
-priv fn child_fields(rel: Relation, index: str, pairs: [(str, str)], locale: Locale) -> str {
+priv fn child_fields(rel: Relation, index: str, pairs: [(str, str)], locale: Locale, zone: Zone) -> str {
     let prefix = if rel.single { rel.name.clone() } else { "${rel.name}[$index]" }
     let label: Vec<(str, str)> = [("name", locale.model(rel.label))]
     let id = http.Form.get_cloned(pairs, "id") ?? ""
@@ -505,7 +507,7 @@ priv fn child_fields(rel: Relation, index: str, pairs: [(str, str)], locale: Loc
         if rel.versioned { out.push(version_input(pairs, prefix)) }
     }
     for field in rel.fields {
-        if field.0 != rel.owner && field.0 != rel.type_key { out.push(control(field.0, field.1, pairs, prefix, locale)) }
+        if field.0 != rel.owner && field.0 != rel.type_key { out.push(control(field.0, field.1, pairs, prefix, locale, zone)) }
     }
     if id.is_empty() {
         out.push("<button type='button' class='danger' data-remove>${locale.text("nested.remove")}</button>")
@@ -521,15 +523,15 @@ priv fn child_fields(rel: Relation, index: str, pairs: [(str, str)], locale: Loc
     out
 }
 
-pub fn nested_forms(parent: str, pairs: [(str, str)], locale: Locale = DEFAULT_LOCALE) -> str {
+pub fn nested_forms(parent: str, pairs: [(str, str)], locale: Locale = DEFAULT_LOCALE, zone: Zone = Zone {}) -> str {
     let out = ""
     for rel in relations(parent) {
         if rel.ids { continue }
         out.push(if rel.single { "<div data-collection data-single>" } else { "<div data-collection>" })
         for row in form_rows(rel, pairs) ?? [] {
-            out.push(child_fields(rel, row.index, row.pairs, locale))
+            out.push(child_fields(rel, row.index, row.pairs, locale, zone))
         }
-        out.push("<template>${child_fields(rel, "__index__", [], locale)}</template>")
+        out.push("<template>${child_fields(rel, "__index__", [], locale, zone)}</template>")
         out.push("<button type='button' data-add hidden>${locale.text("nested.add", [("name", locale.model(rel.label))])}</button></div>")
     }
     out

@@ -1,6 +1,6 @@
 # Field journal
 
-An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.39 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
+An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.40 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
 Run these commands from this directory. Seed a new database once.
 
@@ -41,6 +41,26 @@ curl -i -H 'Host: desk.localhost:3000' http://127.0.0.1:3000/review/posts/1/comm
 ```
 
 The [host rules](https://leaves.mrpeker.com/docs#hosts) in `config/resources.blood` and `config/custom.blood` apply to these paths. Other routes remain available. Keep role checks in place. Each HTTPS gateway accepts one configured origin.
+
+## Record a local observation
+
+Stop the server. Start it again with a [time zone](https://leaves.mrpeker.com/docs#time-zones) installed on the host.
+
+```sh
+LEAVES_TIME_ZONE=America/New_York leaves server
+```
+
+Select **Log an observation** under a post. Enter November 3, 2024 at 01:30. Save the form. This time occurs twice. Choose **Second** and save again. The link shows `01:30:00 UTC-05:00`. Restart in UTC to see `06:30:00 UTC+00:00`.
+
+Use UTC with whole seconds in JSON. For example, send this request to a new development database.
+
+```sh
+curl -i -H 'Content-Type: application/json' \
+  -d '{"observed_at":"2024-11-03T06:30:00Z","description":"Ice on the path"}' \
+  http://127.0.0.1:3000/posts/1/observations
+```
+
+You can also add records from the post form. For JSON, use `observations_attributes` on the post. Include the current `lock_version` when you update an existing record.
 
 ## Log a visit
 
@@ -420,7 +440,7 @@ To send a notice to everyone on the feed, run this command with the same databas
 
 A notice appears as plain text. It does not reload the page. New subscribers receive future messages only. The database retains up to 256 messages across all channels. Keep sensitive data out of messages and shell arguments. See [live updates](https://leaves.mrpeker.com/docs#access).
 
-Back up the database. Update the application, launcher and gateway together to 0.39. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
+Back up the database. Update the application, launcher and gateway together to 0.40. Keep existing migrations. Version 0.40 adds two migrations for $observations`. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
 
 Open `/read` over HTTPS. Run `./app-server broadcast JournalChannel` in the same database environment to refresh connected pages. Run `./app-server broadcast ReviewChannel` to notify subscribers to the editor-only channel. The feed does not subscribe to that channel.
 

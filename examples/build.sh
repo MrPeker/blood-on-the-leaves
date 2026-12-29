@@ -58,7 +58,10 @@ case "$1" in
     leaves g nested Post Visit --allow-destroy
     leaves g join_fields Tagging post:references topic:references context:string:default=Related
     leaves g through Topic Tagging Post Comment
-    leaves g channel JournalChannel Post Location Masthead Label Clipping Credit Topic Tagging Visit
+    leaves g scaffold Observation observed_at:datetime description:string post:references --lock
+    leaves g routes Post Observation
+    leaves g nested Post Observation --allow-destroy
+    leaves g channel JournalChannel Post Location Masthead Label Clipping Credit Topic Tagging Visit Observation
     leaves g channel CommentsChannel Comment --record
     cp "$src/actions.in" app/channels/comments_channel.blood
     leaves g action CommentsChannel reply post_id body
@@ -110,7 +113,10 @@ case "$1" in
     leaves g nested Project Expense --allow-destroy
     leaves g join_fields Membership project:references member:references role:string:default=Contributor
     leaves g through Member Membership Project Task
-    leaves g channel BoardChannel Project Brief Note Idea Contact Member Membership Expense
+    leaves g scaffold Milestone due_at:datetime title:string project:references --lock
+    leaves g routes Project Milestone
+    leaves g nested Project Milestone --allow-destroy
+    leaves g channel BoardChannel Project Brief Note Idea Contact Member Membership Expense Milestone
     leaves g channel TasksChannel Task --record
     cp "$src/actions.in" app/channels/tasks_channel.blood
     leaves g action TasksChannel move_task task_id done
@@ -172,7 +178,7 @@ handler = Path(f"app/controllers/{optional}_controller.blood")
 source = view.read_text()
 actions = handler.read_text()
 editor = "priv fn editor(id: i64, pairs: [(str, str)], message: str, links: app.Links) -> http.Response needs { sql.Db }"
-control = '        if !links.route.supplies(field.0) { body.push(app.control(field.0, field.1, pairs, "", locale)) }'
+control = '        if !links.route.supplies(field.0) { body.push(app.control(field.0, field.1, pairs, "", locale, links.zone)) }'
 for marker in (signature, footer, editor, control):
     if source.count(marker) != 1:
         raise SystemExit("Expected an editable child view")
@@ -207,7 +213,7 @@ picker = """
                 err => return http.Response.status_json(app.error_status(err)),
             }
             body.push(select)
-        } else { body.push(app.control(field.0, field.1, pairs, "", locale)) }"""
+        } else { body.push(app.control(field.0, field.1, pairs, "", locale, links.zone)) }"""
 defaults = """
     let pairs: Vec<(str, str)> = []
     if id == 0 && message.is_empty() && links.route.via == "source" {

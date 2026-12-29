@@ -58,11 +58,12 @@ priv fn error_page(status: u16, locale: Locale) -> http.Response {
     layout(status, message, "<h1>${html.escape_text(message)}</h1>", locale)
 }
 
-pub fn control(key: str, kind: str, pairs: [(str, str)], prefix: str = "", locale: Locale = DEFAULT_LOCALE) -> str {
+pub fn control(key: str, kind: str, pairs: [(str, str)], prefix: str = "", locale: Locale = DEFAULT_LOCALE, zone: Zone = Zone {}) -> str {
     let name = if prefix.is_empty() { key.clone() } else { "${prefix}[$key]" }
     let raw = http.Form.get_cloned(pairs, key) ?? ""
     let value = html.escape_attr(raw)
     let label = html.escape_text(locale.label(key))
+    if kind == "datetime" { return datetime_field(key, name, pairs, prefix, label, zone, locale) }
     let optional = kind.starts_with("optional_choice:")
     if optional || kind.starts_with("choice:") {
         let select = if optional { "<label>$label<select name='$name' data-optional><option value=''>${locale.text("unassigned")}</option>" }

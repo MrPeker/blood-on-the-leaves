@@ -317,6 +317,105 @@ def post_form(port, path, data, status, target=None, language="en"):
         client.close()
 
 
+def check_time_zones(app, options):
+    if app.name == "journal":
+        owner, child, key, title, feed = (
+            "/posts/1",
+            "observations",
+            "observed_at",
+            "description",
+            "/read",
+        )
+    else:
+        owner, child, key, title, feed = (
+            "/projects/1",
+            "milestones",
+            "due_at",
+            "title",
+            "/board",
+        )
+    path = f"{owner}/{child}"
+    invalid = subprocess.run(
+        ["./app-server", "server", "0"],
+        check=False,
+        cwd=app,
+        capture_output=True,
+        timeout=5,
+        env={**ENV, **options, "LEAVES_TIME_ZONE": "No/Such_Zone"},
+    )
+    assert invalid.returncode and b"LEAVES_TIME_ZONE" in invalid.stderr
+    with server(app, **options, LEAVES_TIME_ZONE="America/New_York") as port:
+        (seed,) = request(port, "GET", path, 200)
+        assert seed[key] == "2024-03-01T02:15:30Z"
+        assert "29 Şubat 2024 21:15:30 UTC-05:00" in page(port, feed, "tr")
+        assert "02/29/2024 21:15:30 UTC-05:00" in page(port, path)
+        form = page(port, path + "/1/edit")
+        assert "America/New_York" in form and "type='datetime-local'" in form
+        assert "value='2024-02-29T21:15:30'" in form
+        unchanged = channel_revisions(port)
+        for bad in [
+            "2024-11-03T01:30",
+            "2024-11-03T01:30:00-04:00",
+            "2023-02-29T12:00:00Z",
+            "2024-02-01T10:60:00Z",
+            None,
+        ]:
+            request(port, "POST", path, 422, {key: bad, title: "Invalid"})
+            request(port, "PATCH", path + "/1", 422, {key: bad, "lock_version": 0})
+        assert request(port, "GET", path, 200) == [seed]
+        gap = {key: "2024-03-10T02:30", title: "Skipped"}
+        assert "clock skips" in post_form(port, path, gap, 422)
+        first = {key: "2024-11-03T01:30", title: "First <time>"}
+        fold = "_fold_" + key
+        choices = post_form(port, path, first, 422)
+        assert "First (UTC-04:00)" in choices and "Second (UTC-05:00)" in choices
+        assert f"name='{fold}'" in choices and "value='2024-11-03T01:30'" in choices
+        post_form(port, path, {**first, fold: "invalid"}, 422)
+        parent = request(port, "GET", owner, 200)
+        attrs = {k: v for k, v in parent.items() if k != "id"}
+        prefix = child + "_attributes[3]"
+        nested = {
+            **attrs,
+            "_method": "patch",
+            f"{prefix}[{key}]": first[key],
+            f"{prefix}[{title}]": "Second",
+        }
+        retry = post_form(port, owner, nested, 422, language="tr")
+        assert f"name='{prefix}[{fold}]'" in retry and "İkinci (UTC-05:00)" in retry
+        assert channel_revisions(port) == unchanged
+        assert request(port, "GET", owner, 200) == parent
+        post_form(port, owner, {**nested, f"{prefix}[{fold}]": "later"}, 303, owner)
+        (second,) = [
+            row for row in request(port, "GET", path, 200) if row["id"] != seed["id"]
+        ]
+        assert second[key] == "2024-11-03T06:30:00Z"
+        member = f"{path}/{second['id']}"
+        assert "value='later' selected" in page(port, member + "/edit")
+        post_form(
+            port,
+            member,
+            {**first, fold: "earlier", "_method": "patch", "lock_version": 0},
+            303,
+            member,
+        )
+        changed = request(port, "GET", member, 200)
+        assert changed[key] == "2024-11-03T05:30:00Z" and changed["lock_version"] == 1
+        assert "value='earlier' selected" in page(port, member + "/edit")
+        assert "First &lt;time&gt;" in page(port, feed)
+        request(port, "PATCH", member, 409, {key: second[key], "lock_version": 0})
+    with server(app, **options, LEAVES_TIME_ZONE="Asia/Kathmandu") as port:
+        assert request(port, "GET", member, 200) == changed
+        assert "11:15:00 UTC+05:45" in page(port, member)
+        fresh = request(
+            port, "PATCH", member, 200, {key: "1969-12-31T23:59:59Z", "lock_version": 1}
+        )
+        assert fresh[key] == "1969-12-31T23:59:59Z"
+    with server(app, **options) as port:
+        assert "12/31/1969 23:59:59 UTC+00:00" in page(port, member)
+        request(port, "DELETE", member + "?lock_version=2", 204)
+        assert request(port, "GET", path, 200) == [seed]
+
+
 def check_formats(app, options):
     journal = app.name == "journal"
     if journal:
@@ -895,6 +994,22 @@ def check_sqlite(app):
     db = sqlite3.connect(app / "development.sqlite3")
     try:
         db.execute("PRAGMA foreign_keys = ON")
+        for stamp in [
+            "2023-02-29T00:00:00Z",
+            "2024-03-01T24:00:00Z",
+            "2024-03-01T02:15:30",
+            "2024-03-01T02:15:30+00:00",
+            "0000-01-01T00:00:00Z",
+        ]:
+            try:
+                db.execute(
+                    "INSERT INTO observations(observed_at,description,post_id) VALUES (?,'Bad',1)",
+                    (stamp,),
+                )
+            except sqlite3.IntegrityError as error:
+                assert "CHECK" in str(error)
+            else:
+                raise AssertionError(f"Invalid timestamp stored: {stamp}")
         for date, cost in [("2023-02-29", 15), ("2024-01-01", 1.1), ("0000-01-01", 10)]:
             try:
                 db.execute(
@@ -1829,6 +1944,9 @@ def check_sources(app, options):
     )
     dated = "visits" if app.name == "journal" else "expenses"
     column = "context" if app.name == "journal" else "role"
+    timed = "observations" if app.name == "journal" else "milestones"
+    assert f"lock_{timed}" in task("db:rollback")
+    assert f"create_{timed}" in task("db:rollback")
     assert f"add_{column}_to_{join}" in task("db:rollback")
     assert f"lock_{dated}" in task("db:rollback")
     assert f"create_{dated}" in task("db:rollback")
@@ -1842,11 +1960,12 @@ def check_sources(app, options):
         assert "create_contacts" in task("db:rollback")
     assert f"add_source_to_{child}" in task("db:rollback")
     task("db:verify", False)
-    count = 9 if app.name == "journal" else 8
+    count = 11 if app.name == "journal" else 10
     assert f"Applied {count} migration" in task("db:migrate")
     assert "Applied 0" in task("db:migrate")
     task("db:verify")
     with server(app, **options) as port:
+        assert request(port, "GET", f"/{timed}", 200) == []
         assert request(port, "GET", f"/{dated}", 200) == []
         assert request(port, "GET", base, 200) == remaining
     print(f"{child} source forms, scopes, validation, deletion and restart passed")
@@ -1982,6 +2101,8 @@ def verify_mailbox(app, options, prefix, channel):
 def verify(base, databases=None):
     journal_options = databases["journal"] if databases else {}
     options = databases["board"] if databases else {}
+    check_time_zones(base / "journal", journal_options)
+    check_time_zones(base / "board", options)
     check_formats(base / "journal", journal_options)
     check_formats(base / "board", options)
     singular_paths(base / "journal", journal_options, "/masthead")

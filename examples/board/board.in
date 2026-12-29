@@ -1,12 +1,12 @@
 namespace app.page_board
 
-pub fn index(locale: app.Locale) -> http.Response needs { sql.Db } {
-    render(locale) catch {
+pub fn index(locale: app.Locale, zone: app.Zone) -> http.Response needs { sql.Db } {
+    render(locale, zone) catch {
         err => http.Response.status_json(app.error_status(err)),
     }
 }
 
-priv fn render(locale: app.Locale) -> http.Response needs { sql.Db } fails { sql.Error } {
+priv fn render(locale: app.Locale, zone: app.Zone) -> http.Response needs { sql.Db } fails { sql.Error } {
     let streams = app.live_attributes(["BoardChannel", "TasksChannel"])?
     let recent = app.cache_read("recent-tasks")? ?? ""
     let header = "<header $streams><h1>${locale.text("board.title")}</h1><a class='button' href='/projects/new'>${locale.text("board.new")}</a></header>"
@@ -16,6 +16,7 @@ priv fn render(locale: app.Locale) -> http.Response needs { sql.Db } fails { sql
     let projects = app.resource_projects.scope().order("name")?.load()?
     let members = app.resource_memberships.preload_linked_members_for_project(projects.view_of())?
     let briefs = app.resource_briefs.preload_one_project_id(projects.view_of())?
+    let milestones = app.resource_milestones.preload_project_id(projects.view_of())?
     let expenses = app.resource_expenses.preload_project_id(projects.view_of())?
     let contacts = app.resource_contacts.preload_one_via_owner_project_id(projects.view_of())?
     let notes = app.resource_notes.preload_via_subject_project_id(projects.view_of())?
@@ -60,6 +61,13 @@ priv fn render(locale: app.Locale) -> http.Response needs { sql.Db } fails { sql
             body.push("<p><a href='${app.polymorphic_path(entry, parent)?}'>${html.escape_text(entry.description)} · <time datetime='${html.escape_attr(entry.spent_on)}'>$date</time> · $amount</a></p>")
         }
         body.push("<p><a href='${app.route_project_expenses(project.id).new_path()}'>${locale.text("expenses.add")}</a></p>")
+        let events = milestones.remove(project.id) ?? []
+        events.sort_by { a, b => if a.due_at == b.due_at { a.id.cmp(b.id) } else { a.due_at.cmp(b.due_at) } }
+        for event in events {
+            let stamp = html.escape_text(zone.datetime(event.due_at, locale, .Long))
+            body.push("<p><a href='${app.polymorphic_path(event, parent)?}'>${html.escape_text(event.title)} · <time datetime='${html.escape_attr(event.due_at)}'>$stamp</time></a></p>")
+        }
+        body.push("<p><a href='${app.route_project_milestones(project.id).new_path()}'>${locale.text("milestones.add")}</a></p>")
         if contacts.remove(project.id) is .Some(contact) {
             body.push("<p><a href='${app.polymorphic_path(contact, parent)?}'>${locale.text("contact.title")} · ${html.escape_text(contact.person)}</a></p>")
         } else {

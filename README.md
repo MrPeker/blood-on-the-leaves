@@ -2,7 +2,7 @@
 
 Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite by default. You can generate a PostgreSQL application for development and testing.
 
-[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.39.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.39.0/leaves-0.39.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
+[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.40.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.40.0/leaves-0.40.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
 
 ## Run a blog
 
@@ -43,6 +43,16 @@ leaves db:migrate
 ```
 
 Open `/expenses/new` after you start the server. Enter `1234.50` or `1234,50` in the form. JSON uses `123450` cents and a date such as `"2024-02-29"`. The model rejects invalid dates. Forms reject excess precision. Each field keeps its currency across languages. See [Dates and currency](https://leaves.mrpeker.com/docs#formats).
+
+## Record local times
+
+```sh
+leaves g scaffold Event starts_at:datetime title:string --lock
+leaves db:migrate
+LEAVES_TIME_ZONE=America/New_York leaves server
+```
+
+Open `/events/new`. Enter the date and time in the zone on the form. If a clock change repeats the time, choose the first or second occurrence. A skipped time returns HTTP 422. JSON and storage use UTC with whole seconds, such as `2024-11-03T06:30:00Z`. The default zone is UTC. See [Time zones](https://leaves.mrpeker.com/docs#time-zones).
 
 ## Protect an edit
 
@@ -385,6 +395,7 @@ The journal accepts `POST /imports/posts`. The board accepts `POST /imports/proj
 
 | Path in the generated project | Purpose |
 | --- | --- |
+| app/zones.blood | Local time conversion and display, UTC validation and form fields |
 | app/channels.blood | Stream counters, database triggers and revision updates |
 | app/gateway_sessions.blood | Shared HTTPS sessions, login limits and revocation |
 | app/messages.blood | JSON broadcasts and the database queries for the gateway |
@@ -547,7 +558,9 @@ Leaves and the two examples use the [MIT + No Capture License, version 1.1](LICE
 
 ## Upgrading
 
-Install 0.39 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
+Install 0.40 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
+
+Version 0.40 adds `app/zones.blood` and the Blood `time` package. Run `blood pkg lock` in the new project. Use the new page signature `index(locale: app.Locale, zone: app.Zone)`. Update generated routes, controllers, views, forms and test providers together. The existing `date` type keeps its meaning. Each example adds two migrations for its new records. Back up the database. Run `leaves db:migrate` and `leaves db:verify` before you start the updated server. Skip the seed script on an existing database.
 
 Version 0.39 adds named clusters and separate standby settings. Update the native adapter, server, `config/shards.blood` and launcher together. Existing single-server settings still work. Both examples keep the 0.38 schema.
 
@@ -580,7 +593,7 @@ The design draws on the [Rails guides](https://guides.rubyonrails.org/). Leaves 
 | Area | Available now | Remaining work |
 | --- | --- | --- |
 | Models | Typed CRUD, optimistic locking, filters, association preloading, read-only association chains, many-to-many links with extra fields and ID lists, optional links with deletion rules, polymorphic references with one or many children, one-to-one and collection writes, optional child replacement, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination and constraints | Adding parent types without a schema change, cross-database associations, vertical partitioning and multiple replicas per primary |
-| Controllers and views | Singular, multi-level nested and shallow resource routes, host and subdomain rules, prefixes, action filters, named paths, polymorphic paths and URLs, standalone pages, HTML forms, JSON, PATCH, custom routes, local and shared HTTPS sessions, origin checks, one-time notices, English and Turkish pages, calendar dates, fixed-currency amounts, translation helpers and development page refresh | Mounted engines, time zones, variable decimal scales and code reload within a running process |
+| Controllers and views | Singular, multi-level nested and shallow resource routes, host and subdomain rules, prefixes, action filters, named paths, polymorphic paths and URLs, standalone pages, HTML forms, JSON, PATCH, custom routes, local and shared HTTPS sessions, origin checks, one-time notices, English and Turkish pages, calendar dates, UTC timestamps with an application time zone, fixed-currency amounts, translation helpers and development page refresh | Mounted engines, per-user time zones, variable decimal scales and code reload within a running process |
 | Operations | SQLite and PostgreSQL migrations, pooled PostgreSQL connections with verified TLS, host-based sharding across independent clusters and optional standby reads, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery, a service launcher, JSON access logs, health checks and local Prometheus metrics | Multi-node orchestration, distributed tracing, alerts and disaster recovery drills at scale |
 | Other Rails components | Shared layout, fingerprinted assets, automatic stylesheet updates, CSS and script references, binary attachments, inbound mailboxes, outgoing mail queue, sendmail adapter, cache, inline formatting, named and per-record WebSocket subscriptions, ordered JSON broadcasts, transactional channel actions and reader/editor roles | Provider-specific mail adapters, automatic replies, visual editor, durable event delivery and replay, account recovery, per-record permissions |
 

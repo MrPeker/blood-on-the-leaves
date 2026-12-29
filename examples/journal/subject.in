@@ -1,7 +1,7 @@
 namespace app
 
 test "a shared topic stays linked to the other post after a replacement" {
-    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory, Web("", "") } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory, Web("", "", Zone {}) } {
         let _ = migrate()?
         let json = "Content-Type: application/json"
         assert http.call(.Post, "/topics", json, r#"{"name":"Water"}"#).status == 201
@@ -71,7 +71,7 @@ test "a label resolves its own subject when two subjects share an ID" {
 }
 
 test "creation and record links share the singleton path" {
-    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory, Web("", "") } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory, Web("", "", Zone {}) } {
         let _ = migrate()?
         let target = resource_mastheads.collection()
         assert new_polymorphic_path(target)? == "/masthead/new"
@@ -86,7 +86,7 @@ test "creation and record links share the singleton path" {
 }
 
 test "related comments follow the current selection of topics" {
-    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory, Web("", "") } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory, Web("", "", Zone {}) } {
         let _ = migrate()?
         let json = "Content-Type: application/json"
         assert http.call(.Post, "/topics", json, r#"{"name":"One"}"#).status == 201

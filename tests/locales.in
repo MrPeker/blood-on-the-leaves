@@ -70,3 +70,19 @@ test "amounts round trip exactly including negative values and the signed intege
     assert tr.currency(-123456, .EUR) == "-1.234,56 €"
     assert tr.currency(123456, .TRY) == "1.234,56 ₺"
 }
+
+test "UTC conversion preserves dates outside the nanosecond timestamp range" {
+    let zone = Zone {}
+    for text in ["0001-01-01T00:00:00", "1900-12-31T23:59:59", "1969-12-31T23:59:59", "2000-02-29T12:00:00", "9999-12-31T23:59:59"] {
+        assert valid_datetime("${text}Z")
+        assert zone.to_utc(text) == .Some("${text}Z")
+    }
+    assert zone.to_utc("2024-02-29T17:34") == .Some("2024-02-29T17:34:00Z")
+    assert zone.datetime("1969-12-31T23:59:59Z", .En, .Long) == "December 31, 1969 23:59:59 UTC+00:00"
+    assert zone.datetime("2024-01-01T00:00:00Z", .Tr, .Iso) == "2024-01-01T00:00:00Z"
+    for text in ["0000-01-01T00:00:00Z", "2023-02-29T12:00:00Z", "2024-01-01T24:00:00Z", "2024-01-01T01:60:00Z", "2024-01-01T01:02:60Z", "2024-01-01T01:02:03z", "2024-01-01T01:02:03.4Z", "2024-01-01T01:02:03", "2024-01-01T01:02:03+00:00", "2024-01-01Tç:02:03Z"] {
+        assert !valid_datetime(text)
+    }
+    let repeated: Vec<(str, str)> = [("seen", "2024-02-20T13:45"), ("seen", "2024-02-20T14:45")]
+    assert (try read_datetime(repeated, "seen", zone)).is_err()
+}

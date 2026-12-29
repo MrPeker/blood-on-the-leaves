@@ -279,6 +279,7 @@ pub struct Links {
     pub ancestor_ids: Vec<i64> = [],
     pub base: str,
     pub locale: Locale = DEFAULT_LOCALE,
+    pub zone: Zone = Zone {},
 }
 
 priv fn capture(index: u64) -> str {

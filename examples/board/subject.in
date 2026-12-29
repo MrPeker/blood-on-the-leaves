@@ -59,7 +59,7 @@ test "a note resolves its own subject when two subjects share an ID" {
 }
 
 test "related tasks follow the current selection of members" {
-    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory, Web("", "") } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory, Web("", "", Zone {}) } {
         let _ = migrate()?
         let json = "Content-Type: application/json"
         assert http.call(.Post, "/members", json, r#"{"name":"One"}"#).status == 201

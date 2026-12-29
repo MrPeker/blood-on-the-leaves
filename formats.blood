@@ -79,8 +79,13 @@ pub fn read_money(pairs: [(str, str)], key: str) -> i64 fails { http.Answered } 
     parse_money(read_str(pairs, key)?) ?? fail reject(422)
 }
 
-pub fn format_error(pairs: [(str, str)], fields: Vec<(str, str)>) -> str {
+pub fn format_error(pairs: [(str, str)], fields: Vec<(str, str)>, zone: Zone = Zone {}) -> str {
     for field in fields {
+        if field.1 == "datetime" && (try read_datetime(pairs, field.0, zone)).is_err() {
+            let value = http.Form.get_cloned(pairs, field.0) ?? ""
+            if value.trim().is_empty() { return "errors.required" }
+            return "errors.datetime"
+        }
         if field.1 == "date" || field.1.starts_with("money:") {
             let value = http.Form.get_cloned(pairs, field.0) ?? ""
             if value.trim().is_empty() { return "errors.required" }

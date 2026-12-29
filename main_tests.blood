@@ -77,6 +77,27 @@ test "date and money declarations generate typed readers and preserve the curren
     }
 }
 
+test "datetime needs a zone-aware runtime and preserves the legacy route registry" {
+    let fields = parse_fields(["starts_at:datetime:unique"])?
+    let code = render("events", fields, Features { routing: true, localized: true, zoned: true })
+    assert code.schema.contains("strftime(") && code.pg_schema.contains("AS TIMESTAMP")
+    assert code.model.contains("app.valid_datetime")
+    assert code.controller.contains("app.read_datetime(pairs, \"starts_at\", zone)")
+    assert code.view.contains("zone.datetime(row.r#starts_at, locale)")
+    assert routes(["events"], [], [], [], true, true).contains("resource_events.handle(req, zone)")
+    assert routes(["events"], [], [], [], true).contains("resource_events.handle(req)")
+    assert (try parse_fields(["start:datetime:optional"])).is_err()
+    provide { std.sys.MemFs, std.sys.Stdio.Null } {
+        for dir in ["app/controllers", "app/models", "app/views", "app/jobs", "config", "db/migrate", "test"] {
+            std.sys.Fs.make_dir_all(dir)?
+        }
+        std.sys.write_text("app/i18n.blood", "")?
+        std.sys.write_text("config/routes.blood", routes([], [], [], [], true))?
+        assert scaffold(["g", "model", "Event", "starts_at:datetime"])? == 1
+        assert !std.sys.Fs.exists("app/models/events.blood")?
+    }
+}
+
 test "optional references keep the foreign key and use an explicit deletion policy" {
     let fields = parse_fields(["project:references:optional:nullify", "task:references:unique:optional"])?
     let code = render("ideas", fields)

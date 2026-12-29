@@ -54,7 +54,7 @@ priv const LEGACY_OWNED: str = r###"match links.route.owner {
 
 priv const SCOPED_CONTROLLER: str = r###"namespace app.resource_@name
 
-priv fn read_form(pairs: [(str, str)]) -> Input fails { http.Answered } {
+priv fn read_form(pairs: [(str, str)]@time_param) -> Input fails { http.Answered } {
     Input {
 @form    }
 }
@@ -132,10 +132,10 @@ priv fn remove(id: i64, links: app.Links@lock_param) needs { sql.Db } fails { sq
             _ => return http.Response.status_json(405),
         }
     }
-    let input = read_form(pairs) ?? return editor(id, pairs, @type_error, links)
+    let input = read_form(pairs@time_arg) ?? return editor(id, pairs, @type_error, links)
     if !valid(input) { return editor(id, pairs, "@missing_error", links) }
     let saved = try {
-        persist(id, .Full { input }, app.form_collections("@name", pairs)?, links@lock_arg)?
+        persist(id, .Full { input }, app.form_collections("@name", pairs@zone_arg)?, links@lock_arg)?
     } catch {
         http.Answered { answer } => return editor(id, pairs, if answer.status == 409 { "errors.stale" } else { "@nested_error" }, links),
         sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint =>
@@ -145,10 +145,10 @@ priv fn remove(id: i64, links: app.Links@lock_param) needs { sql.Db } fails { sq
     app.redirect(if links.allows(.Show) { @saved_path } else { links.back() })
 }
 
-pub fn handle(req: http.Request) -> http.Response needs { sql.Db } fails { sql.Error, http.Answered } {
+pub fn handle(req: http.Request@zone_param) -> http.Response needs { sql.Db } fails { sql.Error, http.Answered } {
     let action = (req.route_id - 3) % app.ACTIONS
     let links = app.links_for(req, "@name")?
-    check_parent(links)?
+@set_zone    check_parent(links)?
     if action == 0 { return index(req, links)? }
     if action == 2 {@new_form}
     let position: u64 = @member_position
@@ -244,9 +244,9 @@ priv fn editor(id: i64, pairs: [(str, str)], message: str, links: app.Links) -> 
     if id > 0 { body.push("<input type='hidden' name='_method' value='patch'>@edit_guard@version_edit") }
     if !message.is_empty() { body.push("<p role='alert'>${locale.text(message)}</p>") }
     for field in form_fields() {
-        if @not_owner { body.push(app.control(field.0, field.1, pairs, "", locale)) }
+        if @not_owner { body.push(app.control(field.0, field.1, pairs, "", locale@zone_arg)) }
     }
-    body.push(app.nested_forms("@name", pairs, locale))
+    body.push(app.nested_forms("@name", pairs, locale@zone_arg))
 @selectors    let back = if id > 0 && links.allows(.Show) { path.clone() } else { links.back() }
     body.push("<footer>")
     if message == "errors.stale" {

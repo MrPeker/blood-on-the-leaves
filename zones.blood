@@ -1,0 +1,141 @@
+namespace leaves
+
+priv const ZONES: str = r###"namespace app
+
+pub struct Zone {
+    pub name: str = "UTC",
+    rules: time.TimeZone = time.TimeZone.utc(),
+}
+
+pub fn Zone.load(name: str) -> Zone needs { std.sys.Fs } fails { std.Malformed } {
+    if name == "UTC" { return Zone {} }
+    let rules = time.load_system(name) ?? fail std.Malformed { at: 0 }
+    Zone { name: name.clone(), rules }
+}
+
+// Use seconds for civil arithmetic. Nanosecond timestamps cover only part of years 0001 through 9999.
+priv fn civil_seconds(text: str) -> Option<i64> {
+    if text.len() != 19 || text.byte(10) != 'T' || text.byte(13) != ':' || text.byte(16) != ':' { return .None }
+    let date = std.time.parse_date(text[0..10]) ?? return .None
+    if date.year < 1 || !digits_only(text[11..13]) || !digits_only(text[14..16]) || !digits_only(text[17..19]) { return .None }
+    let hour = std.num.parse_i64(text[11..13]) ?? return .None
+    let minute = std.num.parse_i64(text[14..16]) ?? return .None
+    let second = std.num.parse_i64(text[17..19]) ?? return .None
+    if hour > 23 || minute > 59 || second > 59 { return .None }
+    .Some(std.time.days_from_civil(date) * 86400 + hour * 3600 + minute * 60 + second)
+}
+
+priv fn utc_seconds(utc: str) -> Option<i64> {
+    if utc.len() != 20 || !utc.ends_with("Z") { return .None }
+    civil_seconds(utc[0..19])
+}
+
+pub fn valid_datetime(utc: str) -> bool { utc_seconds(utc).is_some() }
+
+priv fn civil_text(seconds: i64) -> Option<str> {
+    let days = std.i64.div_floor(seconds, 86400)
+    if days < -719162 || days > 2932896 { return .None }
+    let date = std.time.format_date(std.time.civil_from_days(days))
+    let clock = std.time.utc(std.time.Timestamp { ns: (seconds - days * 86400) * 1000000000 })
+    .Some("${date}T${std.time.format_time(clock.time)}")
+}
+
+priv fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+priv fn offset_text(offset: i64) -> str {
+    let sign = if offset < 0 { "-" } else { "+" }
+    let n = if offset < 0 { -offset } else { offset }
+    let tail = if n % 60 == 0 { "" } else { ":${two(n % 60)}" }
+    "UTC$sign${two(n / 3600)}:${two(n / 60 % 60)}$tail"
+}
+
+priv fn Zone.local_time(zone: Zone, utc: str) -> Option<(str, i64)> {
+    let seconds = utc_seconds(utc) ?? return .None
+    let offset = zone.rules.offset_at(seconds).offset_secs.to_i64()
+    let local = civil_text(seconds + offset) ?? return .None
+    .Some((local, offset))
+}
+
+pub fn Zone.datetime(zone: Zone, utc: str, locale: Locale = DEFAULT_LOCALE, format: DateFormat = .Default) -> str {
+    if format == .Iso { return utc.clone() }
+    let (local, offset) = zone.local_time(utc) ?? return utc.clone()
+    let date = locale.date(local[0..10].clone(), format)
+    "$date ${local[11..19]} ${offset_text(offset)}"
+}
+
+priv fn local_seconds(text: str) -> Option<i64> {
+    if text.len() == 16 { return civil_seconds("$text:00") }
+    civil_seconds(text)
+}
+
+pub fn Zone.to_utc(zone: Zone, local: str, occurrence: str = "") -> Option<str> {
+    let seconds = local_seconds(local) ?? return .None
+    let offset = match zone.rules.resolve_local(seconds) {
+        .Unique(info) => info.offset_secs,
+        .Ambiguous { earlier, later } => match occurrence {
+            "earlier" => earlier.offset_secs,
+            "later" => later.offset_secs,
+            _ => return .None,
+        },
+        .Gap { .. } => return .None,
+    }
+    let utc = civil_text(seconds - offset.to_i64()) ?? return .None
+    .Some("${utc}Z")
+}
+
+pub fn read_datetime(pairs: [(str, str)], key: str, zone: Zone) -> str fails { http.Answered } {
+    let seen = false
+    let chosen = false
+    for pair in pairs {
+        if pair.0 == key {
+            if seen { fail reject(422) }
+            seen = true
+        }
+        if pair.0 == "_fold_$key" {
+            if chosen { fail reject(422) }
+            chosen = true
+        }
+    }
+    let value = read_str(pairs, key)?
+    if valid_datetime(value) { return value }
+    let occurrence = http.Form.get_cloned(pairs, "_fold_$key") ?? ""
+    zone.to_utc(value, occurrence) ?? fail reject(422)
+}
+
+priv fn datetime_field(key: str, name: str, pairs: [(str, str)], prefix: str, label: str, zone: Zone, locale: Locale) -> str {
+    let raw = http.Form.get_cloned(pairs, key) ?? ""
+    let local = raw.clone()
+    let fold = "_fold_$key"
+    let occurrence = http.Form.get_cloned(pairs, fold) ?? ""
+    let current: Option<i64> = .None
+    if zone.local_time(raw) is .Some(parts) {
+        local = parts.0.clone()
+        current = .Some(parts.1)
+    }
+    let value = html.escape_attr(local)
+    let seconds = local_seconds(local)
+    let kind = if seconds.is_some() || local.is_empty() { "datetime-local" } else { "text" }
+    let out = "<label>$label (${html.escape_text(zone.name)})<input required type='$kind' name='$name' value='$value' step='1'></label>"
+    if seconds is .Some(n) {
+        match zone.rules.resolve_local(n) {
+            .Gap { .. } => out.push("<small>${locale.text("errors.gap")}</small>"),
+            .Ambiguous { earlier, later } => {
+                if current is .Some(offset) {
+                    occurrence = if offset == earlier.offset_secs.to_i64() { "earlier" } else { "later" }
+                }
+                let field = if prefix.is_empty() { fold.clone() } else { "${prefix}[$fold]" }
+                out.push("<label>${locale.text("time.occurrence")}<select name='$field'><option value=''>${locale.text("select")}</option>")
+                for item in [("earlier", earlier.offset_secs), ("later", later.offset_secs)] {
+                    let selected = if occurrence == item.0 { " selected" } else { "" }
+                    out.push("<option value='${item.0}'$selected>${locale.text("time.${item.0}")} (${offset_text(item.1.to_i64())})</option>")
+                }
+                out.push("</select></label>")
+            },
+            .Unique(_) => (),
+        }
+    } else if !local.is_empty() {
+        out.push("<small>${locale.text("errors.datetime")}</small>")
+    }
+    out
+}
+"###
