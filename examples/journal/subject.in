@@ -41,6 +41,19 @@ test "a label resolves its own subject when two subjects share an ID" {
                 assert polymorphic_path(other, under(second))? == "/comments/${reply.id}/labels/${other.id}"
                 assert (try polymorphic_path(label, under(second))).ok().is_none()
                 assert (try polymorphic_path(other, under(first))).ok().is_none()
+                let review = RouteOptions { prefix: "/review", ..under(post) }
+                let listing = "/review/posts/${post.id}/comments"
+                let url = "$listing/${reply.id}"
+                let reader = RouteOptions { host: "localhost:3000", ..review.clone() }
+                let desk = RouteOptions { host: "desk.localhost", ..review.clone() }
+                let unknown = RouteOptions { host: "other.example", ..review.clone() }
+                assert polymorphic_path(reply, reader)? == url
+                assert edit_polymorphic_path(reply, desk)? == "$url/edit"
+                assert (try edit_polymorphic_path(reply, reader)).is_err()
+                assert (try polymorphic_path(reply, review)).is_err()
+                assert (try polymorphic_path(reply, unknown)).is_err()
+                assert route_review_comments(post.id).member(reply.id) == url
+                assert route_desk_comments(post.id).edit_path(reply.id) == "$url/edit"
                 let chain = under(first).under(second)
                 let path = "/posts/${post.id}/comments/${reply.id}/labels/${other.id}"
                 assert polymorphic_path(other, chain)? == path

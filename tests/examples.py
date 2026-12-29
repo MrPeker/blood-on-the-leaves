@@ -1009,6 +1009,59 @@ def check_sqlite(app):
             verify(False)
 
 
+def check_review_hosts(app, options):
+    journal = app.name == "journal"
+    path = "/review/posts/1/comments" if journal else "/review/projects/1/tasks"
+    data = (
+        {"body": "Morning light", "author": "Ada"}
+        if journal
+        else {"title": "Check the map", "done": False}
+    )
+    with server(app, **options) as port:
+        reader = f"localhost:{port}"
+        editor = f"desk.localhost:{port}"
+        headers = {"X-Leaves-Host": editor, "X-Forwarded-Host": editor}
+        request(port, "GET", "/review", 404, **headers)
+        request(port, "GET", "/review?offset=-1", 400, Host=reader)
+        assert request(port, "GET", "/review?offset=99999", 200, Host=editor) == []
+        lists = request(port, "GET", "/review", 200, Host=reader, **headers)
+        editable = request(port, "GET", "/review", 200, Host=editor)
+        assert any(item["path"] == path for item in lists)
+        assert all(item.get("create") is None for item in lists)
+        assert all(item["create"] == item["path"] + "/new" for item in editable)
+        assert [(x["title"], x["path"]) for x in lists] == [
+            (x["title"], x["path"]) for x in editable
+        ]
+        regular = request(port, "GET", path.removeprefix("/review"), 200)
+        assert request(port, "GET", path, 200, Host=reader) == regular
+        request(port, "GET", path, 404, **headers)
+        request(port, "POST", path, 404, data, Host=reader, **headers)
+        request(port, "GET", path + "/new", 404, Host=reader, **headers)
+        item = request(port, "POST", path, 201, data, Host=editor)
+        member = path + "/" + str(item["id"])
+        request(port, "PATCH", member, 404, data, Host=reader, **headers)
+        request(port, "DELETE", member, 404, Host=reader, **headers)
+        assert request(port, "GET", member, 200, Host=reader) == item
+        for host, writable in [(reader, False), (editor, True)]:
+            client = HTTPConnection("127.0.0.1", port, timeout=5)
+            try:
+                for url, link in ((path, path + "/new"), (member, member + "/edit")):
+                    client.request(
+                        "GET", url, headers={"Accept": "text/html", "Host": host}
+                    )
+                    response = client.getresponse()
+                    assert response.status == 200
+                    html = response.read().decode()
+                    assert (f"href='{link}'" in html) == writable
+            finally:
+                client.close()
+    with server(app, **options) as port:
+        assert request(port, "GET", member, 200, Host="LOCALHOST.") == item
+        request(port, "DELETE", member, 204, Host="desk.localhost")
+        assert request(port, "GET", path, 200, Host="localhost") == regular
+    print(app.name, "review hosts, forms, spoofed headers and restart passed")
+
+
 def check_deep_routes(app, options):
     journal = app.name == "journal"
     owner, child, table, field, feed = (
@@ -2094,6 +2147,8 @@ def verify(base, databases=None):
     check_singular_owner(board, options)
     check_join(base / "journal", journal_options)
     check_join(board, options)
+    check_review_hosts(base / "journal", journal_options)
+    check_review_hosts(board, options)
     check_deep_routes(base / "journal", journal_options)
     check_deep_routes(board, options)
     check_sources(base / "journal", journal_options)

@@ -25,6 +25,19 @@ test "a note resolves its own subject when two subjects share an ID" {
                 assert polymorphic_path(other, under(second))? == "/tasks/${task.id}/notes/${other.id}"
                 assert (try polymorphic_path(note, under(second))).ok().is_none()
                 assert (try polymorphic_path(other, under(first))).ok().is_none()
+                let review = RouteOptions { prefix: "/review", ..under(project) }
+                let listing = "/review/projects/${project.id}/tasks"
+                let url = "$listing/${task.id}"
+                let reader = RouteOptions { host: "localhost:3000", ..review.clone() }
+                let desk = RouteOptions { host: "desk.localhost", ..review.clone() }
+                let unknown = RouteOptions { host: "other.example", ..review.clone() }
+                assert polymorphic_path(task, reader)? == url
+                assert edit_polymorphic_path(task, desk)? == "$url/edit"
+                assert (try edit_polymorphic_path(task, reader)).is_err()
+                assert (try polymorphic_path(task, review)).is_err()
+                assert (try polymorphic_path(task, unknown)).is_err()
+                assert route_review_tasks(project.id).member(task.id) == url
+                assert route_desk_tasks(project.id).edit_path(task.id) == "$url/edit"
                 let chain = under(first).under(second)
                 let path = "/projects/${project.id}/tasks/${task.id}/notes/${other.id}"
                 assert polymorphic_path(other, chain)? == path

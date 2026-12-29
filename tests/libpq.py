@@ -422,6 +422,8 @@ def verify_service(base, options):
                     "Origin": origin,
                     "Host": f"localhost:{port}",
                     "X-Request-Id": "forged",
+                    "X-Leaves-Host": "desk.localhost",
+                    "X-Forwarded-Host": "desk.localhost",
                     "X-Leaves-Poll": "metrics",
                     "X-Leaves-Relay": "1",
                 },
@@ -561,6 +563,11 @@ def verify_service(base, options):
         assert call("GET", "/briefs", 200, reader) == []
         saved = verify_concurrency(monitored, call, reader, editor, project)
         verify_parent_move(monitored, call, reader, editor, saved["id"])
+        review = f"/review/projects/{saved['id']}/tasks"
+        assert call("GET", review, 200, reader) == call("GET", "/tasks", 200, reader)
+        call("GET", review + "/new", 404, editor)
+        call("POST", review, 404, editor, {"title": "Outside", "done": False})
+        print("Public host and read-only actions survived gateway forwarding")
         (brief,) = call("GET", "/briefs", 200, reader)
         assert brief["project_id"] == saved["id"]
         change = {

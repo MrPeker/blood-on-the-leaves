@@ -334,6 +334,14 @@ test "resource routes validate registration, references and action selection" {
         for flag in ["--only=delete", "--only=index,index", "--as=../notes", "--prefix=/../api", "--shallow=true"] {
             assert invalid_route(["g", "routes", "Post", "Comment", flag.clone()])?
         }
+        for rule in ["--host=", "--host=bad..site", "--host=bad..", "--host=*.bad..name", "--host=x:80", "--host=/bad",
+            "--host=.bad", "--host=**.example", "--host=bad-.example", "--host=bad_name", "--host=user@example.org",
+            "--subdomain=", "--subdomain=*","--subdomain=-bad", "--tld-length=2"] {
+            assert invalid_route(["g", "routes", "Comment", rule.clone()])?
+        }
+        assert invalid_route(["g", "routes", "Comment", "--host=x", "--host=y"])?
+        assert invalid_route(["g", "routes", "Comment", "--host=x", "--subdomain=y"])?
+        assert invalid_route(["g", "routes", "Comment", "--subdomain=x", "--tld-length=126"])?
         assert invalid_route(["g", "routes", "Comment", "--only=index", "--except=show"])?
         assert invalid_route(["g", "routes", "Post", "Comment", "--shallow", "--only=show"])?
         assert std.sys.Fs.read_text("config/resources.blood")? == RESOURCE_ROUTES
@@ -362,6 +370,16 @@ test "resource routes validate registration, references and action selection" {
         assert deep.contains("pub fn route_post_comment_votes(post_id: i64, comment_id: i64)")
         assert mount_resource(["g", "routes", "Post", "Comment", "Vote", "--as=other"])? == 1
         assert std.sys.Fs.read_text("config/resources.blood")? == deep
+        assert mount_resource(["g", "routes", "Vote", "--host=desk.example"])? == 1
+        assert std.sys.Fs.read_text("config/resources.blood")? == deep
+        std.sys.write_text("app/routing.blood", "$ROUTING$HOST_ROUTING")?
+        assert mount_resource(["g", "routes", "Vote", "--host=DESK.example"])? == 0
+        assert mount_resource(["g", "routes", "Vote", "--prefix=/view", "--subdomain=desk", "--tld-length=2"])? == 0
+        let constrained = std.sys.Fs.read_text("config/resources.blood")?
+        assert constrained.contains("HostRule { host: \"desk.example\" }")
+        assert constrained.contains("HostRule { subdomain: \"desk\", tld_length: 2 }")
+        assert mount_resource(["g", "routes", "Vote", "--prefix=/view", "--as=other", "--subdomain=desk", "--tld-length=2"])? == 1
+        assert std.sys.Fs.read_text("config/resources.blood")? == constrained
     }
 }
 

@@ -16,6 +16,7 @@ Start with an empty directory. Record the generator commands, the request and th
 | Models, HTML, HTTP, migrations and jobs | Root Blood templates | `make test` |
 | Join models, ID lists and association chains | `through.blood`, `chains.blood`, `join_fields.blood`, `models.blood`, `nested.blood`, `server.blood`, `examples/build.sh` | `make check`, `make test-examples`, `make test-postgres` and `make test-libpq` |
 | Savepoints and transaction callbacks | `transactions.blood`, `models.blood`, `tests/savepoints.in` | `make test`, `make test-postgres` and `make test-libpq` |
+| Host and subdomain rules | `hosts.blood`, `routing.blood`, `server.blood`, `libpq.blood`, `gateway/main.go` | `make test`, `make test-production` and `make test-libpq` |
 | Resource routing and parent checks | `routing.blood`, `scoped.blood`, `route_helpers.blood`, `server.blood`, `tests/libpq.py` | `make test`, `make test-examples`, `make test-postgres` and `make test-libpq` |
 | Record links, form redirects and full URLs | `route_helpers.blood`, `models.blood`, `scoped.blood`, `tests/route_helpers.in`, `examples/*/subject.in` | `make test` and `make test-examples` |
 | Polymorphic collections and single records | `polymorphic.blood`, `scaffold.blood`, `models.blood`, `routing.blood`, `nested.blood`, `server.blood`, `live.blood`, `examples/source.in` | `make test`, `make test-examples`, `make test-postgres` and `make test-libpq` |

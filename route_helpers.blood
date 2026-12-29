@@ -30,6 +30,7 @@ pub struct RouteOptions {
     pub parent: RouteKey = RouteKey { resource: "" },
     pub ancestors: Vec<RouteKey> = [],
     pub prefix: str = "",
+    pub host: str = "",
     pub singular: Option<bool> = .None,
     pub action: Option<Action> = .None,
     pub query: Vec<(str, str)> = [],
@@ -80,6 +81,8 @@ priv fn registered_resource(name: str) -> bool {
 
 priv fn route_for(key: RouteKey, options: RouteOptions) -> Links fails { sql.Error } {
     if !registered_resource(key.resource) { fail .NotFound }
+    let host = route_hostname(options.host)
+    if !options.host.is_empty() && host.is_empty() { fail .Usage }
     let parent = options.parent
     let id = parent.id ?? 0
     if parent.resource.is_empty() {
@@ -87,6 +90,7 @@ priv fn route_for(key: RouteKey, options: RouteOptions) -> Links fails { sql.Err
     } else if id <= 0 || !registered_resource(parent.resource) { fail .Usage }
     if options.prefix.is_empty() && parent.resource.is_empty() {
         let route = standard(key.resource)
+        if !host.is_empty() && !route.rule.matches(host) { fail .NotFound }
         if options.singular is .Some(single) && single != !route.singular.is_empty() { fail .NotFound }
         return route.links(0)
     }
@@ -101,6 +105,10 @@ priv fn route_for(key: RouteKey, options: RouteOptions) -> Links fails { sql.Err
         if route.resource != key.resource || route.parent != parent.resource || route.prefix != options.prefix { continue }
         if !matches_ancestors(route, options) { continue }
         if options.singular is .Some(single) && single != !route.singular.is_empty() { continue }
+        if !host.is_empty() {
+            if !route.rule.matches(host) { continue }
+            if route.rule.restricted() { return route.links(id, ids) }
+        }
         if picked.is_some() { fail .Usage }
         picked = .Some(route.links(id, ids))
     }
@@ -148,7 +156,9 @@ pub fn polymorphic_url<T: Routable>(row: T, origin: str, options: RouteOptions =
     let base = url.origin()
     if (url.scheme != "https" && url.scheme != "http") || (base != origin && "$base/" != origin)
         || url.port == .Some(0) { fail .Usage }
-    "$base${polymorphic_path(row, options)?}"
+    let host = base[url.scheme.len()+3..base.len()].clone()
+    if !options.host.is_empty() && route_hostname(options.host) != route_hostname(host) { fail .Usage }
+    "$base${polymorphic_path(row, RouteOptions { host, ..options.clone() })?}"
 }
 
 pub fn new_polymorphic_path<T: Routable>(row: T, options: RouteOptions = RouteOptions {}) -> str fails { sql.Error } {

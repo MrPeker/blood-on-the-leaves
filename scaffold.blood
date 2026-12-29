@@ -300,6 +300,8 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
             pending.push(("app/controllers/${name}_controller.blood", code.controller.clone()))
             pending.push(("app/views/$name.blood", if modern { code.view.clone() } else { code.view.replace("app.rich_text(", "html.escape_text(") }))
             let test_code = if routing { MOUNT_TEST } else { RESOURCE_TEST }
+            let host_routes = routing && std.sys.Fs.read_text("app/routing.blood")?.contains("pub struct HostRule {")
+            test_code = test_code.replace("@host_header", if host_routes { ", route_test_header(route.rule)" } else { "" })
             if !std.sys.Fs.exists("app/development.blood")? {
                 test_code = test_code.replace("Web(\"\", \"\")", "Web(\"\")")
             }

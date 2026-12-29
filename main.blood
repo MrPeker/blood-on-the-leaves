@@ -1,6 +1,6 @@
 namespace leaves
 
-priv const USAGE: str = r#"Blood on the Leaves 0.35.0
+priv const USAGE: str = r#"Blood on the Leaves 0.36.0
   leaves new DIRECTORY [--database=postgresql|libpq]
   leaves generate scaffold Post title:string body:text published:boolean
   leaves generate scaffold Invoice amount:money:USD --lock
@@ -18,7 +18,7 @@ priv const USAGE: str = r#"Blood on the Leaves 0.35.0
   leaves generate nested Post Comment [--allow-destroy]
   leaves generate nested Post Location [--update-only | --replace=explicit | --replace=auto] [--allow-destroy]
   leaves generate scaffold Masthead title:string --singleton
-  leaves generate routes [Parent ...] Resource [--prefix=/api/v1] [--as=name] [--via=association] [--shallow | --singular] [--only=index,show | --except=destroy]
+  leaves generate routes [Parent ...] Resource [--prefix=/api/v1] [--as=name] [--host=example.org | --subdomain=api [--tld-length=1]] [--via=association] [--shallow | --singular] [--only=index,show | --except=destroy]
   leaves generate channel BoardChannel Project Task [--editor-only]
   leaves generate channel TasksChannel Task --record [--editor-only]
   leaves generate action TasksChannel set_done done --record
@@ -100,7 +100,7 @@ priv fn create(dir: str, adapter: str) needs { std.sys.Fs, std.sys.Stdio } fails
     std.sys.write_text("$dir/app/delivery.blood", DELIVERY)?
     std.sys.write_text("$dir/app/inbound.blood", INBOUND)?
     std.sys.write_text("$dir/config/mailboxes.blood", MAILBOX_CONFIG)?
-    std.sys.write_text("$dir/app/routing.blood", ROUTING)?
+    std.sys.write_text("$dir/app/routing.blood", "$ROUTING$HOST_ROUTING")?
     std.sys.write_text("$dir/app/route_helpers.blood", ROUTE_HELPERS)?
     std.sys.write_text("$dir/config/resources.blood", RESOURCE_ROUTES)?
     std.sys.write_text("$dir/config/custom.blood", CUSTOM)?
@@ -155,7 +155,7 @@ priv fn execute(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
     }
     let action = args[0]
     if action == "--version" || action == "-v" {
-        std.sys.Stdio.write_out("Leaves 0.35.0\n")?
+        std.sys.Stdio.write_out("Leaves 0.36.0\n")?
         return 0
     }
     if action == "new" && (args.len() == 2 || args.len() == 3) {

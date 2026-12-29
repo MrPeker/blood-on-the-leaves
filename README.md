@@ -2,7 +2,7 @@
 
 Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite by default. You can generate a PostgreSQL application for development and testing.
 
-[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.35.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.35.0/leaves-0.35.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
+[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.36.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.36.0/leaves-0.36.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
 
 ## Run a blog
 
@@ -69,6 +69,21 @@ Stop the server with Ctrl+C before running generators or changing the schema. Us
 Open [the comments form](http://127.0.0.1:3000/posts/1/comments/new) after creating post 1. Replace 1 with your post ID. The route sets the parent ID. A comment requested through a different post returns 404.
 
 Use `leaves routes` to inspect the paths. See [Resource routes](https://leaves.mrpeker.com/docs#routing) for named path helpers, prefixes, action filters and shallow routes.
+
+## Select routes by host
+
+Stop the server. Add two routes to the blog. Use the same path with different host names.
+
+```sh
+leaves g routes Post Comment --prefix=/review --host=localhost --as=review_comments --only=index,show
+leaves g routes Post Comment --prefix=/review --host=desk.localhost --as=desk_comments
+leaves routes
+leaves server
+```
+
+Open [the review list](http://localhost:3000/review/posts/1/comments). Change the host to `desk.localhost` to add or edit comments. Both lists use the same records. The original routes keep their actions.
+
+Use a host rule to select an endpoint. Check user permissions separately. See [Host constraints](https://leaves.mrpeker.com/docs#hosts) for subdomains, wildcard hosts, custom handlers and URL helpers.
 
 ## Share topics across posts
 
@@ -485,7 +500,9 @@ Leaves and the two examples use the [MIT + No Capture License, version 1.1](LICE
 
 ## Upgrading
 
-Install 0.35 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
+Install 0.36 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
+
+Version 0.36 adds host rules. Update the router, route helpers, generated tests, server and gateway together. Both examples keep the 0.35 schema.
 
 Version 0.35 supports multiple parents on resource routes. Update the routing, route helpers, models and controllers together. Both examples retain their shorter paths. The upgrade from 0.34 needs no schema changes.
 
@@ -510,7 +527,7 @@ The design draws on the [Rails guides](https://guides.rubyonrails.org/). Leaves 
 | Area | Available now | Remaining work |
 | --- | --- | --- |
 | Models | Typed CRUD, optimistic locking, filters, association preloading, read-only association chains, many-to-many links with extra fields and ID lists, optional links with deletion rules, polymorphic references with one or many children, one-to-one and collection writes, optional child replacement, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination and constraints | Adding parent types without a schema change, routing across databases and replicas |
-| Controllers and views | Singular, multi-level nested and shallow resource routes, prefixes, action filters, named paths, polymorphic paths and URLs, standalone pages, HTML forms, JSON, PATCH, custom routes, local and shared HTTPS sessions, origin checks, one-time notices, English and Turkish pages, calendar dates, fixed-currency amounts, translation helpers and development page refresh | Mounted engines, host constraints, time zones, variable decimal scales and code reload within a running process |
+| Controllers and views | Singular, multi-level nested and shallow resource routes, host and subdomain rules, prefixes, action filters, named paths, polymorphic paths and URLs, standalone pages, HTML forms, JSON, PATCH, custom routes, local and shared HTTPS sessions, origin checks, one-time notices, English and Turkish pages, calendar dates, fixed-currency amounts, translation helpers and development page refresh | Mounted engines, time zones, variable decimal scales and code reload within a running process |
 | Operations | SQLite and PostgreSQL migrations, pooled PostgreSQL connections with verified TLS, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery, a service launcher, JSON access logs, health checks and local Prometheus metrics | Multi-node orchestration, distributed tracing, alerts and disaster recovery drills at scale |
 | Other Rails components | Shared layout, fingerprinted assets, automatic stylesheet updates, CSS and script references, binary attachments, inbound mailboxes, outgoing mail queue, sendmail adapter, cache, inline formatting, named and per-record WebSocket subscriptions, ordered JSON broadcasts, transactional channel actions and reader/editor roles | Provider-specific mail adapters, automatic replies, visual editor, durable event delivery and replay, account recovery, per-record permissions |
 

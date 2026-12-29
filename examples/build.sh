@@ -26,6 +26,8 @@ case "$1" in
     leaves g routes Post Location --singular
     leaves g nested Post Location --update-only --allow-destroy
     leaves g routes Post Comment
+    leaves g routes Post Comment --prefix=/review --host=localhost --as=review_comments --only=index,show
+    leaves g routes Post Comment --prefix=/review --host=desk.localhost --as=desk_comments
     leaves g nested Post Comment
     leaves g scaffold Label name:string subject:polymorphic:Post,Comment
     leaves g routes Post Label --via=subject
@@ -74,6 +76,8 @@ case "$1" in
     leaves g routes Project Brief --singular --prefix=/api/v1 --only=show
     leaves g nested Project Brief --allow-destroy --replace=explicit
     leaves g routes Project Task
+    leaves g routes Project Task --prefix=/review --host=localhost --as=review_tasks --only=index,show
+    leaves g routes Project Task --prefix=/review --host=desk.localhost --as=desk_tasks
     leaves g routes Task --prefix=/api/v1 --only=index,show
     leaves g nested Project Task --allow-destroy
     leaves g scaffold Note body:text subject:polymorphic:Project,Task
@@ -118,7 +122,7 @@ case "$1" in
     ;;
 esac
 # Keep a short-lived shortcut to a record only after its entire request commits.
-python3 - "$model" "$root/examples/import.in" <<'PYTHON'
+python3 - "$model" "$root/examples/import.in" "$root/examples/review.in" <<'PYTHON'
 from pathlib import Path
 import sys
 
@@ -343,10 +347,22 @@ custom = config.read_text()
 line = '        Endpoint { method: .Get, path: "/up", id: CUSTOM_BASE },'
 if custom.count(line) != 1 or custom.count("    fail .NotFound") != 1:
     raise SystemExit("Expected the generated custom route table and handler")
+review = Path(sys.argv[3]).read_text()
+Path("app/controllers/review.blood").write_text(
+    review.replace("@parent", parent).replace("@child", name).replace("@field", main_field)
+)
+routes = f"""
+        Endpoint {{ method: .Post, path: "/imports/{parent}", id: CUSTOM_BASE + 1 }},
+        Endpoint {{ method: .Get, path: "/review", id: CUSTOM_BASE + 2, rule: HostRule {{ host: "localhost" }} }},
+        Endpoint {{ method: .Get, path: "/review", id: CUSTOM_BASE + 3, rule: HostRule {{ host: "desk.localhost" }} }},"""
+handlers = """    if req.route_id == CUSTOM_BASE + 1 { return import_rows(req)? }
+    if req.route_id == CUSTOM_BASE + 2 { return review_index(req, false)? }
+    if req.route_id == CUSTOM_BASE + 3 { return review_index(req, true)? }
+    fail .NotFound"""
 config.write_text(
-    custom.replace(line, line + '\n        Endpoint { method: .Post, path: "/imports/' + parent + '", id: CUSTOM_BASE + 1 },')
+    custom.replace(line, line + routes)
     .replace("fails { sql.Error }", "fails { sql.Error, http.Answered }")
-    .replace("    fail .NotFound", "    if req.route_id == CUSTOM_BASE + 1 { return import_rows(req)? }\n    fail .NotFound")
+    .replace("    fail .NotFound", handlers)
 )
 
 path = Path(f"app/models/{name}.blood")

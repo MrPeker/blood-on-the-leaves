@@ -1111,6 +1111,95 @@ pub fn receive(mut tx: app.Transaction, event: app.ChannelAction) -> str needs {
     subprocess.run(["blood", "build", "--dev", "-o", "app-server"], cwd=app, check=True)
 
 
+def check_host_routes(app):
+    subprocess.run([CLI, "new", app], check=True)
+    for spec in (
+        "scaffold Post title:string",
+        "scaffold Reply post:references body:text",
+        "routes Post --host=editor.example.org",
+        "routes Post --prefix=/api --host=*.example.org --only=index,show",
+        "routes Reply --prefix=/loop --host=[::1] --only=index",
+        "routes Post Reply --prefix=/review --as=desk --host=desk.example.org",
+        "routes Post Reply --prefix=/review --as=read --subdomain=read --tld-length=2 --only=index,show",
+    ):
+        subprocess.run([CLI, "g", *spec.split()], cwd=app, check=True)
+    custom = app / "config/custom.blood"
+    endpoints = """        Endpoint { method: .Get, path: "/stories/{id}", id: CUSTOM_BASE + 1 },
+        Endpoint { method: .Get, path: "/stories/{id}", id: CUSTOM_BASE + 2, rule: HostRule { host: "full.example.org" } },
+"""
+    handlers = """    if req.route_id == CUSTOM_BASE + 1 || req.route_id == CUSTOM_BASE + 2 {
+        let row = resource_posts.find(std.num.parse_i64(req.param(0) ?? "") ?? fail .NotFound)?
+        if req.route_id == CUSTOM_BASE + 1 { return http.Response.json(200, row.title) }
+        return http.Response.json(200, row)
+    }
+"""
+    custom.write_text(
+        custom.read_text()
+        .replace("    ]", endpoints + "    ]")
+        .replace("    fail .NotFound", handlers + "    fail .NotFound")
+    )
+    (app / "test/host_links.blood").write_text("""namespace app
+test "edit links follow a host and the actions on that host" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
+        let _ = migrate()?
+        let post = resource_posts.create(resource_posts.Input { title: "Book" })?
+        let reply = resource_replies.create(resource_replies.Input { post_id: post.id, body: "Hi" })?
+        let review = RouteOptions { prefix: "/review", ..under(post) }
+        let read = "http://read.example.co.uk:3000"
+        let edit = "http://desk.example.org:3000"
+        let desk = RouteOptions { host: "desk.example.org", ..review.clone() }
+        assert polymorphic_url(reply, read, review)? == "$read/review/posts/1/replies/1"
+        assert polymorphic_url(reply, edit, RouteOptions { action: .Some(.Edit), ..review.clone() })? == "$edit/review/posts/1/replies/1/edit"
+        assert (try polymorphic_url(reply, read, RouteOptions { action: .Some(.Edit), ..review.clone() })).is_err()
+        assert (try polymorphic_url(reply, "https://other.example", review)).is_err()
+        assert (try polymorphic_url(reply, read, desk)).is_err()
+        let url = edit_polymorphic_url(reply, "http://desk.example.org:3000", review)?
+        assert url == "http://desk.example.org:3000/review/posts/1/replies/1/edit"
+        assert (try edit_polymorphic_url(reply, "http://read.example.co.uk:3000", review)).is_err()
+        assert (try edit_polymorphic_url(reply, "http://other.example.org", review)).is_err()
+    }
+}
+""")
+    subprocess.run([CLI, "test"], cwd=app, check=True)
+    subprocess.run(["blood", "build", "--dev", "-o", "app-server"], cwd=app, check=True)
+    subprocess.run(["./app-server", "db:migrate"], cwd=app, check=True)
+    routes = subprocess.check_output(["./app-server", "routes"], cwd=app, text=True)
+    assert "GET /posts/:id [host=editor.example.org]" in routes
+    assert "GET /review/posts/:post_id/replies [subdomain=read tld_length=2]" in routes
+    assert "GET /stories/{id} [host=full.example.org]" in routes
+    with server(app) as port:
+        editor = f"EDITOR.example.org:{port}"
+        other = "other.example.org"
+        forged = {"Host": other, "X-Forwarded-Host": editor, "X-Leaves-Host": editor}
+        assert "/posts" in request(port, "GET", "/", 200, Host=editor)
+        assert "/posts" not in request(port, "GET", "/", 200, **forged)
+        request(port, "POST", "/posts", 404, {"title": "Wrong"}, **forged)
+        post = request(port, "POST", "/posts", 201, {"title": "First"}, Host=editor)
+        assert request(port, "GET", "/posts", 200, Host="editor.example.org.") == [post]
+        for path in ("/posts", "/posts/1", "/posts/1/edit", "/posts/1/attachment"):
+            request(port, "GET", path, 404, **forged)
+        request(port, "DELETE", "/posts/1", 404, **forged)
+        assert request(port, "GET", "/stories/1", 200, Host=other) == post["title"]
+        assert request(port, "GET", "/stories/1", 200, Host="full.example.org") == post
+        assert request(port, "GET", "/api/posts", 200, Host=other) == [post]
+        for host in ("example.org", "x.y.example.org", "any.example.org.wrong"):
+            request(port, "GET", "/api/posts", 404, Host=host)
+        path = "/review/posts/1/replies"
+        reply = request(
+            port, "POST", path, 201, {"body": "Hello"}, Host="desk.example.org"
+        )
+        read = "read.example.co.uk"
+        assert request(port, "GET", path, 200, Host=read) == [reply]
+        request(port, "POST", path, 404, {"body": "Wrong"}, Host=read)
+        for host in ("x.read.example.co.uk", "read.example.uk", "127.0.0.1", other):
+            request(port, "GET", path, 404, Host=host)
+        assert request(
+            port, "GET", "/loop/replies", 200, Host="[0:0:0:0:0:0:0:1]:80"
+        ) == [reply]
+        request(port, "GET", "/loop/replies", 404, Host="[::2]")
+    print("Host rules, custom endpoints, attachments, IPv6 and subdomains passed")
+
+
 def check_nested_paths(app, port):
     routes = subprocess.check_output(
         ["./app-server", "routes"], cwd=app, env=ENV, text=True
@@ -1378,6 +1467,7 @@ if __name__ == "__main__":
         session_checks(app)
         check_automatic_replacement(Path(tmp) / "books")
         check_join_models(Path(tmp) / "library")
+        check_host_routes(Path(tmp) / "hosts")
         with tempfile.TemporaryDirectory() as task_dir:
             tasks = Path(task_dir)
             (tasks / "db").mkdir()

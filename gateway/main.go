@@ -172,6 +172,9 @@ func newGateway(host, key string, target *url.URL, auth *accounts) *gateway {
 				}
 			}
 			p.Out.Header.Set("Authorization", "Gateway "+key)
+			// Use the public authority checked by ServeHTTP. Keep the backend
+			// Host and Origin paired for form submissions.
+			p.Out.Header.Set("X-Leaves-Host", g.host)
 			if event, ok := p.In.Context().Value(traceKey{}).(*requestEvent); ok {
 				p.Out.Header.Set("X-Leaves-Measure", "1")
 				p.Out.Header.Set("X-Request-Id", event.ID)

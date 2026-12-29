@@ -1,6 +1,6 @@
 Package {
     name: "leaves"
-    version: "0.35.0"
+    version: "0.36.0"
     toolchain: "0.0.26"
     entry: "leaves.main"
     caps: [.Env, .Fs, .Stdio, .Process]

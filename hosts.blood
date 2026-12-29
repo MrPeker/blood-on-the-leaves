@@ -1,0 +1,133 @@
+namespace leaves
+
+priv fn valid_host_pattern(value: str) -> bool {
+    if value.is_empty() || value.len() > 253 || value.starts_with(".") || value.ends_with(".") { return false }
+    for label in value.split(".") {
+        if label.is_empty() || label.len() > 63 || label.starts_with("-") || label.ends_with("-") { return false }
+        for c in label.chars() {
+            if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') { return false }
+        }
+    }
+    true
+}
+
+priv const HOST_ROUTING: str = r###"
+@derive(Eq)
+pub struct HostRule {
+    pub host: str = "",
+    pub subdomain: str = "",
+    pub tld_length: u64 = 1,
+}
+
+pub fn HostRule.restricted(rule: HostRule) -> bool {
+    !rule.host.is_empty() || !rule.subdomain.is_empty()
+}
+
+// Treat ports as part of the origin, not the host constraint.
+priv fn route_hostname(authority: str) -> str {
+    if authority.starts_with("[") {
+        let parts = authority.split("]")
+        if parts.len() != 2 || parts[0].len() < 3 { return "" }
+        let port = parts[1]
+        if !port.is_empty() && (!port.starts_with(":") || (std.num.parse_u16(port[1..port.len()]) ?? 0) == 0) { return "" }
+        let raw: [u8] = parts[0]
+        let _ = std.sys.Ipv6Addr.parse_bytes(raw[1..raw.len()]) ?? return ""
+        return std.text.ascii_lower_str("${parts[0]}]")
+    }
+    let parts = authority.split(":")
+    if parts.is_empty() || parts.len() > 2 || (parts.len() == 2 && (std.num.parse_u16(parts[1]) ?? 0) == 0) { return "" }
+    let name = std.text.ascii_lower_str(parts[0])
+    if name.ends_with(".") { name = name[0..name.len()-1].clone() }
+    if name.is_empty() || name.len() > 253 || name.ends_with(".") { return "" }
+    for label in name.split(".") {
+        if label.is_empty() || label.len() > 63 || label.starts_with("-") || label.ends_with("-") { return "" }
+        for c in label.chars() {
+            if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') { return "" }
+        }
+    }
+    name
+}
+
+pub fn HostRule.matches(rule: HostRule, name: str) -> bool {
+    if !rule.restricted() { return true }
+    if name.is_empty() { return false }
+    if name.starts_with("[") {
+        if !rule.host.starts_with("[") || !rule.host.ends_with("]") || !rule.subdomain.is_empty() { return false }
+        let actual: [u8] = name
+        let expected: [u8] = rule.host
+        let a = std.sys.Ipv6Addr.parse_bytes(actual[1..actual.len()-1]) ?? return false
+        let b = std.sys.Ipv6Addr.parse_bytes(expected[1..expected.len()-1]) ?? return false
+        return a == b
+    }
+    if !rule.host.is_empty() && !rule.host.starts_with("*.") { return rule.host == name && rule.subdomain.is_empty() }
+    let labels = name.split(".")
+    if labels.len() == 4 {
+        let numeric = true
+        for c in name.chars() { if (c < '0' || c > '9') && c != '.' { numeric = false } }
+        if numeric { return false }
+    }
+    if !rule.host.is_empty() {
+        if !rule.subdomain.is_empty() { return false }
+        let first = labels[0].len()
+        return first < name.len() && name[first..name.len()] == rule.host[1..rule.host.len()]
+    }
+    if labels.len() < 2 || rule.tld_length >= labels.len()-1 { return false }
+    let count = labels.len()-rule.tld_length-1
+    let size: u64 = count - 1
+    for i in 0..count { size += labels[i].len() }
+    name[0..size] == rule.subdomain
+}
+
+priv fn route_test_header(rule: HostRule) -> str {
+    if rule.host.starts_with("*.") { return "Host: test${rule.host[1..rule.host.len()]}" }
+    if !rule.host.is_empty() { return "Host: ${rule.host}" }
+    if rule.subdomain.is_empty() { return "Host: localhost" }
+    let value = "Host: ${rule.subdomain}.x"
+    for _ in 0..rule.tld_length { value.push(".x") }
+    value
+}
+
+priv fn host_description(rule: HostRule) -> str {
+    if !rule.host.is_empty() { return " [host=${rule.host}]" }
+    if !rule.subdomain.is_empty() { return " [subdomain=${rule.subdomain} tld_length=${rule.tld_length}]" }
+    ""
+}
+
+// The transport router indexes method and path. Register each pair once.
+// Only paths with host rules need a second selection after authentication.
+priv const HOST_BASE: u32 = 4000000
+
+priv fn register_endpoints(mut b: http.RouterBuilder, entries: Vec<Endpoint>) fails { http.RouteConflict } {
+    for i in 0..entries.len() {
+        let item = entries[i]
+        if item.id >= HOST_BASE {
+            fail http.RouteConflict.InvalidPattern { index: i, path: item.path.clone(), reason: "Reserved route ID" }
+        }
+        let first = true
+        let constrained = item.rule.restricted()
+        for j in 0..entries.len() {
+            if i == j || entries[j].method != item.method || entries[j].path != item.path { continue }
+            if item.rule == entries[j].rule {
+                fail http.RouteConflict.Duplicate { method: item.method, first: i, second: j, path: item.path.clone() }
+            }
+            if j < i { first = false }
+            constrained = true
+        }
+        if first { add_route(mut b, item.method, item.path, if constrained { HOST_BASE + i.to_u32() } else { item.id })? }
+    }
+}
+
+priv fn select_host(mut req: http.Request, name: str, entries: Vec<Endpoint>) -> bool {
+    let slot = (req.route_id-HOST_BASE).to_u64()
+    if slot >= entries.len() { return false }
+    let selected: Option<u32> = .None
+    for item in entries {
+        if item.method != entries[slot].method || item.path != entries[slot].path { continue }
+        if !item.rule.matches(name) { continue }
+        selected = .Some(item.id)
+        if item.rule.restricted() { break }
+    }
+    req.route_id = selected ?? return false
+    true
+}
+"###

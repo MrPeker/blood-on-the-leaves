@@ -1,0 +1,39 @@
+namespace app
+
+@derive(std.Json)
+priv struct ReviewLink {
+    title: str,
+    path: str,
+    create: Option<str> = .None,
+}
+
+priv fn review_index(req: http.Request, desk: bool) -> http.Response needs { sql.Db } fails { sql.Error, http.Answered } {
+    let locale = locale_for(req)
+    let offset = page_number(query(req)?, "offset", 0)?
+    let parents = resource_@parent.scope().order("id", true)?.page(21, offset)?.load()?
+    let rows: Vec<ReviewLink> = []
+    for row in parents {
+        if rows.len() == 20 { break }
+        let links = if desk { route_desk_@child(row.id) } else { route_review_@child(row.id) }
+        let item = ReviewLink { title: row.@field.clone(), path: links.base.clone() }
+        if links.allows(.New) && links.allows(.Create) { item.create = .Some(links.new_path()) }
+        rows.push(move item)
+    }
+    if !wants_html(req) { return http.Response.json(200, rows) }
+    let title = locale.text(if desk { "review.desk" } else { "review.list" })
+    let body = "<header><h1>${html.escape_text(title)}</h1></header>"
+    if rows.is_empty() { body.push("<p>${locale.text("review.empty")}</p>") }
+    for item in rows {
+        body.push("<article><a href='${item.path}'>${html.escape_text(item.title)}</a>")
+        if item.create is .Some(path) { body.push("<a href='$path'>${locale.text("review.add")}</a>") }
+        body.push("</article>")
+    }
+    if offset > 0 {
+        let previous = if offset > 20 { offset - 20 } else { 0 }
+        body.push("<a rel='prev' href='/review?offset=$previous'>${locale.text("review.previous")}</a> ")
+    }
+    if parents.len() > 20 {
+        body.push("<a rel='next' href='/review?offset=${offset + 20}'>${locale.text("review.next")}</a>")
+    }
+    layout(200, title, body, locale)
+}

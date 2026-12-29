@@ -1,6 +1,6 @@
 # Project board
 
-An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.35 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
+An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.36 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
 Run these commands from this directory. Seed a new database once.
 
@@ -26,6 +26,22 @@ Select **Open recent task** to view a task that someone recently saved. The link
 The [model callback](https://leaves.mrpeker.com/docs#callbacks) in `app/models/tasks.blood` stores the ID after the transaction commits. A rejected edit keeps the previous link. Direct SQL and seed data skip the callback.
 
 Use local test data only in development. The server listens on loopback. The default configuration lets any local client change data.
+
+## Review tasks on two hosts
+
+Open [the review index](http://localhost:3000/review). Choose a list, or open [the first list](http://localhost:3000/review/projects/1/tasks). Select a task. This route permits only the list and detail views.
+
+Open [the desk](http://desk.localhost:3000/review) or [the first list](http://desk.localhost:3000/review/projects/1/tasks) in a browser that resolves `*.localhost` to loopback. Select the same task. Edit it and save. Reload the review page to see the change.
+
+Compare the responses in a terminal. The first request returns 200. The second returns 404. The third opens the form.
+
+```sh
+curl -i -H 'Host: localhost:3000' http://127.0.0.1:3000/review/projects/1/tasks
+curl -i -H 'Host: localhost:3000' http://127.0.0.1:3000/review/projects/1/tasks/new
+curl -i -H 'Host: desk.localhost:3000' http://127.0.0.1:3000/review/projects/1/tasks/new
+```
+
+The [host rules](https://leaves.mrpeker.com/docs#hosts) in `config/resources.blood` and `config/custom.blood` apply to these paths. Other routes remain available. Keep role checks in place. Each HTTPS gateway accepts one configured origin.
 
 ## Record an expense
 
@@ -364,7 +380,7 @@ The first notice appears on the board. The second appears only on the page for t
 
 A notice appears as plain text. It does not reload the page. New subscribers receive future messages only. The database retains up to 256 messages across all channels. Keep sensitive data out of messages and shell arguments. See [live updates](https://leaves.mrpeker.com/docs#access).
 
-Back up the database. Update the application and gateway together to 0.35. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
+Back up the database. Update the application and gateway together to 0.36. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
 
 Open `/board` over HTTPS. Run `./app-server broadcast BoardChannel` in the same database environment to refresh connected pages. Run `./app-server broadcast ReviewChannel` to notify subscribers to the editor-only channel. The board does not subscribe to that channel.
 

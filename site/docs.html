@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.35.0/leaves-0.35.0.zip">Leaves 0.35.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.35.0.zip
-cd leaves-0.35.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.36.0/leaves-0.36.0.zip">Leaves 0.36.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.36.0.zip
+cd leaves-0.36.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -136,7 +136,7 @@ for post in posts {
       <h1>Optional references</h1>
       <p>An idea can exist before it belongs to a project. An optional reference stores a database NULL until you assign a project. A foreign key checks every assigned ID.</p>
       <h2>Create an unassigned idea</h2>
-      <p>Use Leaves 0.35 in a new directory. Generate the parent first. This example keeps the idea when a project is deleted.</p>
+      <p>Use Leaves 0.36 in a new directory. Generate the parent first. This example keeps the idea when a project is deleted.</p>
       <pre>leaves new planning
 cd planning
 leaves g scaffold Project name:string
@@ -312,7 +312,7 @@ assert first.len() == topics.len()</pre>
       <p>Use <code>posts_for_topic(id)</code> or <code>preload_posts_for_topic(rows)</code> for the reverse direction. Results use ascending target IDs. The map omits owners with no links.</p>
       <p>Call <code>app.resource_taggings.replace_topics_for_post(1, [1, 2])?</code> to set both links. Inside an existing transaction, use <code>replace_topics_for_post_in(mut tx, 1, [1, 2])?</code>. The writer preserves unchanged links. It runs model callbacks for created and deleted links.</p>
       <h2>Store a value on a link</h2>
-      <p>One topic can be the main subject of a post and a related subject of another post. Store that context on each tagging. Stop the server in the notes project. Back up the database. Run these commands with Leaves 0.35.</p>
+      <p>One topic can be the main subject of a post and a related subject of another post. Store that context on each tagging. Stop the server in the notes project. Back up the database. Run these commands with Leaves 0.36.</p>
       <pre>leaves g join_fields Tagging post:references topic:references context:string:default=Related
 leaves db:migrate
 leaves db:verify
@@ -386,7 +386,7 @@ leaves db:migrate</pre>
       <h1>Nested writes</h1>
       <p>Save a post and its comments in one transaction. If any change fails, the database rolls back the entire request.</p>
       <h2>Enable a collection</h2>
-      <p>Start in a new directory with Leaves 0.35. Generate the parent first. The child needs a reference to the parent.</p>
+      <p>Start in a new directory with Leaves 0.36. Generate the parent first. The child needs a reference to the parent.</p>
       <pre>leaves new notebook
 cd notebook
 leaves g scaffold Post title:string body:text
@@ -471,7 +471,7 @@ curl http://127.0.0.1:3200/projects/1/brief</pre>
       <h1>Optimistic locking</h1>
       <p>Two people open the same invoice. The first person saves a change. The second person still sees the old invoice. Optimistic locking checks the version at save time. It keeps the first change and gives the second person a chance to review it.</p>
       <h2>Try two edits</h2>
-      <p>Use Leaves 0.35 in a new directory. Put <code>--lock</code> last.</p>
+      <p>Use Leaves 0.36 in a new directory. Put <code>--lock</code> last.</p>
       <pre>leaves new billing
 cd billing
 leaves g scaffold Invoice number:integer --lock
@@ -731,7 +731,54 @@ leaves routes</pre>
       <p>Use this option when the parent is required only for list, new and create actions. This example uses a separate prefix.</p>
       <pre>leaves g routes Post Comment --prefix=/team --shallow</pre>
       <p>List comments at <code>/team/posts/1/comments</code>. Read and change individual records at <code>/comments/:id</code>. The individual routes use the original resource permissions. Restrict shallow routes only by collection actions.</p>
+      <p>Use <a href="#hosts">host constraints</a> to select routes by host name or subdomain.</p>
       <p>Use <a href="#nested-routes">nested routes</a> for more than one parent. Use <a href="#controllers">custom routes</a> for other URL patterns.</p>
+    </article>
+    <article id="hosts">
+      <h1>Host constraints</h1>
+      <p>Use the host name to select a route. For example, show comments on one host and accept edits on another. Both hosts can use the same path.</p>
+      <h2>Set up two hosts</h2>
+      <p>Start in a new directory. Register a read-only route first. Give the second route a different helper name.</p>
+      <pre>leaves new review
+cd review
+leaves g scaffold Post title:string
+leaves g scaffold Comment post:references body:text
+leaves g routes Post Comment --prefix=/review --host=localhost --as=review_comments --only=index,show
+leaves g routes Post Comment --prefix=/review --host=desk.localhost --as=desk_comments
+leaves db:migrate
+leaves routes
+leaves server</pre>
+      <p>Look for <code>GET /review/posts/:post_id/comments [host=localhost]</code>. Only the desk host has a POST route at this path.</p>
+      <h2>Check both routes</h2>
+      <p>Run these commands in another terminal. Use a fresh database. Each request connects to the same local server.</p>
+      <pre>base=http://127.0.0.1:3000
+curl -i "$base/posts" -H 'Content-Type: application/json' -d '{"title":"Evening"}'
+path=/review/posts/1/comments
+curl -i "$base$path" -H 'Host: desk.localhost:3000' -H 'Content-Type: application/json' -d '{"body":"Lake"}'
+curl -i "$base$path" -H 'Host: localhost:3000'
+curl -i "$base$path" -H 'Host: localhost:3000' -H 'Content-Type: application/json' -d '{"body":"Blocked"}'
+curl -i "$base$path"</pre>
+      <p>The first two requests return 201. The third returns the saved comment. The last two return 404. A client cannot select the desk route with a forwarded host header.</p>
+      <p>Open the <a href="http://desk.localhost:3000/review/posts/1/comments">desk</a> in a browser that resolves <code>*.localhost</code> to loopback. Edit the comment. Reload the <a href="http://localhost:3000/review/posts/1/comments">review list</a> to see the change.</p>
+      <h2>Select a host in a helper</h2>
+      <p>Use the origin for a full URL. Supply a host for a relative path when multiple routes match the same records. Use a named helper when you already know the route.</p>
+      <pre>let review = app.RouteOptions { prefix: "/review", ..app.under(post) }
+let show = app.polymorphic_url(comment, "http://localhost:3000", review)?
+let edit = app.edit_polymorphic_path(comment, app.RouteOptions { host: "desk.localhost", ..review.clone() })?
+let list = app.route_review_comments(post.id).base</pre>
+      <p>A URL for an unavailable action or the wrong host fails with <code>sql.Error.NotFound</code>. An ambiguous relative path fails with <code>sql.Error.Usage</code>.</p>
+      <h2>Match other hosts</h2>
+      <p>Stop the server. Add these independent paths to the same project.</p>
+      <pre>leaves g routes Post --prefix=/preview '--host=*.example.org' --only=index,show
+leaves g routes Post --prefix=/reports --subdomain=reports --tld-length=2 --only=index,show
+leaves routes</pre>
+      <p>The wildcard accepts one label. It matches <code>a.example.org</code>. It excludes <code>example.org</code> and <code>a.b.example.org</code>. Quote the argument to prevent shell expansion.</p>
+      <p>The subdomain rule removes the suffix and the domain label. With two suffix labels, <code>reports.example.co.uk</code> matches. The default suffix length is one. Use zero for <code>desk.localhost</code>. Use an exact host to limit the domain.</p>
+      <p>Host matching ignores case, a final dot and the port. Use a DNS name, an IPv4 address or a bracketed IPv6 address. Omit the scheme and port. Use lower case in configuration files.</p>
+      <p>For a <a href="#controllers">custom endpoint</a>, add <code>rule: HostRule { host: "reports.example.org" }</code> to its <code>Endpoint</code>. For the same method and path, the first matching rule wins. An unrestricted endpoint provides a fallback. Give each handler a unique ID from 3000000 through 3999999.</p>
+      <h2>Keep access checks separate</h2>
+      <p>A constraint applies only to its registered routes. To restrict a standard resource and its attachments, use <code>leaves g routes Post --host=desk.localhost</code>. Other mounts, shallow member paths and channel actions have their own rules. Keep authentication and role checks in place.</p>
+      <p>The <a href="#deployment">HTTPS gateway</a> accepts one public origin. It sends the verified host to the application. Configure a separate gateway for each origin. Update the gateway with the server. Keep the backend on loopback.</p>
     </article>
     <article id="nested-routes">
       <h1>Nested routes</h1>
@@ -884,7 +931,7 @@ leaves server</pre>
       <h1>Dates and currency</h1>
       <p>A visit has a calendar date and a cost. An expense has a date and an amount. Change your browser language to change the display. The saved date, amount and currency stay the same.</p>
       <h2>Save an expense</h2>
-      <p>Start in a new directory with Leaves 0.35. Generate an expense form with a US dollar amount.</p>
+      <p>Start in a new directory with Leaves 0.36. Generate an expense form with a US dollar amount.</p>
       <pre>leaves new ledger
 cd ledger
 leaves g scaffold Expense spent_on:date amount:money:USD description:string
@@ -1099,6 +1146,7 @@ X-Leaves-Envelope-To: tasks+1@inbox.example.invalid</pre>
     </article>
     <article id="examples">
       <h1>Example projects</h1>
+      <p>Compare the <a href="#hosts">review hosts</a>. Open <a href="http://localhost:3100/review">comments</a> or <a href="http://localhost:3200/review">tasks</a>. Change the host to <code>desk.localhost</code> to edit the same records.</p>
       <p>Open the same visit or expense in two tabs to try <a href="#locking">optimistic locking</a>. When you update an existing item in JSON, include its <code>lock_version</code>.</p>
       <p>Use <strong>Log a visit</strong> on a post or <strong>Add expense</strong> on a project. See <a href="#formats">Dates and currency</a> for form and JSON examples.</p>
       <p>Install the CLI from <a href="#start">Getting started</a>. Each example has its own database. Load the seed data once.</p>
@@ -1454,7 +1502,10 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.36.0</h2>
+      <p>Apply <a href="#hosts">host constraints</a> to resource and custom routes. Journal and Board now share a review path across two local hosts. Update the app router, route helpers, server and HTTPS gateway together. Neither example needs a schema change.</p>
       <h2>0.35.0</h2>
+      <p>Use <a href="#hosts">host constraints</a> to select routes by host name or subdomain.</p>
       <p>Use <a href="#nested-routes">nested routes</a> with several parents. Journal keeps the post and comment in label URLs. Board keeps the project and task in note URLs. Upgrade the routing, controller and model templates together. Both examples retain the 0.34 schema.</p>
       <h2>0.34.0</h2>
       <p>Use <a href="#chains">association chains</a> to read, count and preload records through several models. Journal shows comments by topic. Board shows project tasks by member. Both examples use the existing 0.33 schema.</p>

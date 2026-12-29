@@ -41,6 +41,7 @@ paths = [
     "tests/libpq.py",
     "examples/build.sh",
     "examples/import.in",
+    "examples/review.in",
     "examples/assignment.in",
     "examples/source.in",
     ".gitignore",

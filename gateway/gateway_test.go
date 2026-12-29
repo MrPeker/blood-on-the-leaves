@@ -143,6 +143,8 @@ func TestBoard(t *testing.T) {
 		req.Header.Set("X-Request-Id", "untrusted")
 		req.Header.Set("X-Leaves-Measure", "1")
 		req.Header.Set("X-Leaves-Route", "/forged")
+		req.Header.Set("X-Leaves-Host", "desk.localhost")
+		req.Header.Set("X-Forwarded-Host", "desk.localhost")
 		if path == "/_leaves/metrics" {
 			req.Header.Set("X-Leaves-Poll", "metrics")
 		} else {
@@ -198,6 +200,7 @@ func TestBoard(t *testing.T) {
 	request("POST", "/projects", batch, "", editor, 403)
 	request("POST", "/projects", `{"name":"Review"}`, srv.URL, editor, 201)
 	request("POST", "/projects", batch, srv.URL, editor, 201)
+	request("GET", "/review/projects/1/tasks", "", "", reader, 404)
 	items, _ := request("GET", "/tasks", "", "", reader, 200)
 	if !strings.Contains(items, `"title":"Sketch"`) {
 		t.Fatal("nested task missing")

@@ -2,6 +2,12 @@ namespace app
 
 priv fn application_message(locale: Locale, key: str) -> Option<str> {
     let pair = match key {
+        "review.list" => ("Tasks by project", "Projeye göre görevler"),
+        "review.desk" => ("Task desk", "Görev masası"),
+        "review.add" => ("Add task", "Görev ekle"),
+        "review.empty" => ("No results.", "Sonuç yok."),
+        "review.previous" => ("Previous page", "Önceki sayfa"),
+        "review.next" => ("Next page", "Sonraki sayfa"),
         "board.title" => ("Project board", "Proje panosu"),
         "models.expenses" => ("Expenses", "Giderler"),
         "models.expense" => ("expense", "gider"),
