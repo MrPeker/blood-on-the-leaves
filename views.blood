@@ -5,33 +5,12 @@ priv const STYLESHEET: str = r#"*{box-sizing:border-box}body{font:17px/1.55 syst
 
 priv const LAYOUT: str = r###"namespace app
 
-// Permit emphasis and inline code. Treat all input, including tags, as text.
-pub fn rich_text(text: str) -> str {
-    let lines: Vec<str> = []
-    for line in text.split("\n") {
-        let body = ""
-        let parts = line.split("`")
-        for i in 0..parts.len() {
-            let value = html.escape_text(parts[i])
-            if i % 2 == 1 {
-                if i + 1 < parts.len() { body.push("<code>$value</code>") } else { body.push("`$value") }
-            } else {
-                let spans = value.split("**")
-                for j in 0..spans.len() {
-                    if j % 2 == 0 { body.push(spans[j]) }
-                    else if j + 1 < spans.len() { body.push("<strong>${spans[j]}</strong>") }
-                    else { body.push("**${spans[j]}") }
-                }
-            }
-        }
-        lines.push(body)
-    }
-    std.text.join(lines, "<br>")
-}
-
+@rich_renderer
 priv fn browser_messages(locale: Locale) -> str {
     let items: Vec<Vec<str>> = []
-    for key in ["session.saved", "session.exit", "action.saving", "action.long", "action.failed", "action.200", "action.403", "action.404", "action.409", "action.422", "action.429"] {
+    for key in ["session.saved", "session.exit", "action.saving", "action.long", "action.failed", "action.200", "action.403", "action.404", "action.409", "action.422", "action.429",
+        "rich.bold", "rich.italic", "rich.strike", "rich.code", "rich.heading", "rich.quote",
+        "rich.list", "rich.undo", "rich.redo", "rich.source", "rich.format", "rich.required"] {
         items.push([key.clone(), locale.t(key)])
     }
     html.escape_attr(std.json.encode(items))
@@ -84,6 +63,9 @@ pub fn control(key: str, kind: str, pairs: [(str, str)], prefix: str = "", local
         let unit = html.escape_text(kind[6..kind.len()].clone())
         return "<label>$label ($unit)<input required inputmode='decimal' name='$name' value='$value' aria-describedby='hint-$name'><small id='hint-$name'>${locale.text("hint.money")}</small></label>"
     }
+    if kind == "rich_text" {
+        return "<div class='rich-field'><label for='rich-$name'>$label</label><textarea data-rich required id='rich-$name' name='$name' aria-describedby='hint-$name'>\n${html.escape_text(raw)}</textarea><small id='hint-$name'>${locale.text("hint.rich")}</small></div>"
+    }
     let field = match kind {
         "date" => {
             let input_type = if raw.is_empty() || valid_date(raw) { "date" } else { "text" }
@@ -93,7 +75,6 @@ pub fn control(key: str, kind: str, pairs: [(str, str)], prefix: str = "", local
             let selected = if raw == "true" { " selected" } else { "" }
             "<select name='$name'><option value='false'>${locale.text("no")}</option><option value='true'$selected>${locale.text("yes")}</option></select>"
         },
-        "rich_text" => "<textarea required name='$name' aria-describedby='hint-$name'>${html.escape_text(raw)}</textarea><small id='hint-$name'>${locale.text("hint.rich")}</small>",
         "text" => "<textarea required name='$name'>${html.escape_text(raw)}</textarea>",
         "string" => "<input required name='$name' value='$value'>",
         "optional_reference" => "<input data-optional name='$name' type='number' min='1' step='1' value='$value'>",

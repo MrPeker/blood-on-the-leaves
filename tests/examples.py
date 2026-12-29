@@ -907,6 +907,66 @@ def check_time_zones(app, options):
         assert request(port, "GET", path, 200) == [seed]
 
 
+def check_rich_text(app, options):
+    journal = app.name == "journal"
+    parent, detail, field, feed = (
+        ("/posts/1", "/posts/1", "body", "/read")
+        if journal
+        else ("/projects/1", "/projects/1/brief", "summary", "/board")
+    )
+    key = field if journal else "brief_attributes[summary]"
+    raw = (
+        "## Lake & sky\n**__Day__** ~~mist~~\n- Water\n- İz 🐾\n"
+        "> <em>literal</em> \\*\\*plain\\*\\*\n`**Code**`\n</textarea><b>ice</b>"
+    )
+    with server(app, **options) as port:
+        saved = request(port, "GET", detail, 200)
+        form = {"_method": "patch"}
+        if journal:
+            form["title"] = saved["title"]
+        else:
+            form.update(
+                {
+                    "name": request(port, "GET", parent, 200)["name"],
+                    "brief_attributes[id]": saved["id"],
+                }
+            )
+        edit = page(port, parent + "/edit", "tr")
+        assert f"id='rich-{key}' name='{key}'" in edit and "Kalın" in edit
+        assert f"for='rich-{key}'" in edit and "data-rich required" in edit
+        for invalid in ["****", "##  \n-  \n>  ", "**__ __**"]:
+            request(port, "PATCH", detail, 422, {field: invalid})
+            post_form(port, parent, {**form, key: invalid}, 422)
+        assert request(port, "GET", detail, 200) == saved
+        post_form(port, parent, {**form, key: raw.replace("\n", "\r\n")}, 303, parent)
+        assert request(port, "GET", detail, 200) == {**saved, field: raw}
+        assert "&lt;/textarea&gt;&lt;b&gt;ice&lt;/b&gt;" in page(port, detail + "/edit")
+    with server(app, **options) as port:
+        assert request(port, "GET", detail, 200)[field] == raw
+        for url in [feed, detail]:
+            markup = page(port, url)
+            for value in (
+                "<h2>Lake &amp; sky</h2>",
+                "<strong><em>Day</em></strong> <s>mist</s>",
+                "<ul><li>Water</li><li>İz 🐾</li></ul>",
+                "<blockquote>&lt;em&gt;literal&lt;/em&gt; **plain**</blockquote>",
+                "<code>**Code**</code>",
+                "&lt;/textarea&gt;&lt;b&gt;ice&lt;/b&gt;",
+            ):
+                assert value in markup, (url, value)
+            assert "<b>ice</b>" not in markup
+        plain = "First\nSecond **bold** and `code`. **unfinished"
+        request(port, "PATCH", detail, 200, {field: plain})
+        assert (
+            "First<br>Second <strong>bold</strong> and <code>code</code>. **unfinished"
+            in page(port, feed)
+        )
+        assert request(port, "PATCH", detail, 200, {field: saved[field]}) == saved
+    print(
+        f"{app.name} formatting, literal HTML, empty marks, nested validation and restart passed"
+    )
+
+
 def check_link_import(app, options):
     if app.name == "journal":
         links, owner, target, field = "taggings", "post_id", "topic_id", "context"
@@ -3444,6 +3504,8 @@ def verify_mailbox(app, options, prefix, channel):
 def verify(base, databases=None):
     journal_options = databases["journal"] if databases else {}
     options = databases["board"] if databases else {}
+    check_rich_text(base / "journal", journal_options)
+    check_rich_text(base / "board", options)
     check_link_import(base / "journal", journal_options)
     check_link_import(base / "board", options)
     check_assignment(base / "journal", journal_options)

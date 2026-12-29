@@ -227,3 +227,11 @@ test "join upserts preserve IDs and locked upserts invalidate stale edits" {
         assert resource_briefs.find(original.id)?.summary == "Revised"
     }
 }
+
+test "rich text has a plain text representation with line boundaries" {
+    let source = "## Field notes\r\n- **__Ice__**\r\n- ~~Fog~~\n> `**pond**` & <mist>\n\\*\\*plain\\*\\*"
+    assert rich_text_plain(source) == "Field notes\nIce\nFog\n**pond** & <mist>\n**plain**"
+    assert rich_text("**open") == "**open"
+    assert rich_text("\\- plain\n\n\\> again") == "- plain<br><br>&gt; again"
+    assert rich_text_plain("##  \n-  \n** **").trim().is_empty()
+}

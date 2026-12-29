@@ -1,6 +1,6 @@
 namespace leaves
 
-priv const USAGE: str = r#"Blood on the Leaves 0.59.0
+priv const USAGE: str = r#"Blood on the Leaves 0.60.0
   leaves new DIRECTORY [--database=postgresql|libpq]
   leaves generate scaffold Post title:string body:text published:boolean
   leaves generate scaffold Invoice amount:money:USD --lock
@@ -84,11 +84,11 @@ priv fn create(dir: str, adapter: str) needs { std.sys.Fs, std.sys.Stdio } fails
         .replace("@serve", if native { PQ_SERVER } else { LOCAL_SERVER })
     std.sys.write_text("$dir/main.blood", server)?
     std.sys.write_text("$dir/config/database", "$adapter\n")?
-    std.sys.write_text("$dir/app/assets/stylesheets/application.css", STYLESHEET)?
-    std.sys.write_text("$dir/app/assets/javascripts/leaves.js", BROWSER_SCRIPT)?
+    std.sys.write_text("$dir/app/assets/stylesheets/application.css", "${STYLESHEET}${RICH_CSS}")?
+    std.sys.write_text("$dir/app/assets/javascripts/leaves.js", "${RICH_EDITOR}${BROWSER_SCRIPT}")?
     std.sys.write_text("$dir/app/asset_helpers.blood", ASSET_HELPERS)?
     compile_assets(dir, false)?
-    std.sys.write_text("$dir/app/views/layout.blood", LAYOUT)?
+    std.sys.write_text("$dir/app/views/layout.blood", LAYOUT.replace("@rich_renderer", RICH_RENDERER))?
     std.sys.write_text("$dir/app/i18n.blood", I18N)?
     std.sys.write_text("$dir/app/formats.blood", FORMATS)?
     std.sys.write_text("$dir/app/decimals.blood", DECIMALS)?
@@ -186,7 +186,7 @@ priv fn execute(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
     }
     let action = args[0]
     if action == "--version" || action == "-v" {
-        std.sys.Stdio.write_out("Leaves 0.59.0\n")?
+        std.sys.Stdio.write_out("Leaves 0.60.0\n")?
         return 0
     }
     if action == "new" && (args.len() == 2 || args.len() == 3) {

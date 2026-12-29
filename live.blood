@@ -75,15 +75,16 @@ for (const section of document.querySelectorAll('[data-collection]')) {
       const fields = document.importNode(template.content, true);
       let index = 0;
       while (section.querySelector('[name*="[' + index + ']"]')) index++;
-      for (const field of fields.querySelectorAll('[name],[id],[aria-describedby]')) {
-        for (const attr of ['name', 'id', 'aria-describedby']) {
+      for (const field of fields.querySelectorAll('[name],[id],[for],[aria-describedby]')) {
+        for (const attr of ['name', 'id', 'for', 'aria-describedby']) {
           if (field.hasAttribute(attr)) field.setAttribute(attr, field.getAttribute(attr).replace('[__index__]', '[' + index + ']'));
         }
       }
       const first = fields.querySelector('input:not([type=hidden]),textarea,select,button');
       section.insertBefore(fields, template);
       refresh();
-      first.focus();
+      activateRichFields(section);
+      (first.closest('.rich-field')?.querySelector('[contenteditable]') || first).focus();
     }
   });
 }

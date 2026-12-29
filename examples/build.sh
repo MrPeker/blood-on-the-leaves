@@ -79,7 +79,7 @@ case "$1" in
     leaves g scaffold Project name:string:unique
     leaves g scaffold Task title:string project:references done:boolean
     leaves g mailbox tasks Task project_id:route title:subject done:false --receipt
-    leaves g scaffold Brief project:references:unique summary:text
+    leaves g scaffold Brief project:references:unique summary:rich_text
     leaves g routes Project Brief --singular
     leaves g routes Project Brief --singular --prefix=/api/v1 --only=show
     leaves g nested Project Brief --allow-destroy --replace=explicit

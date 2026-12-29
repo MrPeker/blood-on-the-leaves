@@ -96,7 +96,7 @@ priv fn render(locale: app.Locale, zone: app.Zone) -> http.Response needs { sql.
             body.push("<p><a href='${app.polymorphic_path(idea)?}'>${html.escape_text(idea.title)}</a></p>")
         }
         if briefs.remove(project.id) is .Some(brief) {
-            body.push("<p><a href='${app.polymorphic_path(brief, parent)?}'>${html.escape_text(brief.summary)}</a></p>")
+            body.push("<div class='rich-content'><a href='${app.polymorphic_path(brief, parent)?}'>${app.rich_text(brief.summary)}</a></div>")
         } else {
             body.push("<a href='${app.new_polymorphic_path(app.resource_briefs.collection(), parent)?}'>${locale.text("brief.add")}</a>")
         }

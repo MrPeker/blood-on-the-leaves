@@ -41,7 +41,7 @@ priv fn render(locale: app.Locale, zone: app.Zone) -> http.Response needs { sql.
         } else {
             body.push("<small><a href='${app.new_polymorphic_path(app.resource_locations.collection(), parent)?}'>${locale.text("location.add")}</a></small>")
         }
-        body.push("<p>${app.rich_text(post.body)}</p>")
+        body.push("<div class='rich-content'>${app.rich_text(post.body)}</div>")
         let trips = visits.remove(post.id) ?? []
         trips.sort_by { a, b => if a.visited_on == b.visited_on { b.id.cmp(a.id) } else { b.visited_on.cmp(a.visited_on) } }
         for trip in trips {

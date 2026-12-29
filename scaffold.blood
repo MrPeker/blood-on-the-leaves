@@ -257,6 +257,7 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
             batches: std.sys.Fs.exists("app/batches.blood")?,
             bulk: std.sys.Fs.exists("app/bulk.blood")?,
             inserts: std.sys.Fs.exists("app/inserts.blood")?,
+            rich_editor: std.sys.Fs.exists("app/views/layout.blood")? && std.sys.Fs.read_text("app/views/layout.blood")?.contains("pub fn rich_text_plain("),
             deep_routes: routing && std.sys.Fs.read_text("app/routing.blood")?.contains("pub fn Links.check_ancestors("),
         }
         let code = render(name, fields, features)

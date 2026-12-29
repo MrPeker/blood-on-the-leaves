@@ -1,0 +1,456 @@
+namespace leaves
+
+priv const RICH_CSS: str = r###"
+.rich-content,.rich-field{overflow-wrap:anywhere}
+.rich-content{margin:1em 0;white-space:pre-wrap}
+.rich-field{margin-bottom:20px}
+.rich-field textarea{margin-bottom:0}
+.rich-field [hidden]{display:none}
+.rich-editor{background:#fff;color:#181817;border:1px solid #aaa;border-radius:6px;margin-top:6px;overflow:hidden}
+.rich-editor:focus-within{outline:2px solid currentColor;outline-offset:2px}
+.rich-tools{display:flex;flex-wrap:wrap;gap:3px;padding:6px;border-bottom:1px solid #ddd;background:#fafafa}
+.rich-tools button{display:inline-flex;align-items:center;justify-content:center;background:transparent;color:inherit;min-height:34px;min-width:34px;padding:4px 7px;font:500 15px/1 system-ui;border-radius:4px}
+.rich-tools button:hover:enabled{background:#e9e9e9}
+.rich-tools button[aria-pressed=true],.rich-tools button[aria-pressed=true]:hover{background:#272724;color:#fff}
+.rich-tools button:disabled{opacity:.35;cursor:default}
+.rich-tools button:focus-visible{outline:2px solid currentColor;outline-offset:-3px}
+.rich-tools button:last-child{margin-inline-start:auto}
+.rich-tools svg{height:18px;width:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.rich-input{display:block;padding:12px;min-height:145px;max-height:65vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;outline:0;tab-size:4}
+.rich-input [data-block=heading]{font-size:1.4em;font-weight:700}
+.rich-input [data-block=quote]{border-inline-start:3px solid #aaa;padding-inline-start:10px;color:#555}
+.rich-input [data-block=list]::before{content:"• ";color:#555}
+.rich-input code,.rich-content code,dd code{background:#eee;color:#282823;border-radius:3px}
+.rich-field textarea.rich-source{font:15px/1.6 ui-monospace,monospace;border:0;margin:0;padding:12px;outline:0}
+.rich-field small{display:block;padding:6px 0}
+.rich-field [role=alert]{margin:4px 0;font:inherit}
+"###
+
+priv const RICH_EDITOR: str = r###"// Keep the submitted textarea as the source of truth. The editing surface
+// contains text nodes and fixed formatting elements, never submitted HTML.
+const activateRichFields = (() => {
+  const labels = new Map(JSON.parse(document.body.dataset.messages || '[]'));
+  const marks = [['code', '`', 8], ['strong', '**', 1], ['em', '__', 2], ['s', '~~', 4]];
+  const blocks = {heading: '## ', quote: '> ', list: '- '};
+  const tools = {
+    bold: 'M6 3h7a4.5 4.5 0 0 1 0 9H6zm0 9h8a4.5 4.5 0 0 1 0 9H6z',
+    italic: 'M10 4h9M5 20h9M14.5 4l-5 16',
+    strike: 'M17 6c-1-4-10-4-10 1 0 2 2 3 5 4M3 12h18M7 17c1 5 11 5 11 0 0-2-2-3-4-4',
+    code: 'M7 7l-5 5 5 5M17 7l5 5-5 5M14 4l-4 16',
+    heading: 'M5 4v16M19 4v16M5 12h14',
+    quote: 'M3 14q0-8 7-9M3 14h6v6H3zM14 14q0-8 7-9M14 14h6v6h-6z',
+    list: 'M3 6h1M3 12h1M3 18h1M9 6h12M9 12h12M9 18h12',
+    undo: 'M8 5l-5 5 5 5M3 10h11a6 6 0 0 1 6 6v3',
+    redo: 'M16 5l5 5-5 5M21 10H10a6 6 0 0 0-6 6v3',
+    source: ''
+  };
+  const modes = {bold: 1, italic: 2, strike: 4, code: 8};
+  const editors = new WeakMap();
+  const ui = name => labels.get('rich.' + name);
+  const element = (tag, cls) => {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    return node;
+  };
+
+  // Text and style offsets use the same UTF-16 units as browser selections.
+  // Split at unescaped pairs in the same order as rich_inline on the server.
+  function parse(raw) {
+    const doc = {text: '', styles: [], lines: []};
+    const escaped = /\\([\\`*_~#>\-])/g;
+    function append(value, style) {
+      const text = value.replace(escaped, '$1');
+      doc.text += text;
+      for (let i = 0; i < text.length; i++) doc.styles.push(style);
+    }
+    function read(value, level, style) {
+      if (!value) return;
+      if (level === marks.length) return append(value, style);
+      const [,marker, bit] = marks[level];
+      let start = 0, left = -1;
+      for (let i = 0; i < value.length; i++) {
+        if (value[i] === '\\') { i++; continue; }
+        if (!value.startsWith(marker, i)) continue;
+        if (left === -1) left = i;
+        else {
+          read(value.slice(start, left), level + 1, style);
+          const inner = value.slice(left + marker.length, i);
+          if (bit === 8) append(inner, bit);
+          else read(inner, level + 1, style | bit);
+          left = -1;
+          start = i + marker.length;
+        }
+        i += marker.length - 1;
+      }
+      read(value.slice(start), level + 1, style);
+    }
+    for (const line of raw.split('\n')) {
+      if (doc.lines.length) append('\n', 0);
+      const kind = Object.keys(blocks).find(k => line.startsWith(blocks[k])) || '';
+      doc.lines.push(kind);
+      read(line.slice(kind ? blocks[kind].length : 0), 0, 0);
+    }
+    return doc;
+  }
+
+  function serialize(doc) {
+    const {text, styles} = doc;
+    // Close inner marks before changing the containing mark.
+    function span(start, end, level) {
+      if (level === marks.length) return text.slice(start, end).replace(/[\\`*_~]/g, '\\$&');
+      const [,marker, bit] = marks[level];
+      let result = '';
+      while (start < end) {
+        let next = start + 1;
+        while (next < end && !((styles[start] ^ styles[next]) & bit)) next++;
+        const wrap = styles[start] & bit ? marker : '';
+        result += wrap + span(start, next, level + 1) + wrap;
+        start = next;
+      }
+      return result;
+    }
+    let start = 0;
+    return doc.lines.map(kind => {
+      const newline = text.indexOf('\n', start);
+      const end = newline < 0 ? text.length : newline;
+      const line = span(start, end, 0);
+      start = end + 1;
+      return kind ? blocks[kind] + line : line.replace(/^(## |[->] )/, '\\$&');
+    }).join('\n');
+  }
+
+  function mount(field) {
+    const wrapper = field.closest('.rich-field');
+    const label = wrapper.querySelector('label');
+    const hint = wrapper.querySelector('small');
+    const panel = element('div', 'rich-editor');
+    const bar = element('div', 'rich-tools');
+    const surface = element('div', 'rich-input');
+    const alert = element('div');
+    const buttons = {};
+    bar.setAttribute('role', 'group');
+    bar.setAttribute('aria-label', ui('format'));
+    surface.setAttribute('contenteditable', 'plaintext-only');
+    if (surface.contentEditable !== 'plaintext-only') return;
+    surface.setAttribute('role', 'textbox');
+    surface.setAttribute('aria-multiline', 'true');
+    surface.setAttribute('aria-label', label.textContent);
+    alert.setAttribute('role', 'alert');
+    alert.id = 'error-' + field.id;
+    alert.hidden = true;
+    surface.setAttribute('aria-describedby', alert.id);
+    wrapper.insertBefore(panel, field);
+    panel.append(bar, surface, field);
+    wrapper.append(alert);
+    field.classList.add('rich-source');
+    let doc = parse(field.value);
+    let cursor = [0, 0], pending = null, composing = false;
+    const undo = [], redo = [];
+    const snapshot = () => ({raw: field.value, cursor: cursor.slice()});
+    const lineAt = index => doc.text.slice(0, index).split('\n').length - 1;
+    const current = () => pending ?? (doc.styles[cursor[0] - 1] || (cursor[0] === 0 ? doc.styles[0] : 0) || 0);
+    function selected(bit) {
+      const [a,b] = cursor;
+      if (a === b) return !!(current() & bit);
+      for (let i = a; i < b; i++) if (doc.text[i] !== '\n' && !(doc.styles[i] & bit)) return false;
+      return true;
+    }
+    function refresh() {
+      for (const [key, button] of Object.entries(buttons)) {
+        button.disabled = !field.hidden && key !== 'source';
+        if (key === 'undo' || key === 'redo') button.disabled ||= !(key === 'undo' ? undo : redo).length;
+        else {
+          const on = key === 'source' ? !field.hidden :
+            key in blocks ? doc.lines[lineAt(cursor[0])] === key : selected(modes[key]);
+          button.setAttribute('aria-pressed', String(on));
+        }
+      }
+    }
+    function offset(node, end) {
+      const r = document.createRange();
+      r.selectNodeContents(surface);
+      r.setEnd(node, end);
+      return r.toString().length;
+    }
+    function remember() {
+      const sel = getSelection();
+      if (composing || !sel.rangeCount || !surface.contains(sel.anchorNode) || !surface.contains(sel.focusNode)) return;
+      const range = sel.getRangeAt(0);
+      const a = offset(range.startContainer, range.startOffset);
+      const b = range.collapsed ? a : offset(range.endContainer, range.endOffset);
+      if (cursor[0] !== a || cursor[1] !== b) pending = null;
+      cursor = [a,b];
+      refresh();
+    }
+    function restore() {
+      const range = document.createRange();
+      const walker = document.createTreeWalker(surface, NodeFilter.SHOW_TEXT);
+      const point = index => {
+        walker.currentNode = surface;
+        let node;
+        while ((node = walker.nextNode())) {
+          if (index <= node.length) return [node, index];
+          index -= node.length;
+        }
+        return [surface, 0];
+      };
+      range.setStart(...point(cursor[0]));
+      range.setEnd(...point(cursor[1]));
+      surface.focus({preventScroll:true});
+      const sel = getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      const box = surface.getBoundingClientRect();
+      const caret = range.getBoundingClientRect();
+      if (caret.height && caret.bottom > box.bottom) surface.scrollTop += caret.bottom - box.bottom + 12;
+      if (caret.height && caret.top < box.top) surface.scrollTop -= box.top - caret.top + 12;
+    }
+    function draw(focus = true) {
+      const fragment = document.createDocumentFragment();
+      let index = 0;
+      for (const [number,line] of doc.text.split('\n').entries()) {
+        if (number) { fragment.append('\n'); index++; }
+        const row = element('span');
+        row.dataset.block = doc.lines[number];
+        const end = index + line.length;
+        while (index < end) {
+          const style = doc.styles[index];
+          let next = index + 1;
+          while (next < end && doc.styles[next] === style) next++;
+          let node = row;
+          for (const [tag,,bit] of marks) {
+            if (style & bit) {
+              const child = element(tag);
+              node.append(child);
+              node = child;
+            }
+          }
+          node.append(doc.text.slice(index, next));
+          index = next;
+        }
+        fragment.append(row);
+      }
+      if (!doc.text || doc.text.endsWith('\n')) fragment.append(element('br'));
+      surface.replaceChildren(fragment);
+      if (focus) restore();
+      refresh();
+    }
+    function validity() {
+      const empty = field.required && !doc.text.trim();
+      field.setCustomValidity(empty ? ui('required') : '');
+      surface.setAttribute('aria-required', String(field.required));
+      if (!empty) { alert.hidden = true; surface.removeAttribute('aria-invalid'); }
+    }
+    function save() {
+      field.value = serialize(doc);
+      validity();
+      draw();
+      field.dispatchEvent(new Event('input', {bubbles:true}));
+    }
+    function record() {
+      undo.push(snapshot());
+      let size = 0;
+      for (let i = undo.length - 1; i >= 0; i--) {
+        size += undo[i].raw.length;
+        if (undo.length - i > 60 || (size > 2000000 && i !== undo.length - 1)) {
+          undo.splice(0, i + 1);
+          break;
+        }
+      }
+      redo.length = 0;
+    }
+    function travel(from, to) {
+      if (!from.length) return;
+      to.push(snapshot());
+      const prior = from.pop();
+      field.value = prior.raw;
+      doc = parse(prior.raw);
+      cursor = prior.cursor;
+      pending = null;
+      validity();
+      draw();
+      field.dispatchEvent(new Event('input', {bubbles:true}));
+    }
+    function insert(text, a = cursor[0], b = cursor[1]) {
+      record();
+      const style = pending ?? (a < b ? doc.styles[a] : current());
+      const first = lineAt(a), last = lineAt(b);
+      const lines = text.split('\n');
+      const next = doc.lines[first] === 'heading' ? '' : doc.lines[first];
+      doc.lines = doc.lines.slice(0, first + 1).concat(
+        Array(lines.length - 1).fill(next), doc.lines.slice(last + 1));
+      doc.styles = doc.styles.slice(0, a).concat(Array(text.length).fill(style), doc.styles.slice(b));
+      doc.text = doc.text.slice(0, a) + text + doc.text.slice(b);
+      cursor = [a + text.length, a + text.length];
+      if (text.includes('\n')) pending = 0;
+      save();
+    }
+    function lineBreak() {
+      const start = cursor[0], line = lineAt(start);
+      if (start === cursor[1] && doc.lines[line] &&
+          (!start || doc.text[start - 1] === '\n') &&
+          (start === doc.text.length || doc.text[start] === '\n')) {
+        record();
+        doc.lines[line] = '';
+        save();
+      } else insert('\n');
+    }
+    function mode(source, focus = true) {
+      field.hidden = !source;
+      hint.hidden = !source;
+      surface.hidden = source;
+      pending = null;
+      if (source) {
+        if (focus) field.focus();
+        refresh();
+      } else {
+        doc = parse(field.value);
+        cursor = [0,0];
+        draw(focus);
+      }
+      validity();
+    }
+    function action(key) {
+      if (key === 'source') return mode(field.hidden);
+      if (key === 'undo') return travel(undo, redo);
+      if (key === 'redo') return travel(redo, undo);
+      const [a,b] = cursor;
+      if (key in blocks) {
+        record();
+        const first = lineAt(a), last = lineAt(Math.max(a, b - 1));
+        const target = doc.lines[first] === key ? '' : key;
+        doc.lines.fill(target, first, last + 1);
+      } else {
+        const bit = modes[key], remove = selected(bit);
+        const toggle = style => remove ? style & ~bit : bit === 8 ? 8 : (style & 7) | bit;
+        if (a === b) {
+          pending = toggle(current());
+          restore();
+          refresh();
+          return;
+        }
+        record();
+        for (let i = a; i < b; i++) doc.styles[i] = toggle(doc.styles[i]);
+      }
+      save();
+    }
+
+    for (const [name, path] of Object.entries(tools)) {
+      const button = element('button');
+      button.type = 'button';
+      button.title = ui(name);
+      button.setAttribute('aria-label', ui(name));
+      if (path) {
+        const ns = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(ns, 'svg');
+        svg.setAttribute('viewBox', '0 0 24 24');
+        svg.setAttribute('aria-hidden', 'true');
+        const shape = document.createElementNS(ns, 'path');
+        shape.setAttribute('d', path);
+        svg.append(shape);
+        button.append(svg);
+      } else button.textContent = ui(name);
+      button.addEventListener('mousedown', event => { remember(); event.preventDefault(); });
+      button.addEventListener('click', () => action(name));
+      bar.append(button);
+      buttons[name] = button;
+    }
+    surface.addEventListener('keydown', event => {
+      if (event.isComposing || event.altKey || !(event.ctrlKey || event.metaKey)) return;
+      const key = {b:'bold', i:'italic', z:event.shiftKey ? 'redo' : 'undo', y:'redo'}[event.key.toLowerCase()];
+      if (key) {
+        event.preventDefault();
+        remember();
+        action(key);
+      }
+    });
+    surface.addEventListener('paste', event => {
+      event.preventDefault();
+      const text = event.clipboardData.getData('text/plain');
+      if (text) { remember(); insert(text.replace(/\r\n?/g, '\n')); }
+    });
+    surface.addEventListener('drop', event => event.preventDefault());
+    surface.addEventListener('beforeinput', event => {
+      if (composing || event.isComposing || !event.cancelable) return;
+      remember();
+      switch (event.inputType) {
+        case 'insertText':
+          if (event.data !== null) { event.preventDefault(); insert(event.data); }
+          break;
+        case 'insertParagraph': case 'insertLineBreak':
+          event.preventDefault();
+          lineBreak();
+          break;
+        case 'historyUndo': case 'historyRedo':
+          event.preventDefault();
+          action(event.inputType === 'historyUndo' ? 'undo' : 'redo');
+          break;
+        case 'deleteContentBackward': case 'deleteContentForward': case 'deleteByCut': {
+          const [r] = event.getTargetRanges?.() || [];
+          const a = r ? offset(r.startContainer, r.startOffset) : cursor[0];
+          const b = r ? offset(r.endContainer, r.endOffset) : cursor[1];
+          if (a !== b) { event.preventDefault(); insert('', a, b); }
+          else if (event.inputType === 'deleteContentBackward' && doc.lines[lineAt(a)] &&
+                   (!a || doc.text[a - 1] === '\n')) {
+            event.preventDefault();
+            action(doc.lines[lineAt(a)]);
+          }
+          break;
+        }
+      }
+    });
+    // Composition, autocorrect and non-cancelable edits use the browser's
+    // final text. Retain the styles on both sides of the replacement.
+    function reconcile() {
+      if (composing) return;
+      const text = surface.textContent, old = doc.text;
+      if (text === old) return;
+      let a = 0, b = old.length, end = text.length;
+      while (a < cursor[0] && a < end && old[a] === text[a]) a++;
+      while (b > a && end > a && old[b - 1] === text[end - 1]) { b--; end--; }
+      insert(text.slice(a, end), a, b);
+    }
+    surface.addEventListener('compositionstart', () => { remember(); composing = true; });
+    surface.addEventListener('compositionend', () => { composing = false; reconcile(); });
+    surface.addEventListener('input', reconcile);
+    field.addEventListener('input', () => {
+      if (field.hidden) return;
+      undo.length = redo.length = 0;
+      doc = parse(field.value);
+      validity();
+    });
+    field.addEventListener('invalid', event => {
+      if (!field.hidden) return;
+      event.preventDefault();
+      surface.setAttribute('aria-invalid','true');
+      alert.textContent = field.validationMessage;
+      alert.hidden = false;
+      surface.focus();
+    });
+    label.addEventListener('click', event => {
+      if (field.hidden) { event.preventDefault(); surface.focus(); }
+    });
+    editors.set(surface, {remember, validity, reset() {
+      undo.length = redo.length = 0;
+      mode(false, false);
+    }});
+    mode(false, false);
+  }
+
+  document.addEventListener('selectionchange', () => editors.get(document.activeElement)?.remember());
+  document.addEventListener('change', event => {
+    if (event.target.matches('[data-destroy],[data-replace]')) {
+      event.target.closest('fieldset').querySelectorAll('.rich-input').forEach(node => editors.get(node)?.validity());
+    }
+  });
+  document.addEventListener('reset', event => queueMicrotask(() => {
+    if (!event.defaultPrevented) event.target.querySelectorAll('.rich-input').forEach(node => editors.get(node)?.reset());
+  }));
+  return container => {
+    for (const field of container.querySelectorAll('textarea[data-rich]')) {
+      if (!field.closest('.rich-editor')) mount(field);
+    }
+  };
+})();
+activateRichFields(document);
+"###

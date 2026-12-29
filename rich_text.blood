@@ -1,0 +1,96 @@
+namespace leaves
+
+// Markers in the visual editor and the server have the same precedence.
+// A fixed set of tags keeps submitted text out of the HTML syntax.
+priv const RICH_RENDERER: str = r###"priv fn rich_escape(c: u8) -> bool {
+    c == 92 || c == 96 || c == 42 || c == 95 || c == 126 || c == 35 || c == 62 || c == 45
+}
+
+priv fn rich_literal(text: str, markup: bool) -> str {
+    let out = ""
+    let start = 0u64
+    let i = 0u64
+    while i + 1 < text.len() {
+        if text.byte(i) == 92 && rich_escape(text.byte(i + 1)) {
+            out.push(text[start..i])
+            start = i + 1
+            i += 1
+        }
+        i += 1
+    }
+    out.push(text[start..text.len()])
+    if markup { html.escape_text(out) } else { move out }
+}
+
+priv fn rich_marker(text: str, marker: str, start: u64) -> Option<u64> {
+    let i = start
+    while i + marker.len() <= text.len() {
+        if text.byte(i) == 92 && i + 1 < text.len() && rich_escape(text.byte(i + 1)) {
+            i += 2
+        } else if text.byte(i) == marker.byte(0) && (marker.len() == 1 || text.byte(i + 1) == marker.byte(1)) {
+            return .Some(i)
+        } else { i += 1 }
+    }
+    .None
+}
+
+priv fn rich_inline(text: str, level: u64, markup: bool) -> str {
+    if text.is_empty() { return "" }
+    let (marker, tag) = match level {
+        0 => ("`", "code"),
+        1 => ("**", "strong"),
+        2 => ("__", "em"),
+        3 => ("~~", "s"),
+        _ => return rich_literal(text, markup),
+    }
+    let out = ""
+    let start = 0u64
+    while start < text.len() {
+        let left = rich_marker(text, marker, start) ?? break
+        let inner = left + marker.len()
+        let right = rich_marker(text, marker, inner) ?? break
+        out.push(rich_inline(text[start..left], level + 1, markup))
+        if markup { out.push("<$tag>") }
+        if level == 0 { out.push(rich_literal(text[inner..right], markup)) }
+        else { out.push(rich_inline(text[inner..right], level + 1, markup)) }
+        if markup { out.push("</$tag>") }
+        start = right + marker.len()
+    }
+    out.push(rich_inline(text[start..text.len()], level + 1, markup))
+    move out
+}
+
+priv fn rich_content(text: str, markup: bool) -> str {
+    let out = ""
+    let list = false
+    let previous_text = false
+    for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n") {
+        let (prefix, tag) = if line.starts_with("## ") { (3u64, "h2") }
+            else if line.starts_with("> ") { (2u64, "blockquote") }
+            else if line.starts_with("- ") { (2u64, "li") }
+            else { (0u64, "") }
+        if markup {
+            if list && tag != "li" { out.push("</ul>") }
+            if !list && tag == "li" { out.push("<ul>") }
+            list = tag == "li"
+            if tag.is_empty() {
+                if previous_text { out.push("<br>") }
+            } else { out.push("<$tag>") }
+        } else if previous_text { out.push("\n") }
+        out.push(rich_inline(line[prefix..line.len()], 0, markup))
+        if markup && !tag.is_empty() { out.push("</$tag>") }
+        previous_text = !markup || tag.is_empty()
+    }
+    if list { out.push("</ul>") }
+    move out
+}
+
+pub fn rich_text(text: str) -> str {
+    rich_content(text, true)
+}
+
+// Escape the result for the destination when using plain text in a view.
+pub fn rich_text_plain(text: str) -> str {
+    rich_content(text, false)
+}
+"###

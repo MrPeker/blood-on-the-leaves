@@ -14,6 +14,7 @@ The [framework repository](https://github.com/MrPeker/blood-on-the-leaves/tree/m
 
 - For the journal, edit `examples/journal/read.in`, the stylesheet, seed data or README.
 - For the board, edit `examples/board/board.in`, the stylesheet, seed data or README.
+- Check the [visual editor](https://leaves.mrpeker.com/docs#rich-text) in a Journal post and a Board brief. Test an empty submission, undo, source editing and a page reload. Check the saved text with JavaScript disabled.
 - Edit `examples/import_links.in` for topic contexts and member roles. Import the same pair twice. Check the ID and saved value. Try a missing reference in the last row and check that the first row stays unchanged.
 - Edit `examples/assign_selected.in` for [group assignments](https://leaves.mrpeker.com/docs#bulk). Assign one record in a second browser before you submit. Check that the conflict leaves the other records unchanged.
 - Check [batch reads](https://leaves.mrpeker.com/docs#batches) with `batch=1`. Delete the last record on a page. Follow the next link and check the search and parent record.

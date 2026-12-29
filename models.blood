@@ -360,6 +360,7 @@ priv struct Features {
     batches: bool = false,
     bulk: bool = false,
     inserts: bool = false,
+    rich_editor: bool = false,
     versioned: bool = false,
 }
 
@@ -557,6 +558,9 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
         } else if date || datetime {
             validate.push("    if !app.valid_${field.widget}(input.$member) { return false }\n")
             check_patch.push("    if input.$member is .Set(value) && !app.valid_${field.widget}(value) { return false }\n")
+        } else if field.widget == "rich_text" && features.rich_editor {
+            validate.push("    if app.rich_text_plain(input.$member).trim().is_empty() { return false }\n")
+            check_patch.push("    if input.$member is .Set(value) && app.rich_text_plain(value).trim().is_empty() { return false }\n")
         } else if kind == "str" && !field.optional {
             validate.push("    if input.$member.trim().is_empty() { return false }\n")
             check_patch.push("    if input.$member is .Set(value) && value.trim().is_empty() { return false }\n")
@@ -604,7 +608,8 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
         let widget = if choice { "optional_${field.widget}" } else if field.optional { "optional_reference" } else { field.widget.clone() }
         let propagate = if choice { "" } else { "?" }
         let extra = if datetime { ", zone" } else if decimal { ", \"${field.widget}\"" } else { "" }
-        form.push("        $member: app.read_$reader(pairs, \"$key\"$extra)$propagate,\n")
+        let normalize = if field.widget == "rich_text" { r#".replace("\r\n", "\n").replace("\r", "\n")"# } else { "" }
+        form.push("        $member: app.read_$reader(pairs, \"$key\"$extra)$propagate$normalize,\n")
         widgets.push("(\"$key\", \"$widget\")")
         controls.push("    body.push(app.control(\"$key\", \"$widget\", pairs))\n")
         let display = if decimal {

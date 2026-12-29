@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.59.0/leaves-0.59.0.zip">Leaves 0.59.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.59.0.zip
-cd leaves-0.59.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.60.0/leaves-0.60.0.zip">Leaves 0.60.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.60.0.zip
+cd leaves-0.60.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -58,7 +58,7 @@ leaves server</pre>
       <p>Declare a field as <code>name:type</code>. Append <code>:unique</code> to enforce uniqueness in the database. Leaves assigns a numeric <code>id</code>. Other fields are required on create and replace unless you declare an <a href="#optional">optional reference</a>.</p>
       <table><tr><th>Type</th><th>Meaning</th></tr>
       <tr><td>string, text</td><td>Nonblank text. The form uses an input or a multiline text area.</td></tr>
-      <tr><td>rich_text</td><td>Text with **bold**, inline code between backticks and line breaks. The detail page escapes HTML. JSON stores the original text.</td></tr>
+      <tr><td>rich_text</td><td><a href="#rich-text">Visual editor</a> for formatted text. The detail page escapes HTML. JSON stores the markup as text.</td></tr>
       <tr><td>integer</td><td>Signed 64-bit integer</td></tr><tr><td>float</td><td>Double precision number</td></tr>
       <tr><td>date</td><td>Calendar date in YYYY-MM-DD format</td></tr>
       <tr><td>datetime</td><td>UTC timestamp with whole seconds. Forms use the <a href="#time-zones">application time zone</a>.</td></tr>
@@ -134,6 +134,39 @@ for post in posts {
     }
 }</pre>
       <p>This example appends text to the page body. Each parent consumes its group once. Sort a group before rendering if order matters. See the <a href="#examples">journal and board</a> for complete handlers.</p>
+    </article>
+    <article id="rich-text">
+      <h1>Edit rich text</h1>
+      <p>Use a rich text field for an article, a project brief or a reply. Start in a fresh directory with the <a href="#start">Leaves CLI</a> on your path.</p>
+      <pre>leaves new notebook
+cd notebook
+leaves g scaffold Post title:string body:rich_text
+leaves db:prepare
+leaves server</pre>
+      <p>Open <a href="http://127.0.0.1:3000/posts/new">a new post</a>. Enter a title and a sentence. Select a word and choose <strong>Bold</strong>. Choose <strong>Italic</strong> to combine the two styles. Select <strong>Save</strong> and check the result. Open the edit page to make another change.</p>
+      <h2>Use the editor</h2>
+      <p>Select a word or choose a style before typing. Use Ctrl+B and Ctrl+I for bold and italic. On a Mac use Command. Use the toolbar to undo or redo an edit. Inline code replaces other styles on the selected text.</p>
+      <p>Choose a heading, quote or bulleted list for the current line. Select several lines to change them together. Press Enter twice to leave a list or quote. The editor pastes plain text. It does not upload files or accept HTML.</p>
+      <p>Choose <strong>Source</strong> to edit the markup. Select it again to return to visual editing. Without JavaScript, enter the markup in the text area. Try this example.</p>
+      <pre>## By the pond
+A **bright** __blue__ feather.
+- ~~East~~ North bank
+- `06:30` near the bridge
+&gt; Bring binoculars.</pre>
+      <p>Start headings with <code>## </code>, quotes with <code>&gt; </code> and list items with <code>- </code>. Include the space. A backslash before a marker displays it literally. Use <code>\\</code> for one backslash. An empty field or a field with only formatting and spaces fails validation.</p>
+      <h2>Read and write the same field</h2>
+      <p>The database stores a string. Forms normalize line endings to LF. The JSON API accepts and returns the markup. To create a post from a terminal, run this command.</p>
+      <pre>curl -H 'Content-Type: application/json' -d '{"title":"Reeds","body":"## Pond\n**Two** birds\n- Heron\n- Egret"}' http://127.0.0.1:3000/posts</pre>
+      <p>Use these helpers in your application. Place the formatted result in a block container. It can include headings, lists and quotes. The renderer escapes the original text before adding formatting. A pasted HTML tag appears as text.</p>
+      <pre>let formatted = app.rich_text(post.body)
+let plain = app.rich_text_plain(post.body)</pre>
+      <p>Use the plain result for a text message. Escape it for its destination if you insert it in HTML. The editor does not support embedded attachments or links. Use the record attachment endpoint for a separate file.</p>
+      <h2>Try both examples</h2>
+      <p>In <a href="#examples">Journal</a>, edit the first post. The feed shows the saved formatting. In Board, edit the first project. Format its brief summary and save the parent. The brief also has its own edit page.</p>
+      <h2>Upgrade an existing application</h2>
+      <p>Back up your data. Check the rendering of existing double underscores, double tildes, line prefixes and backslashes. Escape markers that must stay literal. The schema and the JSON field type stay the same.</p>
+      <p>Generate a fresh project with the same adapter. Merge <code>app/views/layout.blood</code>, <code>app/i18n.blood</code>, <code>app/nested.blood</code>, <code>app/assets/javascripts/leaves.js</code> and the base styles from <code>app/assets/stylesheets/application.css</code>. Keep your custom styles and translations.</p>
+      <p>Merge the model checks, controller form reader and field definitions from a matching scaffold. Replace paragraph wrappers around formatted text with block containers. Run <code>leaves assets:precompile</code>, rebuild the application and test a saved record.</p>
     </article>
     <article id="optional">
       <h1>Optional references</h1>
@@ -2010,6 +2043,7 @@ X-Leaves-Envelope-To: tasks+1@inbox.example.invalid</pre>
     </article>
     <article id="examples">
       <h1>Example projects</h1>
+      <p>Try the <a href="#rich-text">visual editor</a> in a Journal post or a Board project brief. Save a list, open the record again and switch to source mode.</p>
       <p>Try <a href="#bulk">bulk writes</a> on the first post or project. Apply a topic context or member role twice. Check that each link keeps its ID.</p>
       <p>Use the native examples with <a href="#clusters">independent clusters</a> to try two servers with the same database name.</p>
       <p>Try <a href="#shards">database shards</a> with Journal or Board. Seed both development databases. Post a reply or complete a task on north. Check that south stays unchanged.</p>
@@ -2420,6 +2454,9 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.60.0</h2>
+      <p>Use the <a href="#rich-text">visual editor</a> for Journal posts, Board briefs and generated rich text fields. The editor supports nested forms, source editing, keyboard shortcuts, undo and redo.</p>
+      <p>The database schema stays the same from 0.59. Review existing formatting markers and update the generated views, form readers, assets and validation together.</p>
       <h2>0.59.0</h2>
       <p><a href="#bulk">Insert several records in one transaction</a>. Skip duplicates, reject the group or update selected fields. Journal can set topic contexts together. Board can set member roles together.</p>
       <p>The schema stays the same from 0.58. Update the CLI. Generate a fresh application with the same adapter. Copy <code>app/inserts.blood</code>. Merge the generated insert methods into your models. Rebuild and test the application.</p>
