@@ -2235,6 +2235,11 @@ def check_journal_metrics(app, options):
             env["LEAVES_DATABASE"] = str(app / "development.sqlite3")
         headers = {"Authorization": f"Gateway {key}", "X-Leaves-Role": "reader"}
         with server(app, **env) as port:
+            for path in (
+                "/_leaves/mailers",
+                "/_leaves/mailers/comments_receipt/saved?view=eml",
+            ):
+                request(port, "GET", path, 404, **headers)
             path = "/_leaves/metrics"
             request(port, "GET", path, 401)
             request(port, "GET", path, 404, **headers)
@@ -2608,7 +2613,112 @@ def check_sources(app, options):
     print(f"{child} source forms, scopes, validation, deletion and restart passed")
 
 
+def verify_previews(app, options, prefix):
+    index = "/_leaves/mailers"
+    report = index + "/activity_mailer/report"
+    receipt = index + "/" + prefix + "_receipt/saved"
+    default = "reader@example.invalid"
+
+    development = {**options, "LEAVES_ENV": "development"}
+
+    def cli(*args, ok=True, **extra):
+        proc = subprocess.run(
+            ["./app-server", *args],
+            cwd=app,
+            env={**ENV, **development, **extra},
+            check=False,
+            capture_output=True,
+            timeout=15,
+        )
+        assert (proc.returncode == 0) == ok, (args, proc.stderr)
+        return proc.stdout
+
+    def get(path, code=200, **headers):
+        conn = HTTPConnection("127.0.0.1", port, timeout=8)
+        try:
+            conn.request("GET", path, headers=headers)
+            res = conn.getresponse()
+            raw = res.read()
+            assert res.status == code, (path, res.status, raw[:120])
+            if code == 200:
+                assert res.getheader("Cache-Control") == "no-store"
+                assert res.getheader("X-Content-Type-Options") == "nosniff"
+                if res.getheader("Content-Type").startswith("text/html"):
+                    assert "frame-src data:" in res.getheader("Content-Security-Policy")
+                    assert b"data-leaves-build" in raw
+                else:
+                    assert res.getheader("Content-Disposition").startswith(
+                        "attachment;"
+                    )
+            return raw
+        finally:
+            conn.close()
+
+    before = cli("mail:status")
+    assert before == b"ID State\n"
+    assert cli("mail:previews").decode().splitlines() == [receipt, report]
+    for env in ("test", "production"):
+        cli("mail:previews", LEAVES_ENV=env, ok=False)
+        cli("mail:preview", "activity_mailer/report", LEAVES_ENV=env, ok=False)
+    cli("mail:preview", "unknown/saved", ok=False)
+    cli("mail:preview", prefix + "_receipt/saved", "-1", ok=False)
+    cli("mail:enqueue", prefix + "_receipt/saved", default, "1", ok=False)
+    cli("mail:enqueue", "activity_mailer/report", default, "2,bad", ok=False)
+    with server(app, **options) as port:
+        get(index, 404)
+        get(report, 404)
+    with server(
+        app, **{**options, "LEAVES_ENV": "test", "LEAVES_DEV_REVISION": "ab" * 64}
+    ) as port:
+        get(index, 404)
+        get(report, 404)
+    with server(app, **development, LEAVES_DEV_REVISION="ab" * 64) as port:
+        get(index, 404, Host="unlisted.example")
+        listing = get(index)
+        assert report.encode() in listing and receipt.encode() in listing
+        get(index + "/unknown/report", 404)
+        get(report + "?view=part", 400)
+        get(report + "?value=1&value=2", 400)
+        get(report + "?value=%0A", 400)
+        get(report + "?value=" + "2" * 513, 400)
+        get(report + "?value=1,0", 422)
+        get(receipt + "?value=0", 422)
+        get(receipt + "?view=file&file=0", 404)
+        sample = get(receipt + "?value=29&view=eml")
+        assert sample == cli("mail:preview", prefix + "_receipt/saved", "29")
+        parsed = BytesParser(policy=policy.default).parsebytes(sample)
+        assert (
+            parsed["To"] == default
+            and parsed["In-Reply-To"] == "<preview@example.invalid>"
+        )
+        verify_receipt(parsed, prefix[:-1], 29)
+        html = get(report + "?value=11,23")
+        assert b"sandbox=''" in html
+        frame = base64.b64decode(
+            re.search(rb"src='data:text/html;base64,([^']+)'", html)[1]
+        )
+        assert b"<strong>2</strong>" in frame and b"img-src data:" in frame
+        assert b"<h1" in frame and ("Saved " + prefix).encode() in frame
+        assert b"contains 2" in get(report + "?value=11,23&view=text")
+        assert b"multipart/mixed" in get(report + "?value=11,23&view=source")
+        download = get(report + "?value=11,23&view=eml")
+        assert download == cli("mail:preview", "activity_mailer/report", "11,23")
+        msg = BytesParser(policy=policy.default).parsebytes(download)
+        (attached,) = msg.iter_attachments()
+        assert attached.get_filename() == prefix + ".csv"
+        data = get(report + "?value=11,23&view=file&file=0")
+        assert data == attached.get_payload(decode=True) == b"id\r\n11\r\n23\r\n"
+        get(report + "?view=file&file=1", 404)
+    assert cli("mail:status") == before
+    print(
+        prefix,
+        "preview routes, input validation, receipt, download and unchanged queue passed",
+    )
+
+
 def verify_mailbox(app, options, prefix, channel):
+    verify_previews(app, options, prefix)
+
     def command(action, *args, data=None, ok=True):
         result = subprocess.run(
             ["./app-server", f"mailbox:{action}", *args],

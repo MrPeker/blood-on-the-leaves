@@ -133,12 +133,23 @@ case "$1" in
     cp "$src/board.in" app/controllers/board_page.blood
     ;;
 esac
+leaves g mailer ActivityMailer report
 # Keep a short-lived shortcut to a record only after its entire request commits.
-python3 - "$model" "$root/examples/import.in" "$root/examples/review.in" <<'PYTHON'
+python3 - "$model" "$root/examples/import.in" "$root/examples/review.in" "$root/examples/report.in" <<'PYTHON'
 from pathlib import Path
 import sys
 
 name = sys.argv[1]
+report = Path(sys.argv[4]).read_text().replace("@model", name).replace("@singular", name[:-1])
+Path("app/views/mailers/activity_mailer/report.blood").write_text(report)
+mailboxes = Path("config/mailboxes.blood")
+registration = 'path: "activity_mailer/report"'
+if mailboxes.read_text().count(registration) != 1:
+    raise SystemExit("Expected a report mailer")
+mailboxes.write_text(mailboxes.read_text().replace(registration, registration + ', label: "Record IDs", sample: "1,2,3"'))
+layout = Path("app/views/mailers/layout.blood")
+accent, paper, ink = ("#a84226", "#f9f6ee", "#322d23") if name == "comments" else ("#075e4a", "#f3f5f4", "#173c32")
+layout.write_text(layout.read_text().replace("#ae160f", accent).replace("#f6f5f3", paper).replace("#211f1c", ink))
 parent, fields = ("posts", '"title", "body"') if name == "comments" else ("projects", '"name"')
 one = "location" if name == "comments" else "brief"
 poly = "labels" if name == "comments" else "notes"

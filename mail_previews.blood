@@ -1,0 +1,140 @@
+namespace leaves
+
+priv const MAIL_PREVIEWS: str = r###"namespace app
+
+priv const MAILER_INDEX: u32 = 2000012
+priv const MAILER_PREVIEW: u32 = 2000013
+
+priv const PREVIEW_STYLE: str = r#"
+*{box-sizing:border-box}body{max-width:960px;margin:0 auto;padding:36px 5vw;color:#211f1c;font:16px/1.5 system-ui,sans-serif}
+a{color:#a71b14;text-underline-offset:4px}header,nav,form,footer{display:flex;align-items:center;flex-wrap:wrap;gap:14px}
+header{justify-content:space-between;border-bottom:1px solid #ddd;padding-bottom:16px}
+header a:first-child{color:#211f1c;font-weight:650;text-decoration:none}
+h1{font:normal clamp(32px,5vw,56px)/1.12 Georgia,serif;letter-spacing:-.03em;margin:32px 0 16px;overflow-wrap:anywhere}
+p{overflow-wrap:anywhere}ul{list-style:none;padding:0}li a{display:block;border-top:1px solid #ddd;padding:16px 0;overflow-wrap:anywhere}
+form{margin:24px 0;align-items:end}label{flex:1;min-width:140px;font-size:14px;font-weight:600}
+input,button{font:16px system-ui;padding:10px 14px;border-radius:6px;border:1px solid #aaa}
+input{width:100%;display:block;margin-top:5px}button{background:#211f1c;color:white;border-color:#211f1c;cursor:pointer}
+nav{padding:0 0 12px;gap:20px}nav a{color:#54504c;text-decoration:none}nav [aria-current]{color:#a71b14;text-decoration:underline;font-weight:650}
+iframe,pre{display:block;width:100%;border:1px solid #d7d4cf;border-radius:6px;background:#fff}
+iframe{height:50vh;min-height:230px}pre{font:15px/1.6 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;margin:0;min-height:230px;padding:20px}
+footer{margin:18px 0}footer a{overflow-wrap:anywhere}[role=alert]{color:#a71b14}
+"#
+
+priv fn preview_page(title: str, body: str, status: u16 = 200) -> http.Response {
+    let page = "<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'><title>${html.escape_text(title)} · Leaves</title><link rel='icon' href='data:,'><style>$PREVIEW_STYLE</style></head><body>$body</body></html>"
+    http.Response.text(status, page).with_content_type("text/html; charset=utf-8")
+        .with_header("Content-Security-Policy", "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; img-src data:; frame-src data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+        .with_header("Referrer-Policy", "no-referrer")
+}
+
+priv fn preview_index() -> http.Response {
+    let actions = mailer_actions()
+    let body = "<header><a href='/'>Leaves</a></header><main><h1>Mail previews</h1>"
+    if actions.is_empty() { body.push("<p>No mailers registered.</p>") }
+    body.push("<ul>")
+    for entry in actions {
+        let path = html.escape_attr(entry.path)
+        body.push("<li><a href='/_leaves/mailers/$path'>${html.escape_text(entry.path)}</a></li>")
+    }
+    body.push("</ul></main>")
+    preview_page("Mail previews", body)
+}
+
+// Resolve inline images inside a scriptless frame. Keep the stored MIME source unchanged.
+priv fn preview_html(parts: MailParts) -> str fails { http.Answered } {
+    let content = parts.html_body.clone()
+    for file in parts.attachments {
+        if !file.inline_image { continue }
+        let cid = "cid:${file.name}@leaves.invalid"
+        let media = mail_media(std.text.ascii_lower_str(file.name))
+        let uri = "data:$media;base64,${std.enc.base64_str(file.data, .Standard)}"
+        let count = content.split(cid).len() - 1
+        if count * uri.len() + content.len() > 2 * MAIL_LIMIT { fail reject(413) }
+        content = content.replace(cid, uri)
+    }
+    let policy = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'"
+    let doc = "<!doctype html><meta charset='utf-8'><meta http-equiv='Content-Security-Policy' content=\"$policy\">$content"
+    let encoded = std.enc.base64_str(doc, .Standard)
+    "<iframe title='HTML message' sandbox='' referrerpolicy='no-referrer' src='data:text/html;base64,$encoded'></iframe>"
+}
+
+priv fn preview_link(link: str, choice: str, view: str) -> str {
+    let label = match choice { "html" => "HTML", "text" => "Plain text", _ => "Source", }
+    let current = if choice == view { " aria-current='page'" } else { "" }
+    "<a href='$link&amp;view=$choice'$current>$label</a>"
+}
+
+priv fn preview_detail(req: http.Request) -> http.Response fails { http.Answered } {
+    let name = req.param(0) ?? fail reject(404)
+    let action = req.param(1) ?? fail reject(404)
+    let entry = mailer_action("$name/$action") ?? fail reject(404)
+    if req.query().len > 2048 { fail reject(400) }
+    let pairs = query(req)?
+    let seen: Vec<str> = []
+    for pair in pairs {
+        if seen.contains(pair.0) || (pair.0 != "view" && pair.0 != "value" && pair.0 != "file") { fail reject(400) }
+        seen.push(pair.0.clone())
+    }
+    let value = http.Form.get_cloned(pairs, "value") ?? entry.sample.clone()
+    if value.len() > 512 || value.contains("\r") || value.contains("\n") || value.contains("\0") { fail reject(400) }
+    let view = http.Form.get_cloned(pairs, "view") ?? ""
+    if (view == "file") != seen.contains("file") { fail reject(400) }
+    let path = "/_leaves/mailers/${entry.path}"
+    let form = "<form method='get' action='${html.escape_attr(path)}'><label>${html.escape_text(entry.label)}<input name='value' value='${html.escape_attr(value)}' maxlength='512'></label><button>Preview</button></form>"
+    let back = "<header><a href='/_leaves/mailers'>Mail previews</a>"
+    let title = html.escape_text(entry.path)
+    let error = preview_page(entry.path, "$back</header><main><h1>$title</h1>$form<p role='alert'>Cannot render this message. Check the value and template.</p></main>", 422)
+    let message = render_mailer(entry.path, value) ?? return move error
+    let source = preview_source(entry, message) ?? return move error
+    if view == "eml" {
+        return http.Response.text(200, source).with_content_type("message/rfc822")
+            .with_header("Content-Disposition", "attachment; filename=\"mail.eml\"")
+    }
+    if view == "file" {
+        let i = std.num.parse_u64(http.Form.get_cloned(pairs, "file") ?? "") ?? fail reject(400)
+        if i >= message.parts.attachments.len() { fail reject(404) }
+        let file = message.parts.attachments[i]
+        let data = file.data.clone()
+        return http.Response.bytes(200, move data).with_content_type("application/octet-stream")
+            .with_header("Content-Disposition", "attachment; filename=\"${file.name}\"")
+    }
+    let has_html = !message.parts.html_body.is_empty()
+    if view.is_empty() { view = if has_html { "html" } else { "text" } }
+    let content = match view {
+        "html" => if has_html { preview_html(message.parts)? } else { fail reject(404) },
+        "text" => "<pre>${html.escape_text(message.body)}</pre>",
+        "source" => "<pre>${html.escape_text(source)}</pre>",
+        _ => fail reject(400),
+    }
+    let address = "$path?value="
+    std.url.encode_component(mut address, value)
+    let link = html.escape_attr(address)
+    let body = "$back<a href='$link&amp;view=eml'>Download .eml</a></header><main><h1>${html.escape_text(message.subject)}</h1><p>To $PREVIEW_TO · $title</p>$form<nav aria-label='Message format'>"
+    if has_html { body.push(preview_link(link, "html", view)) }
+    body.push(preview_link(link, "text", view))
+    body.push(preview_link(link, "source", view))
+    body.push("</nav>$content")
+    if !message.parts.attachments.is_empty() {
+        body.push("<footer>Attachments")
+        for i in 0..message.parts.attachments.len() {
+            let file = message.parts.attachments[i]
+            body.push("<a href='$link&amp;view=file&amp;file=$i'>${html.escape_text(file.name)}</a>")
+        }
+        body.push("</footer>")
+    }
+    body.push("</main>")
+    preview_page(message.subject, body)
+}
+
+priv fn preview_response(req: http.Request) -> http.Response {
+    let host = route_hostname(req.header("Host") ?? "")
+    if host != "127.0.0.1" && host != "localhost" && host != "[::1]" && !host.ends_with(".localhost") {
+        return http.Response.status_json(404)
+    }
+    let response = if req.route_id == MAILER_INDEX { preview_index() } else {
+        preview_detail(req) catch { http.Answered { answer } => answer, }
+    }
+    response.with_header("Cache-Control", "no-store").with_header("X-Content-Type-Options", "nosniff")
+}
+"###

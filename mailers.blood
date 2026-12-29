@@ -1,0 +1,139 @@
+namespace leaves
+
+priv fn register_mailer(source: str, key: str, call: str, receipt: bool) -> str fails { std.Malformed } {
+    let list = "    return mailers"
+    let fallback = "        _ => fail .NotFound,"
+    if source.split(list).len() != 2 || source.split(fallback).len() != 2 || source.contains("\"$key\"") {
+        fail std.Malformed { at: 0 }
+    }
+    let opts = if receipt { ", label: \"Record ID\", sample: \"1\", receipt: true" } else { "" }
+    let entry = "    mailers.push(MailerAction { path: \"$key\"$opts })\n"
+    let dispatch = "        \"$key\" => $call,\n"
+    source.replace(list, "$entry$list").replace(fallback, "$dispatch$fallback")
+}
+
+priv const MAILER_VIEW: str = r###"namespace app.view_@name
+
+pub fn r#@action(value: str) -> app.MailMessage fails { sql.Error } {
+    if value.trim().is_empty() { fail .Usage }
+    let content = "<p>Hello, <strong>${html.escape_text(value)}</strong>.</p>"
+    let parts = app.MailParts { html_body: app.mail_layout("@subject", content) }
+    app.MailMessage { subject: "@subject", body: "Hello, $value.", parts }
+}
+"###
+
+priv const MAILER_TEST: str = r###"
+test "@name @action renders a message" {
+    let sample = mailer_action("@name/@action")?
+    let message = app.@name.r#@action(sample.sample)?
+    assert !message.subject.is_empty()
+    assert !message.body.is_empty()
+    assert message.source("reader@example.invalid")?.contains("MIME-Version: 1.0")
+}
+"###
+
+priv fn add_mailer(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let name = snake(args[2])
+    if args.len() < 4 || !identifier(name) || !name.ends_with("_mailer") || name.len() > 48 {
+        fail std.Malformed { at: 0 }
+    }
+    let config = "config/mailboxes.blood"
+    let path = "app/mailers/$name.blood"
+    if !std.sys.Fs.exists("app/mailers.blood")? || !std.sys.Fs.exists("app/views/mailers/layout.blood")? || !std.sys.Fs.exists(config)? || std.sys.Fs.exists(path)? {
+        std.sys.Stdio.eprintln("Check the mailer name and the application version.")
+        return 1
+    }
+    let updated = std.sys.Fs.read_text(config)?
+    let files: Vec<(str, str)> = []
+    let methods = "namespace app.$name\n"
+    let tests = "namespace app\n"
+    for action in args[3..args.len()] {
+        if !identifier(action) || action.len() > 45 { fail std.Malformed { at: 0 } }
+        updated = register_mailer(updated, "$name/$action", "$name.r#$action(value)?", false)?
+        methods.push("\npub fn r#$action(value: str) -> app.MailMessage fails { sql.Error } {\n    app.view_$name.r#$action(value)?\n}\n")
+        let subject = action.replace("_", " ")
+        let title = "${std.text.ascii_upper_str(subject[0..1].clone())}${subject[1..subject.len()]}"
+        let view = MAILER_VIEW.replace("@name", name).replace("@action", action).replace("@subject", title)
+        files.push(("app/views/mailers/$name/$action.blood", view))
+        tests.push(MAILER_TEST.replace("@name", name).replace("@action", action))
+    }
+    files.push((path.clone(), methods))
+    files.push(("test/${name}_tests.blood", tests))
+    std.sys.Fs.make_dir_all("app/mailers")?
+    std.sys.Fs.make_dir_all("app/views/mailers/$name")?
+    install(files, updated, config)?
+    std.sys.Stdio.eprintln("Created $path and registered mail previews in $config")
+    0
+}
+
+priv const MAILERS: str = r###"namespace app
+
+pub struct MailMessage {
+    pub subject: str,
+    pub body: str,
+    pub parts: MailParts = MailParts {},
+}
+
+pub fn MailMessage.deliver_later(message: MailMessage, to: str) needs { sql.Db } fails { sql.Error } {
+    mail(to, message.subject, message.body, message.parts)?
+}
+
+pub fn MailMessage.source(message: MailMessage, to: str) -> str fails { sql.Error } {
+    letter_source(to, message.subject, message.body, .None, message.parts)?
+}
+
+priv struct MailerAction {
+    path: str,
+    label: str = "Name",
+    sample: str = "Ada",
+    receipt: bool = false,
+}
+
+priv fn mailer_action(path: str) -> MailerAction fails { sql.Error } {
+    for action in mailer_actions() {
+        if action.path == path {
+            return MailerAction { path: path.clone(), label: action.label.clone(), sample: action.sample.clone(), receipt: action.receipt }
+        }
+    }
+    fail .NotFound
+}
+
+priv fn record_number(value: str) -> i64 fails { sql.Error } {
+    let id = std.num.parse_i64(value) ?? fail sql.Error.Usage
+    if id <= 0 { fail .Usage }
+    id
+}
+
+priv const PREVIEW_TO: str = "reader@example.invalid"
+
+priv fn preview_source(action: MailerAction, message: MailMessage) -> str fails { sql.Error } {
+    if !action.receipt { return message.source(PREVIEW_TO)? }
+    let headers = reply_headers("<preview@example.invalid>")?
+    letter_source(PREVIEW_TO, message.subject, message.body, .Some(headers), message.parts)?
+}
+
+priv fn preview_task(command: str) needs { std.sys.Env, std.sys.Stdio } fails { sql.Error, std.sys.IoError } {
+    if command == "mail:previews" {
+        if std.sys.Env.arg(1).is_some() { fail .Usage }
+        for action in mailer_actions() { std.sys.Stdio.write_out("/_leaves/mailers/${action.path}\n")? }
+        return
+    }
+    let action = mailer_action(std.sys.Env.arg(1) ?? "")?
+    let value = std.sys.Env.arg(2) ?? action.sample.clone()
+    if std.sys.Env.arg(3).is_some() { fail .Usage }
+    let message = render_mailer(action.path, value)?
+    std.sys.Stdio.write_out(preview_source(action, message)?)?
+}
+"###
+
+priv const MAIL_LAYOUT: str = r###"namespace app
+
+// Pass HTML from a trusted view. Escape user text inside the view.
+pub fn mail_layout(subject: str, content: str) -> str {
+    let title = html.escape_text(subject)
+    let head = "<meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'><title>$title</title>"
+    let heading = "<h1 style='margin:0 0 20px;font:normal 32px/1.2 Georgia,serif;color:#211f1c'>$title</h1>"
+    let style = "max-width:560px;margin:0 auto;padding:32px 24px;background:#fff;border-top:4px solid #ae160f;font:17px/1.6 Arial,sans-serif;color:#211f1c"
+    "<!doctype html><html><head>$head</head><body style='margin:0;padding:24px 12px;background:#f6f5f3'><div style='$style'>$heading$content</div></body></html>"
+}
+"###

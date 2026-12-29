@@ -58,7 +58,7 @@ def certificate(folder):
 
 
 @contextmanager
-def relay(env, *, mode="starttls", result="ok", sender=FROM):
+def relay(env, *, mode="starttls", result="ok", sender=FROM, recipient=TO):
     # This peer understands one SMTP transaction. It checks the order of
     # STARTTLS, authentication, envelope and DATA on the actual TCP connection.
     received = []
@@ -120,7 +120,7 @@ def relay(env, *, mode="starttls", result="ok", sender=FROM):
                 reply(b"235 ok")
                 expect(f"MAIL FROM:<{sender}>".encode())
                 reply(b"250 sender")
-                expect(f"RCPT TO:<{TO}>".encode())
+                expect(f"RCPT TO:<{recipient}>".encode())
                 if result == "refused":
                     reply(b"550 recipient unavailable")
                     return
@@ -498,6 +498,36 @@ def verify(app, folder):
     run("mail:confirm", "2", ok=False)
     run("mail:retry", "3")
     status("3 pending")
+    # Compare the pure renderer, production queue, on-disk export and SMTP submission.
+    isolated = {**config, "LEAVES_DATABASE": str(folder / "reports.sqlite3")}
+    run("db:migrate", env=isolated)
+    rendered = run(
+        "mail:preview",
+        "activity_mailer/report",
+        "11,23",
+        env={**isolated, "LEAVES_ENV": "development"},
+    )
+    assert run("mail:status", env=isolated) == b"ID State\n"
+    run(
+        "mail:enqueue",
+        "activity_mailer/report",
+        "reader@example.invalid",
+        "11,23",
+        env=isolated,
+    )
+    run("mail:export", env=isolated)
+    assert (app / "tmp/mail/1.eml").read_bytes() == rendered
+    with relay(isolated, recipient="reader@example.invalid") as (env, letters):
+        run("mail:work", env=env)
+    (report,) = letters
+    assert report["To"] == "reader@example.invalid"
+    expected = BytesParser(policy=policy.default).parsebytes(rendered)
+    assert report["Subject"] == expected["Subject"]
+    assert [
+        p.get_payload(decode=True) for p in report.walk() if not p.is_multipart()
+    ] == [p.get_payload(decode=True) for p in expected.walk() if not p.is_multipart()]
+    assert run("mail:status", env=isolated) == b"ID State\n"
+    print("Preview, production queue, exported file and SMTP payloads match")
     print(
         "Local ingress, deduplication, transaction, reply suppression and scheduled SMTP delivery passed"
     )

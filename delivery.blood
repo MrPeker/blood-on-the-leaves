@@ -35,6 +35,11 @@ pub fn mail(to: str, subject: str, body: str, parts: MailParts = MailParts {}) n
 }
 
 priv fn queue_letter(to: str, subject: str, body: str, extra: Option<str>, parts: MailParts) needs { sql.Db } fails { sql.Error } {
+    let message = letter_source(to, subject, body, extra, parts)?
+    let _ = sql.exec("INSERT INTO leaves_mail(message) VALUES (?)", [sql.text(message)])?
+}
+
+priv fn letter_source(to: str, subject: str, body: str, extra: Option<str>, parts: MailParts) -> str fails { sql.Error } {
     if to.split("@").len() != 2 || to.starts_with("@") || to.ends_with("@") || subject.trim().is_empty() { fail .Usage }
     for i in 0..to.len() {
         let c = to.byte(i)
@@ -47,7 +52,7 @@ priv fn queue_letter(to: str, subject: str, body: str, extra: Option<str>, parts
     let message = "To: $to\r\nSubject: =?UTF-8?B?$title?=\r\n${headers}MIME-Version: 1.0\r\n"
     mail_content(mut message, body, parts)?
     if message.len() > MAIL_LIMIT { fail .Usage }
-    let _ = sql.exec("INSERT INTO leaves_mail(message) VALUES (?)", [sql.text(message)])?
+    message
 }
 
 @derive(sql.Row)
@@ -134,6 +139,13 @@ priv fn service_task(action: str) needs { sql.Db, std.sys.Env, std.sys.Stdio, st
         "cache:delete" => cache_delete(std.sys.Env.arg(1) ?? fail std.Malformed { at: 0 })?,
         "cache:clear" => {
             let _ = sql.exec("DELETE FROM leaves_cache", [])?
+        },
+        "mail:enqueue" => {
+            let entry = mailer_action(std.sys.Env.arg(1) ?? "")?
+            if entry.receipt || std.sys.Env.arg(4).is_some() { fail .Usage }
+            let to = std.sys.Env.arg(2) ?? fail sql.Error.Usage
+            let value = std.sys.Env.arg(3) ?? fail sql.Error.Usage
+            render_mailer(entry.path, value)?.deliver_later(to)?
         },
         "mail:queue" => {
             let args = std.os.args()

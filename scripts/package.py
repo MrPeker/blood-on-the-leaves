@@ -46,6 +46,7 @@ paths = [
     "examples/build.sh",
     "examples/import.in",
     "examples/review.in",
+    "examples/report.in",
     "examples/spending.in",
     "examples/spending.css",
     "examples/assignment.in",

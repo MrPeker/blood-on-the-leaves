@@ -12,6 +12,18 @@ priv fn dispatch_mail(mut tx: Transaction, route: str, record: i64, message: Inb
         _ => fail .Usage,
     }
 }
+
+// Each registered action has editable preview data and a pure renderer.
+priv fn mailer_actions() -> Vec<MailerAction> {
+    let mailers: Vec<MailerAction> = []
+    return mailers
+}
+
+priv fn render_mailer(path: str, value: str) -> MailMessage fails { sql.Error } {
+    match path {
+        _ => fail .NotFound,
+    }
+}
 "###
 
 priv const MAILBOX_HANDLER: str = r###"namespace app.mailbox_@name
@@ -24,12 +36,27 @@ pub fn process(mut tx: app.Transaction, @record: i64, message: app.InboundMail) 
 }
 "###
 
-priv const RECEIPT_MAILER: str = r###"namespace app.@name_receipt
+// Applications from 0.48 have multipart mail without a preview registry.
+priv const LEGACY_RECEIPT: str = r###"namespace app.@name_receipt
 
 pub fn deliver(tx: app.Transaction, message: app.InboundMail, id: i64) needs { sql.Db } fails { sql.Error } {
     let text = "We saved your @label as #$id."
     let content = app.MailParts { html_body: "<p>We saved your @label as <strong>#$id</strong>.</p>" }
     app.reply_in(tx, message, "Record saved", text, content)?
+}
+"###
+
+priv const RECEIPT_MAILER: str = r###"namespace app.@name_receipt
+
+pub fn saved(id: i64) -> app.MailMessage {
+    let text = "We saved your @label as #$id."
+    let content = app.MailParts { html_body: "<p>We saved your @label as <strong>#$id</strong>.</p>" }
+    app.MailMessage { subject: "Record saved", body: text, parts: content }
+}
+
+pub fn deliver(tx: app.Transaction, message: app.InboundMail, id: i64) needs { sql.Db } fails { sql.Error } {
+    let receipt = saved(id)
+    app.reply_in(tx, message, receipt.subject, receipt.body, receipt.parts)?
 }
 "###
 
@@ -63,7 +90,7 @@ priv fn add_mailbox(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fa
     let receipt = args[args.len()-1] == "--receipt"
     let end = if receipt { args.len()-1 } else { args.len() }
     if receipt && (!std.sys.Fs.exists("app/mail_parts.blood")? || !std.sys.Fs.read_text("app/inbound.blood")?.contains("parts: MailParts")) {
-        std.sys.Stdio.eprintln("Update app/inbound.blood, app/delivery.blood and app/mail_parts.blood before generating receipts.")
+        std.sys.Stdio.eprintln("Update the application mail files before generating receipts.")
         return 1
     }
     for spec in args[4..end] {
@@ -117,7 +144,11 @@ priv fn add_mailbox(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fa
     let files: Vec<(str, str)> = [(path.clone(), handler)]
     if receipt {
         std.sys.Fs.make_dir_all("app/mailers")?
-        let mailer = RECEIPT_MAILER.replace("@name", name).replace("@label", base.replace("_", " "))
+        let template = if std.sys.Fs.exists("app/mailers.blood")? {
+            updated = register_mailer(updated, "${name}_receipt/saved", "${name}_receipt.saved(record_number(value)?)", true)?
+            RECEIPT_MAILER
+        } else { LEGACY_RECEIPT }
+        let mailer = template.replace("@name", name).replace("@label", base.replace("_", " "))
         files.push(("app/mailers/${name}_receipt.blood", mailer))
     }
     install(files, updated, config)?
@@ -143,12 +174,17 @@ pub struct InboundMail {
 // Only a trusted, opted-in relay can mark a message as eligible for a reply.
 pub fn reply_in(tx: Transaction, message: InboundMail, subject: str, body: str, parts: MailParts = MailParts {}) needs { sql.Db } fails { sql.Error } {
     let .Some(id) = message.reply_id else { return }
+    let headers = reply_headers(id)?
+    provide { sql.InTx(tx.id()) } { queue_letter(message.sender, subject, body, .Some(headers), parts)? }
+}
+
+priv fn reply_headers(id: str) -> str fails { sql.Error } {
     let headers = "Auto-Submitted: auto-replied\r\nX-Auto-Response-Suppress: All\r\n"
     if !id.is_empty() {
         if id.len() > 254 || !id.starts_with("<") || !id.ends_with(">") || id.contains("\n") || id.contains("\r") || id.contains("\0") { fail .Usage }
         headers.push("In-Reply-To: $id\r\n")
     }
-    provide { sql.InTx(tx.id()) } { queue_letter(message.sender, subject, body, .Some(headers), parts)? }
+    headers
 }
 
 priv struct MailRoute { name: str, targeted: bool }

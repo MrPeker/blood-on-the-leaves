@@ -55,9 +55,17 @@ def exercise(app, port, process, log, auth):
 
     initial, original_css = wait_for(status)
     assert len(initial) == 128
-    for path in (STATUS, STATUS + ".js"):
+    mailers = "/_leaves/mailers"
+    welcome = mailers + "/user_mailer/welcome"
+    for path in (STATUS, STATUS + ".js", mailers, welcome):
         request(port, "GET", path, 401)
     assert "location.reload()" in page(STATUS + ".js")
+    assert welcome in page(mailers)
+    assert "Hello, Ada." in page(welcome + "?view=text")
+    assert "Hello, &lt;Ada&gt;." in page(welcome + "?view=text&value=%3CAda%3E")
+    assert "Cannot render" in page(welcome + "?value=", 422)
+    page(mailers + "/user_mailer/unknown", 404)
+
     assert f"data-leaves-build='{initial}'" in page("/about")
     translated = page("/about", language="tr-TR")
     assert "lang='tr'" in translated and f"data-leaves-build='{initial}'" in translated
@@ -89,6 +97,13 @@ def exercise(app, port, process, log, auth):
     fixed = status()
     assert "<h1>New page</h1>" in page("/about")
 
+    view = app / "app/views/mailers/user_mailer/welcome.blood"
+    view.write_text(view.read_text().replace("Hello,", "Welcome,"))
+    wait_for(lambda: status()[0][:64] != fixed[0][:64])
+    fixed = status()
+    assert "Welcome, Ada." in page(welcome + "?view=text")
+    assert "Welcome, Ada." in page(welcome + "?view=text&value=Ada")
+
     # A valid program can fail before it binds its listener.
     main = app / "main.blood"
     working = main.read_text()
@@ -114,7 +129,11 @@ def exercise(app, port, process, log, auth):
 def run(directory):
     app = directory / "demo"
     subprocess.run([CLI, "new", app], env=ENV, check=True)
-    for args in (["scaffold", "Book", "title:string"], ["controller", "About"]):
+    for args in (
+        ["scaffold", "Book", "title:string"],
+        ["controller", "About"],
+        ["mailer", "UserMailer", "welcome", "follow_up"],
+    ):
         subprocess.run([CLI, "g", *args], cwd=app, env=ENV, check=True)
     for mode in ("production", "test"):
         result = subprocess.run(

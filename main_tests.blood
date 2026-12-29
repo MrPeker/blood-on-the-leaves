@@ -313,6 +313,36 @@ test "replacement is opt-in on unique references and needs transactional writers
     }
 }
 
+test "generate mailer views and tests together and preserve existing files" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null } {
+        for dir in ["app/views/mailers", "config", "test"] { std.sys.Fs.make_dir_all(dir)? }
+        std.sys.write_text("app/views/mailers/layout.blood", MAIL_LAYOUT)?
+        let config = "config/mailboxes.blood"
+        std.sys.write_text(config, MAILBOX_CONFIG)?
+        std.sys.write_text("app/mailers.blood", MAILERS)?
+        let args: Vec<str> = ["g", "mailer", "UserMailer", "welcome", "follow_up"]
+        let invalid: Option<u8> = try add_mailer(["g", "mailer", "UserMailer", "../path"])
+        let duplicate: Option<u8> = try add_mailer(["g", "mailer", "UserMailer", "welcome", "welcome"])
+        assert invalid.is_none() && duplicate.is_none()
+        let view = "app/views/mailers/user_mailer/follow_up.blood"
+        std.sys.Fs.make_dir_all("app/views/mailers/user_mailer")?
+        std.sys.write_text(view, "edited")?
+        let collision: Option<u8> = try add_mailer(args)
+        assert collision.is_none()
+        assert std.sys.Fs.read_text(view)? == "edited"
+        assert !std.sys.Fs.exists("app/views/mailers/user_mailer/welcome.blood")?
+        assert std.sys.Fs.read_text(config)? == MAILBOX_CONFIG
+        std.sys.Fs.remove(view)?
+        assert add_mailer(args)? == 0
+        assert std.sys.Fs.read_text(view)?.contains("html.escape_text(value)")
+        assert std.sys.Fs.read_text("test/user_mailer_tests.blood")?.contains("user_mailer.r#welcome")
+        let routes = std.sys.Fs.read_text(config)?
+        assert routes.contains("user_mailer/welcome") && routes.contains("user_mailer/follow_up")
+        assert add_mailer(args)? == 1
+        assert std.sys.Fs.read_text(config)? == routes
+    }
+}
+
 test "mailbox generation checks model fields and preserves existing routes and handlers" {
     provide { std.sys.MemFs, std.sys.Stdio.Null } {
         for dir in ["app/controllers", "app/models", "app/views", "app/jobs", "config", "db/migrate", "test"] {
@@ -342,6 +372,7 @@ test "mailbox generation checks model fields and preserves existing routes and h
         let desk: Vec<str> = ["g", "mailbox", "desk", "Note", "title:subject", "done:false", "--receipt"]
         assert add_mailbox(desk)? == 1
         std.sys.write_text("app/mail_parts.blood", MAIL_PARTS)?
+        std.sys.write_text("app/mailers.blood", MAILERS)?
         std.sys.Fs.make_dir_all("app/mailers")?
         std.sys.write_text("app/mailers/desk_receipt.blood", "edited")?
         let collision: Option<u8> = try add_mailbox(desk)

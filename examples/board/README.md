@@ -1,6 +1,6 @@
 # Project board
 
-An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.48 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
+An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.49 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
 Run these commands from this directory. Seed a new database once.
 
@@ -309,20 +309,23 @@ The receipt omits the original message. Edit `app/mailers/tasks_receipt.blood` t
 
 The handler in `app/mailboxes/tasks.blood` queues the receipt in the transaction that creates the task. By default the gateway leaves replies off. Set `LEAVES_MAILBOX_RECEIPTS=1` on a trusted receiving gateway to enable them for new messages. Configure [outgoing mail](https://leaves.mrpeker.com/docs#smtp) separately. Keep test mail out of the production queue.
 
+### Preview a receipt or report
+
+Run `leaves dev`. Open [Mail previews](http://127.0.0.1:3000/_leaves/mailers). Select `tasks_receipt/saved` and enter a positive record ID. Compare the plain text and HTML versions. The preview uses a sample sender. It creates no records and queues no mail.
+
+Select `activity_mailer/report`. Enter `11,23`. Select **Preview** and download `tasks.csv`. Verify that the file contains those two IDs. Edit `app/views/mailers/activity_mailer/report.blood` to change the report. Change the shared HTML layout in `app/views/mailers/layout.blood`. See [Mailers and previews](https://leaves.mrpeker.com/docs#mailers).
+
 ### Export a task report with an attachment
 
-Use a separate test database without a delivery worker. Run these commands after the seed step. The report uses the current task IDs from the SQLite database.
+Stop the development server. Use a separate SQLite database without a delivery worker. Run the seed step first. The command selects up to 1,000 task IDs from the database.
 
 ```sh
-mkdir -p tmp
-sqlite3 -csv -header "${LEAVES_DATABASE:-development.sqlite3}" 'SELECT id FROM tasks ORDER BY id' > tmp/tasks.csv
-printf '%s\n' '<p>See the attached task IDs.</p>' > tmp/tasks.html
-./app-server mail:queue ada@example.invalid "Saved tasks" "See the attached task IDs." \
-  --html=tmp/tasks.html --attach=tmp/tasks.csv
+ids=$(sqlite3 "${LEAVES_DATABASE:-development.sqlite3}" 'SELECT group_concat(id) FROM (SELECT id FROM tasks ORDER BY id LIMIT 1000)') || exit 1
+./app-server mail:enqueue activity_mailer/report ada@example.invalid "$ids"
 ./app-server mail:export
 ```
 
-Open the new message under `tmp/mail`. Check the CSV file against the database. See [HTML mail and attachments](https://leaves.mrpeker.com/docs#multipart) for limits and inline images.
+Open the new message under `tmp/mail`. Check `tasks.csv` against the database. Each line after the header contains one ID. This message stays in the queue. Keep test mail separate from production.
 
 ## Styles and browser assets
 
@@ -542,7 +545,7 @@ The browser resumes the same subscription within the same session. The database 
 
 ### Upgrade the application
 
-Back up the database. Update the application, launcher and gateway together to 0.48. Keep existing migrations. Version 0.48 adds multipart receipts and uses the 0.47 schema. Version 0.47 adds optional mail delivery and receipts. Review pending messages with `./app-server mail:status` before enabling delivery. Version 0.46 adds message recovery and uses the 0.45 schema. Rebuild assets before you restart. Version 0.45 adds the daily report and uses the 0.44 schema. Version 0.44 adds grouped queries and uses the 0.43 schema. Version 0.43 adds decimal calculations and uses the 0.42 schema. Version 0.42 adds two migrations for `estimates`. Version 0.41 adds an account settings table during migration. Version 0.40 adds two migrations for `milestones`. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
+Back up the database. Update the application, launcher and gateway together to 0.49. Keep existing migrations. Version 0.49 adds editable mailers and previews. It uses the 0.48 schema. Version 0.48 adds multipart receipts and uses the 0.47 schema. Version 0.47 adds optional mail delivery and receipts. Review pending messages with `./app-server mail:status` before enabling delivery. Version 0.46 adds message recovery and uses the 0.45 schema. Rebuild assets before you restart. Version 0.45 adds the daily report and uses the 0.44 schema. Version 0.44 adds grouped queries and uses the 0.43 schema. Version 0.43 adds decimal calculations and uses the 0.42 schema. Version 0.42 adds two migrations for `estimates`. Version 0.41 adds an account settings table during migration. Version 0.40 adds two migrations for `milestones`. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
 
 Open `/board` over HTTPS. Run `./app-server broadcast BoardChannel` in the same database environment to refresh connected pages. Run `./app-server broadcast ReviewChannel` to notify subscribers to the editor-only channel. The board does not subscribe to that channel.
 

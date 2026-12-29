@@ -1,0 +1,22 @@
+namespace app.view_activity_mailer
+
+pub fn report(value: str) -> app.MailMessage fails { sql.Error } {
+    let csv = "id\r\n"
+    let count: u64 = 0
+    if !value.trim().is_empty() {
+        for item in value.split(",") {
+            let id = std.num.parse_i64(item.trim()) ?? fail sql.Error.Usage
+            if id <= 0 || count >= 1000 { fail .Usage }
+            csv.push("$id\r\n")
+            count += 1
+        }
+    }
+    let report = app.MailAttachment { name: "@model.csv", data: std.bytes.of_str(csv) }
+    let rows = if count == 1 { "@singular ID" } else { "@singular IDs" }
+    let details = "<p>The report contains <strong>$count</strong> $rows.</p><p>Open <b>@model.csv</b> to read the list.</p>"
+    let content = app.MailParts {
+        html_body: app.mail_layout("Saved @model", details),
+        attachments: [report],
+    }
+    app.MailMessage { subject: "Saved @model", body: "The report contains $count $rows. Open @model.csv to read the list.", parts: content }
+}

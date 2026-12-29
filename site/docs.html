@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.48.0/leaves-0.48.0.zip">Leaves 0.48.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.48.0.zip
-cd leaves-0.48.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.49.0/leaves-0.49.0.zip">Leaves 0.49.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.49.0.zip
+cd leaves-0.49.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -139,7 +139,7 @@ for post in posts {
       <h1>Optional references</h1>
       <p>An idea can exist before it belongs to a project. An optional reference stores a database NULL until you assign a project. A foreign key checks every assigned ID.</p>
       <h2>Create an unassigned idea</h2>
-      <p>Use Leaves 0.48 in a new directory. Generate the parent first. This example keeps the idea when a project is deleted.</p>
+      <p>Use Leaves 0.49 in a new directory. Generate the parent first. This example keeps the idea when a project is deleted.</p>
       <pre>leaves new planning
 cd planning
 leaves g scaffold Project name:string
@@ -315,7 +315,7 @@ assert first.len() == topics.len()</pre>
       <p>Use <code>posts_for_topic(id)</code> or <code>preload_posts_for_topic(rows)</code> for the reverse direction. Results use ascending target IDs. The map omits owners with no links.</p>
       <p>Call <code>app.resource_taggings.replace_topics_for_post(1, [1, 2])?</code> to set both links. Inside an existing transaction, use <code>replace_topics_for_post_in(mut tx, 1, [1, 2])?</code>. The writer preserves unchanged links. It runs model callbacks for created and deleted links.</p>
       <h2>Store a value on a link</h2>
-      <p>One topic can be the main subject of a post and a related subject of another post. Store that context on each tagging. Stop the server in the notes project. Back up the database. Run these commands with Leaves 0.48.</p>
+      <p>One topic can be the main subject of a post and a related subject of another post. Store that context on each tagging. Stop the server in the notes project. Back up the database. Run these commands with Leaves 0.49.</p>
       <pre>leaves g join_fields Tagging post:references topic:references context:string:default=Related
 leaves db:migrate
 leaves db:verify
@@ -389,7 +389,7 @@ leaves db:migrate</pre>
       <h1>Nested writes</h1>
       <p>Save a post and its comments in one transaction. If any change fails, the database rolls back the entire request.</p>
       <h2>Enable a collection</h2>
-      <p>Start in a new directory with Leaves 0.48. Generate the parent first. The child needs a reference to the parent.</p>
+      <p>Start in a new directory with Leaves 0.49. Generate the parent first. The child needs a reference to the parent.</p>
       <pre>leaves new notebook
 cd notebook
 leaves g scaffold Post title:string body:text
@@ -474,7 +474,7 @@ curl http://127.0.0.1:3200/projects/1/brief</pre>
       <h1>Optimistic locking</h1>
       <p>Two people open the same invoice. The first person saves a change. The second person still sees the old invoice. Optimistic locking checks the version at save time. It keeps the first change and gives the second person a chance to review it.</p>
       <h2>Try two edits</h2>
-      <p>Use Leaves 0.48 in a new directory. Put <code>--lock</code> last.</p>
+      <p>Use Leaves 0.49 in a new directory. Put <code>--lock</code> last.</p>
       <pre>leaves new billing
 cd billing
 leaves g scaffold Invoice number:integer --lock
@@ -1085,7 +1085,7 @@ leaves server</pre>
       <h1>Dates and currency</h1>
       <p>A visit has a calendar date and a cost. An expense has a date and an amount. Change your browser language to change the display. The saved date, amount and currency stay the same.</p>
       <h2>Save an expense</h2>
-      <p>Start in a new directory with Leaves 0.48. Generate an expense form with a US dollar amount.</p>
+      <p>Start in a new directory with Leaves 0.49. Generate an expense form with a US dollar amount.</p>
       <pre>leaves new ledger
 cd ledger
 leaves g scaffold Expense spent_on:date amount:money:USD description:string
@@ -1300,7 +1300,7 @@ let totals = selected.order("_sum", true)?.page(10)?.stats("amount")?</pre>
       <h1>Time zones</h1>
       <p>Use <code>datetime</code> to record an instant, such as a deadline. Forms show the time in the application zone. JSON and the database use Coordinated Universal Time (UTC). Use <a href="#formats">date</a> for a calendar day that stays the same in every zone.</p>
       <h2>Set the application time zone</h2>
-      <p>Install the host time zone data for named zones. For example, use the <code>tzdata</code> package on Linux. Start in a new directory with Leaves 0.48.</p>
+      <p>Install the host time zone data for named zones. For example, use the <code>tzdata</code> package on Linux. Start in a new directory with Leaves 0.49.</p>
       <pre>leaves new agenda
 cd agenda
 leaves g scaffold Event starts_at:datetime title:string --lock
@@ -1468,7 +1468,7 @@ rm "$jar"</pre>
       <h2>Inspect outgoing messages</h2>
       <pre>leaves mail:queue reader@example.invalid "New entry" "Open the journal."
 leaves mail:export</pre>
-      <p>Read the exported messages under <code>tmp/mail</code>. Export keeps the messages in the database. Remove old exports when you finish. The queue accepts one simple ASCII address, a subject of 1 to 45 bytes and a plain text body. You can add <a href="#multipart">HTML and attachments</a>. Command arguments can appear in shell history. Use test data.</p>
+      <p>Read the exported messages under <code>tmp/mail</code>. Export keeps the messages in the database. Remove old exports when you finish. The queue accepts one simple ASCII address, a subject of 1 to 45 bytes and a plain text body. You can add <a href="#multipart">HTML and attachments</a> or generate a <a href="#mailers">named mailer</a>. Command arguments can appear in shell history. Use test data.</p>
       <pre>app.mail("reader@example.invalid", "New entry", "Open the journal.")?</pre>
       <p>Use <a href="#smtp">SMTP delivery</a> to submit mail directly to a server. To use sendmail instead, follow the instructions below. Choose one adapter for each worker.</p>
       <p>To deliver all queued messages, set <code>LEAVES_SENDMAIL</code> to the absolute path of a trusted, configured sendmail executable. Run <code>leaves mail:deliver</code>. The adapter writes the message to standard input with <code>-i -t</code>. Exit code zero means the adapter accepted the message. A failed command keeps it in the queue.</p>
@@ -1478,6 +1478,49 @@ leaves mail:export</pre>
 let value = app.cache_read("intro")? ?? "Expired"
 app.cache_delete("intro")?</pre>
       <p>Call these functions from a database handler. The lifetime is in seconds. Expired entries return no value. Use <code>leaves cache:write intro Welcome 60</code>, <code>leaves cache:read intro</code> or <code>leaves cache:delete intro</code> from the command line. Clear the table with <code>leaves cache:clear</code>. Use a separate key for each user when content differs.</p>
+    </article>
+    <article id="mailers">
+      <h1>Mailers and previews</h1>
+      <p>A mailer builds a message from an application value. Use the same action for a local preview and a real delivery. Previewing a message leaves the queue unchanged.</p>
+      <h2>Generate a mailer</h2>
+      <p>Start in a new directory with Leaves 0.49. This example creates two actions in one mailer.</p>
+      <pre>leaves new notes
+cd notes
+leaves g mailer UserMailer welcome follow_up
+leaves test
+leaves mail:previews
+leaves dev</pre>
+      <p>Open <a href="http://127.0.0.1:3000/_leaves/mailers">Mail previews</a>. Select <code>user_mailer/welcome</code>. Enter a sample name. Select <strong>Preview</strong>. Switch between HTML, plain text and the complete message source. Select <strong>Download .eml</strong> to open the message in a mail client.</p>
+      <p>Use test values. The browser keeps the value in the URL. A link such as <a href="http://127.0.0.1:3000/_leaves/mailers/user_mailer/welcome?value=Nora">this preview for Nora</a> keeps the selected input. Browser previews require the local development server with automatic reload. The usual application sign-in rules apply. Test and production servers return 404 for these pages after authentication.</p>
+      <h2>Edit the message</h2>
+      <table>
+        <tr><th>File</th><th>Purpose</th></tr>
+        <tr><td><code>app/mailers/user_mailer.blood</code></td><td>Define actions and prepare values for each view.</td></tr>
+        <tr><td><code>app/views/mailers/user_mailer/welcome.blood</code></td><td>Set the subject, text, HTML and optional <a href="#multipart">attachments</a>.</td></tr>
+        <tr><td><code>app/views/mailers/layout.blood</code></td><td>Change the HTML layout shared by the generated views.</td></tr>
+        <tr><td><code>config/mailboxes.blood</code></td><td>Register the action and set its preview label and sample value.</td></tr>
+        <tr><td><code>test/user_mailer_tests.blood</code></td><td>Check the rendered message for each action.</td></tr>
+      </table>
+      <p>Edit the greeting in the welcome view and save it. The development server rebuilds the application. Use <code>html.escape_text</code> for user input in HTML text. Pass only trusted markup into the layout. The preview shows HTML in an isolated frame. It can display embedded images and blocks scripts and remote images.</p>
+      <h2>Inspect the file without a browser</h2>
+      <p>In a second terminal, enter the notes directory. The preview command works in development without a database connection. Protect the output file.</p>
+      <pre>umask 077
+mkdir -p tmp
+leaves mail:preview user_mailer/welcome "Nora &amp; Li" &gt; tmp/welcome.eml</pre>
+      <p>The preview uses <code>reader@example.invalid</code>. Set <code>sample</code> on the registered action to change the default input. Each action accepts one string. The browser accepts up to 512 bytes for the value.</p>
+      <h2>Queue a message</h2>
+      <p>Use a disposable database with delivery workers off. Run the following commands in the notes directory.</p>
+      <pre>leaves mail:enqueue user_mailer/welcome reader@example.invalid "Nora &amp; Li"
+leaves mail:status
+leaves mail:export</pre>
+      <p>In a new project, compare <code>tmp/mail/1.eml</code> with <code>tmp/welcome.eml</code>. They match when the recipient, input and template are the same. The queue keeps the rendered message even if you edit the view later.</p>
+      <p>In a handler with database access, call the action and then queue the result.</p>
+      <pre>let message = app.user_mailer.welcome("Nora &amp; Li")?
+message.deliver_later("reader@example.invalid")?</pre>
+      <p>To inspect a message in a test, call <code>message.source("reader@example.invalid")?</code>. Configure <a href="#smtp">delivery</a> separately. The preview and enqueue commands do not contact a mail server.</p>
+      <h2>Try the journal and board</h2>
+      <p>Run <code>leaves dev</code> in either <a href="#examples">example</a>. Open <code>activity_mailer/report</code>. Enter <code>11,23</code> and download the CSV. The report uses the IDs you enter. It does not query records. Use the example README to build a report from a database.</p>
+      <p>Open <code>comments_receipt/saved</code> in the journal or <code>tasks_receipt/saved</code> in the board. Change the record ID to inspect the receipt. Only the <a href="#mailboxes">mailbox handler</a> can queue that receipt. The preview uses a sample sender and message ID.</p>
     </article>
     <article id="multipart">
       <h1>HTML mail and attachments</h1>
@@ -2031,6 +2074,9 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.49.0</h2>
+      <p>Generate <a href="#mailers">named mailers</a>, shared HTML layouts and tests. Preview messages locally, download attachments and inspect message source. Journal and Board now include report and receipt previews.</p>
+      <p>Keep your database and migrations. Generate a new application with the same database adapter. Merge <code>main.blood</code>, <code>app/delivery.blood</code>, <code>app/inbound.blood</code> and the mailer registry in <code>config/mailboxes.blood</code>. Add <code>app/mailers.blood</code>, <code>app/mail_previews.blood</code> and <code>app/views/mailers/layout.blood</code>. Keep existing handlers and routes. Rebuild the application.</p>
       <h2>0.48.0</h2>
       <p>Queue <a href="#multipart">HTML mail and attachments</a> with a plain text version. The journal and board now generate both versions for optional receipts. New exports restrict file access to the owner on POSIX systems.</p>
       <p>Stop the workers. Back up the database. Merge <code>app/delivery.blood</code> and <code>app/inbound.blood</code> from a new project. Add <code>app/mail_parts.blood</code>. Rebuild the application and gateway before you queue multipart messages. Version 0.47 needs no database migration. Existing handlers can keep their plain text calls.</p>
