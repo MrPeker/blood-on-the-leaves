@@ -1,0 +1,103 @@
+namespace leaves
+
+priv const OUTPUT_INDEX: str = "public/assets/.leaves.json"
+priv const MANIFEST_FILE: str = "public/assets/.manifest.json"
+
+@derive(std.Json)
+priv struct AssetIndex {
+    manifest: str,
+    current: Vec<str>,
+    previous: Vec<str>,
+}
+
+// Validate each component, including directories already on disk. A modified
+// index must not allow cleanup to operate outside the output directory.
+priv fn output_dir(path: str, create_dir: bool) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let base = "."
+    for part in path.split("/") {
+        if !asset_segment(part) { fail asset_error("Invalid output directory.") }
+        base.push("/$part")
+        if create_dir && !std.sys.Fs.exists(base)? { std.sys.Fs.create_dir(base)? }
+        if std.sys.Fs.stat(base)?.kind != .Dir { fail asset_error("Expected a regular directory at $base.") }
+    }
+}
+
+priv fn output_path(file: str, create_dir: bool) -> str needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    if asset_type(file).is_empty() || !asset_segment(std.path.file_name(file) ?? "") {
+        fail asset_error("Invalid asset filename.")
+    }
+    let path = "public/assets/$file"
+    output_dir(std.path.parent(path) ?? "", create_dir)?
+    path
+}
+
+priv fn read_asset_index() -> AssetIndex needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    output_dir("public/assets", true)?
+    if !std.sys.Fs.exists(OUTPUT_INDEX)? {
+        if std.sys.Fs.exists(MANIFEST_FILE)? { fail asset_error("Existing manifest belongs to another build.") }
+        return AssetIndex { manifest: "", current: [], previous: [] }
+    }
+    if std.sys.Fs.stat(OUTPUT_INDEX)?.kind != .File || std.sys.Fs.stat(MANIFEST_FILE)?.kind != .File {
+        fail asset_error("Expected regular asset indexes.")
+    }
+    let index = std.json.decode<AssetIndex>(std.sys.Fs.read_text(OUTPUT_INDEX)?) ?? fail asset_error("Invalid asset index.")
+    if index.manifest != std.enc.hex_32(std.crypto.sha256(std.sys.Fs.read(MANIFEST_FILE)?)) {
+        fail asset_error("The output manifest has changed.")
+    }
+    index
+}
+
+priv fn export_assets(items: [CompiledAsset]) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let old = read_asset_index()?
+    let fields: Vec<str> = []
+    let current: Vec<str> = []
+    for item in items {
+        let path = output_path(item.file, true)?
+        if std.sys.Fs.exists(path)? {
+            if std.sys.Fs.stat(path)?.kind != .File || std.enc.hex_32(std.crypto.sha256(std.sys.Fs.read(path)?)) != item.digest {
+                fail asset_error("Refusing to overwrite $path.")
+            }
+        } else {
+            std.sys.Fs.write_atomic(path, item.data)?
+        }
+        current.push(item.file.clone())
+        fields.push("\"${item.name}\":\"${item.file}\"")
+    }
+    let previous: Vec<str> = []
+    for file in old.previous {
+        if !current.contains(file) { previous.push(file.clone()) }
+    }
+    for file in old.current {
+        if !current.contains(file) { previous.push(file.clone()) }
+    }
+    let json = "{${std.text.join(fields, ",")}}\n"
+    let index = AssetIndex { manifest: std.enc.hex_32(std.crypto.sha256(json)), current, previous }
+    std.sys.Fs.write_atomic(OUTPUT_INDEX, std.json.encode(index))?
+    std.sys.Fs.write_atomic(MANIFEST_FILE, json)?
+}
+
+priv fn clean_assets(all: bool) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    if !std.sys.Fs.exists(OUTPUT_INDEX)? { return }
+    let index = read_asset_index()?
+    if all {
+        for file in index.current { index.previous.push(file.clone()) }
+    }
+    let remove: Vec<str> = []
+    for file in index.previous {
+        let path = output_path(file, false)?
+        if !std.sys.Fs.exists(path)? { continue }
+        if std.sys.Fs.stat(path)?.kind != .File { fail asset_error("Unexpected output file type.") }
+        let digest = std.enc.hex_32(std.crypto.sha256(std.sys.Fs.read(path)?))
+        let ext = std.path.extension(file) ?? ""
+        if !file.ends_with("-$digest.$ext") { fail asset_error("Refusing to remove modified file $path.") }
+        remove.push(path)
+    }
+    for path in remove { std.sys.Fs.remove(path)? }
+    if all {
+        std.sys.Fs.remove(MANIFEST_FILE)?
+        std.sys.Fs.remove(OUTPUT_INDEX)?
+    } else {
+        index.previous.clear()
+        std.sys.Fs.write_atomic(OUTPUT_INDEX, std.json.encode(index))?
+    }
+}

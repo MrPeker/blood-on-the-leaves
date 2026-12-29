@@ -30,9 +30,11 @@ pub fn rich_text(text: str) -> str {
 }
 
 pub fn layout(status: u16, title: str, content: str) -> http.Response {
-    let page = "<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'><title>${html.escape_text(title)}</title><link rel='stylesheet' href='$CSS_PATH'><script defer src='/assets/leaves.js'></script></head><body><nav><a href='/'>Home</a></nav><main>$content</main></body></html>"
+    let extra = javascript_include_tag("application.js") ?? ""
+    let icon = if asset_path("favicon.svg") is .Some(path) { "<link rel='icon' href='$path'>" } else { "" }
+    let page = "<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'><title>${html.escape_text(title)}</title><link rel='stylesheet' href='$CSS_PATH'>$icon<script defer src='$CLIENT_PATH'></script>$extra</head><body><nav><a href='/'>Home</a></nav><main>$content</main></body></html>"
     http.Response.text(status, page).with_content_type("text/html; charset=utf-8")
-        .with_header("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+        .with_header("Content-Security-Policy", "default-src 'none'; style-src 'self'; img-src 'self' data:; font-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 }
 
 priv fn home(paths: Vec<str>) -> http.Response {

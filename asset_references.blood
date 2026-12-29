@@ -1,0 +1,101 @@
+namespace leaves
+
+priv fn asset_space(text: str, start: u64) -> u64 {
+    std.text.skip_bytes(text, start, std.text.is_ascii_space)
+}
+
+priv fn string_end(text: str, start: u64) -> u64 {
+    let quote = text.byte(start)
+    let i = start + 1
+    while i < text.len() {
+        if text.byte(i) == quote { return i + 1 }
+        if text.byte(i) == 92 && i + 1 < text.len() { i += 1 }
+        i += 1
+    }
+    text.len()
+}
+
+priv fn asset_reference(mut graph: AssetGraph, owner: str, value: str) -> str needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let end = std.text.find_byte_from(value, 0, |c: u8| -> bool { c == 35 || c == 63 }) ?? value.len()
+    let raw = value[0..end].clone()
+    if raw.is_empty() || raw.starts_with("//") || raw.contains(":") { return value.clone() }
+    let relative = if raw.starts_with("/assets/") { raw[8..raw.len()].clone() }
+        else if raw.starts_with("/") { raw[1..raw.len()].clone() }
+        else { std.path.join(std.path.parent(owner) ?? "", raw) }
+    let key = std.path.normalize(relative)
+    if !graph.sources.contains(key) { fail asset_error("Unresolved reference in $owner. Check $key.") }
+    let url = compile_asset(mut graph, key)?
+    "$url${value[end..value.len()]}"
+}
+
+// Only replace literal references. Skip quoted text and comments so that
+// examples in a script or CSS content string do not create dependencies.
+priv fn rewrite_assets(mut graph: AssetGraph, name: str, text: str) -> str needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let css = name.ends_with(".css")
+    let output = ""
+    let cursor: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        let byte = text.byte(i)
+        if byte == 34 || byte == 39 || (!css && byte == 96) {
+            i = string_end(text, i)
+            continue
+        }
+        if byte == 47 && i + 1 < text.len() {
+            if text.byte(i+1) == 42 {
+                let finish = text.find_from("*/", i+2) ?? break
+                i = finish + 2
+                continue
+            }
+            if !css && text.byte(i+1) == 47 {
+                i = text.find_from("\n", i+2) ?? text.len()
+                continue
+            }
+        }
+        if byte != 117 && byte != 85 && byte != 64 && byte != 76 && byte != 82 { i += 1; continue }
+        if i > 0 {
+            let prev = text.byte(i-1)
+            if std.text.is_ascii_alnum(prev) || prev == 95 || prev == 45 { i += 1; continue }
+        }
+        let tail = text[i..text.len()]
+        let import_css = css && tail.starts_with("@import")
+        let offset: u64 = if import_css { 7 }
+            else if css && (tail.starts_with("url(") || tail.starts_with("URL(")) { 4 }
+            else if !css && tail.starts_with("LEAVES_ASSET_URL(") { 17 }
+            else if !css && tail.starts_with("RAILS_ASSET_URL(") { 16 }
+            else { i += 1; continue }
+        let start = asset_space(text, i + offset)
+        if start >= text.len() { fail asset_error("Incomplete reference in $name.") }
+        let quoted = text.byte(start) == 39 || text.byte(start) == 34
+        if import_css && !quoted {
+            // @import url(...) is handled by the next iteration.
+            i = start
+            continue
+        }
+        if !css && !quoted { fail asset_error("Use a quoted asset path in $name.") }
+        let stop = if quoted { string_end(text, start) }
+            else { text.find_from(")", start) ?? fail asset_error("Unclosed url() in $name.") }
+        let close = asset_space(text, stop)
+        if !import_css && (close == text.len() || text.byte(close) != 41) {
+            fail asset_error("Expected a closing parenthesis in $name.")
+        }
+        let value = if quoted {
+            if stop <= start + 1 || text.byte(stop-1) != text.byte(start) { fail asset_error("Unclosed string in $name.") }
+            text[start+1..stop-1].clone()
+        } else { text[start..stop].trim() }
+        let url = asset_reference(mut graph, name, value)?
+        if css {
+            output.push(text[cursor..start])
+            if url == value { output.push(text[start..stop]) }
+            else { output.push(std.json.encode(url)) }
+            i = stop
+        } else {
+            output.push(text[cursor..i])
+            output.push(std.json.encode(url))
+            i = close + 1
+        }
+        cursor = i
+    }
+    output.push(text[cursor..text.len()])
+    output
+}

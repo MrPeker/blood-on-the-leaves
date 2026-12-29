@@ -1,0 +1,48 @@
+namespace leaves
+
+priv const ASSET_HELPERS: str = r###"namespace app
+
+priv const ASSET_BASE: u32 = 2100000
+
+priv struct Asset {
+    media: str,
+    digest: str,
+    encoded: str,
+}
+
+pub fn stylesheet_link_tag(name: str) -> Option<str> {
+    let .Some(path) = asset_path(name) else { return .None }
+    .Some("<link rel='stylesheet' href='$path'>")
+}
+
+pub fn javascript_include_tag(name: str) -> Option<str> {
+    let .Some(path) = asset_path(name) else { return .None }
+    let kind = if name.ends_with(".mjs") { " type='module'" } else { "" }
+    .Some("<script defer$kind src='$path'></script>")
+}
+
+pub fn image_tag(name: str, alt: str) -> Option<str> {
+    let .Some(path) = asset_path(name) else { return .None }
+    .Some("<img src='$path' alt='${html.escape_attr(alt)}'>")
+}
+
+priv fn serve_asset(req: http.Request) -> http.Response {
+    let legacy = req.route_id == 1
+    let .Some(asset) = asset_data(if legacy { CLIENT_INDEX } else { req.route_id - ASSET_BASE }) else {
+        return http.Response.status_json(404)
+    }
+    let tag = "\"${asset.digest}\""
+    let cache = if legacy { "private, no-cache" } else { "private, max-age=31536000, immutable" }
+    for value in (req.header("If-None-Match") ?? "").split(",") {
+        let token = value.trim()
+        if token == tag || token == "W/$tag" || token == "*" {
+            return http.Response.empty(304).with_header("ETag", tag).with_header("Cache-Control", cache)
+        }
+    }
+    let data = std.enc.base64_decode_vec(asset.encoded, .Standard) ?? return http.Response.status_json(500)
+    http.Response.bytes(200, move data).with_content_type(asset.media)
+        .with_header("ETag", tag).with_header("Cache-Control", cache)
+        .with_header("X-Content-Type-Options", "nosniff")
+        .with_header("Content-Security-Policy", "default-src 'none'; sandbox")
+}
+"###

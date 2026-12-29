@@ -1,5 +1,6 @@
 """Exercise both example projects in clean directories."""
 
+import json
 import sqlite3
 import subprocess
 import sys
@@ -707,12 +708,29 @@ def check_import(app, options, parent, child, primary, values, detail, page_path
     print(f"{parent} import saved valid rows and rolled back failed groups")
 
 
+def verify_assets(port, app, route):
+    output = app / "public/assets"
+    manifest = json.loads((output / ".manifest.json").read_text())
+    markup = page(port, route)
+    for name in ("application.css", "favicon.svg", "leaves.js"):
+        assert "/assets/" + manifest[name] in markup
+    for name, file in manifest.items():
+        data = page(port, "/assets/" + file)
+        assert data == (output / file).read_text()
+        if name == "application.css":
+            imports = [
+                "/assets/" + manifest[f] for f in ("base.css", app.name + ".css")
+            ]
+            assert data.index(imports[0]) < data.index(imports[1])
+
+
 def verify(base, databases=None):
     journal_options = databases["journal"] if databases else {}
     options = databases["board"] if databases else {}
     singular_paths(base / "journal", journal_options, "/masthead")
     singular_paths(base / "journal", journal_options, "/posts/:post_id/location")
     with server(base / "journal", **journal_options) as port:
+        verify_assets(port, base / "journal", "/read")
         polymorphic(port, "Post", "Comment", "labels", "name", "/read")
         masthead(port)
         singular_location(port)
@@ -771,6 +789,7 @@ def verify(base, databases=None):
     board = base / "board"
     singular_paths(board, options, "/projects/:project_id/brief")
     with server(board, **options) as port:
+        verify_assets(port, board, "/board")
         polymorphic(port, "Project", "Task", "notes", "body", "/board")
         singular_brief(port)
         assert "Proofread" in page(port, "/board").split("<h3>Done")[0]

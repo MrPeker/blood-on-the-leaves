@@ -26,6 +26,12 @@ The [model callback](https://leaves.mrpeker.com/docs#callbacks) in `app/models/c
 
 Use local test data only in development. The server listens on loopback. The default configuration lets any local client change data.
 
+## Styles and browser assets
+
+Edit `app/assets/stylesheets/journal.css` for the journal. The main stylesheet imports the shared defaults first. Replace `app/assets/images/favicon.svg` to change the browser tab icon.
+
+Run `leaves assets:precompile`. Check `public/assets/.manifest.json` for the new filenames. Run `leaves build` and restart the service. The app embeds these files in its executable. Keep the exported files out of Git. See [Assets](https://leaves.mrpeker.com/docs#assets) for the cleanup commands.
+
 ## Label a post or comment
 
 Select **Add label** under a post. Enter the label and save it. To label a comment, select **Labels** under the comment. Select **New record**.
@@ -174,7 +180,7 @@ To send a notice to everyone on the feed, run this command with the same databas
 
 A notice appears as plain text. It does not reload the page. New subscribers receive future messages only. The database retains up to 256 messages across all channels. Keep sensitive data out of messages and shell arguments. See [live updates](https://leaves.mrpeker.com/docs#access).
 
-Back up the database. Update the application and gateway together to 0.19. Run `leaves db:migrate` to create the session and rate limit tables. Run `leaves db:verify` before you restart. Skip the seed script.
+Back up the database. Update the application and gateway together to 0.20. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
 
 Open `/read` over HTTPS. Run `./app-server broadcast JournalChannel` in the same database environment to refresh connected pages. Run `./app-server broadcast ReviewChannel` to notify subscribers to the editor-only channel. The feed does not subscribe to that channel.
 

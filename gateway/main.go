@@ -112,6 +112,27 @@ func gatewayTransport() *http.Transport {
 	return &http.Transport{DialContext: (&net.Dialer{Timeout: 3 * time.Second}).DialContext, ResponseHeaderTimeout: 12 * time.Second, MaxConnsPerHost: 32, DisableCompression: true}
 }
 
+// Only a content-addressed application asset may outlive the request in
+// a browser cache. Never enable shared caching for an authenticated route.
+func proxyCache(res *http.Response) string {
+	const immutable = "private, max-age=31536000, immutable"
+	const noStore = "private, no-store"
+	path := res.Request.URL.Path
+	if res.Request.Method != "GET" || !strings.HasPrefix(path, "/assets/") ||
+		(res.StatusCode != 200 && res.StatusCode != 304) || res.Header.Get("Cache-Control") != immutable {
+		return noStore
+	}
+	tag := res.Header.Get("ETag")
+	dot := strings.LastIndexByte(path, '.')
+	if len(tag) != 66 || tag[0] != '"' || tag[65] != '"' || dot < 0 || !strings.HasSuffix(path[:dot], "-"+tag[1:65]) {
+		return noStore
+	}
+	if _, err := hex.DecodeString(tag[1:65]); err != nil {
+		return noStore
+	}
+	return immutable
+}
+
 func newGateway(host, key string, target *url.URL, auth *accounts) *gateway {
 	g := &gateway{host: host, key: key, target: target, auth: auth}
 	g.proxy = &httputil.ReverseProxy{
@@ -135,7 +156,7 @@ func newGateway(host, key string, target *url.URL, auth *accounts) *gateway {
 		},
 		ModifyResponse: func(res *http.Response) error {
 			res.Header.Del("Set-Cookie")
-			res.Header.Del("Cache-Control")
+			res.Header.Set("Cache-Control", proxyCache(res))
 			if res.StatusCode == 303 && res.Request.Method == "POST" {
 				s := res.Request.Context().Value(identity{}).(*session)
 				if auth.db == nil {
@@ -147,7 +168,10 @@ func newGateway(host, key string, target *url.URL, auth *accounts) *gateway {
 			}
 			return nil
 		},
-		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) { http.Error(w, "Service unavailable", 503) },
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			w.Header().Set("Cache-Control", "private, no-store")
+			http.Error(w, "Service unavailable", 503)
+		},
 	}
 	return g
 }
@@ -232,5 +256,7 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		r.ContentLength = int64(len(data))
 		r.TransferEncoding = nil
 	}
+	// The proxy supplies one definitive cache policy in both response paths.
+	w.Header().Del("Cache-Control")
 	g.proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), identity{}, s)))
 }

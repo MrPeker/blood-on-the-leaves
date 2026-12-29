@@ -11,6 +11,7 @@ Start with an empty directory. Record the generator commands, the request and th
 | Behavior | Source | Check |
 | --- | --- | --- |
 | Commands and file generation | `main.blood`, `scaffold.blood` | `make check` |
+| Browser assets and caching | `assets.blood`, `asset_*.blood`, `gateway/main.go`, `tests/asset_pipeline.py` | `make test` and `make test-production` |
 | Models, HTML, HTTP, migrations and jobs | Root Blood templates | `make test` |
 | Savepoints and transaction callbacks | `transactions.blood`, `models.blood`, `tests/savepoints.in` | `make test`, `make test-postgres` and `make test-libpq` |
 | Resource routing | `routing.blood`, `scoped.blood`, `server.blood` | `make test` and `make test-examples` |

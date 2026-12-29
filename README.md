@@ -2,7 +2,7 @@
 
 Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite by default. You can generate a PostgreSQL application for development and testing.
 
-[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.19.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.19.0/leaves-0.19.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
+[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.20.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.20.0/leaves-0.20.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
 
 ## Run a blog
 
@@ -159,7 +159,9 @@ The journal accepts `POST /imports/posts`. The board accepts `POST /imports/proj
 | app/models | Typed records, query functions, validation, callbacks and association loaders |
 | app/controllers | Request handling and response selection |
 | app/views | Layout, forms and record pages |
-| app/assets/stylesheets | CSS embedded at a content-based URL by the CLI |
+| app/assets | Stylesheets, scripts, images, fonts and build output |
+| app/asset_helpers.blood | View helpers and HTTP asset responses |
+| config/assets.blood | Generated asset paths and embedded file data |
 | app/jobs | Persistent queue and job handlers |
 | config/resources.blood | Resource routes, action filters and path helpers |
 | config/nested.blood | Associations enabled for form and JSON writes |
@@ -170,6 +172,12 @@ The journal accepts `POST /imports/posts`. The board accepts `POST /imports/proj
 | test | HTTP tests with an isolated database |
 
 See the [guides and HTTP reference](https://leaves.mrpeker.com/docs) for commands, examples and configuration. Run `make site` to serve the documentation at <http://127.0.0.1:8000>. The static site does not need a JavaScript build tool.
+
+## Browser assets
+
+The CLI compiles files under `app/assets` and embeds them in the application. The layout loads `application.css`, `leaves.js` and an optional `application.js`. Use `app.asset_path("icons/mark.svg")` for a file under `app/assets/images/icons`. Use a CSS `url()` or the JavaScript helper `LEAVES_ASSET_URL("icons/mark.svg")` to reference the same file.
+
+Run `leaves assets:precompile` to export the files and inspect `public/assets/.manifest.json`. Rebuild and restart the app after changes. The HTTPS gateway requires sign-in. Keep exports private. See the [asset guide](https://leaves.mrpeker.com/docs#assets) for supported types, view helpers, caching and cleanup.
 
 ## Development
 
@@ -260,9 +268,9 @@ Leaves and the two examples use the [MIT + No Capture License, version 1.1](LICE
 
 ## Upgrading
 
-Install 0.19 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged.
+Install 0.20 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged.
 
-Back up the database. Rehearse the upgrade on a copy. Run `leaves db:migrate` to create the gateway session and sign-in limit tables, even when no resource migrations are pending. Run `leaves db:verify` before starting the new server. Skip the seed script. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for earlier releases.
+Back up the database. Rehearse the upgrade on a copy. Move custom scripts to `app/assets/javascripts`. Run `leaves assets:precompile` and rebuild. This release adds no database tables to 0.19. Apply any pending migrations. Run `leaves db:verify` before starting the new server. Skip the seed script. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for earlier releases.
 
 ## Scope and limits
 
@@ -275,6 +283,6 @@ The design draws on the [Rails guides](https://guides.rubyonrails.org/). Leaves 
 | Models | Typed CRUD, filters, association preloading, polymorphic references with explicit parent types, one-to-one and collection writes, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination and constraints | Adding parent types without a schema change, automatic replacement of a single child, routing across databases and replicas |
 | Controllers and views | Singular, nested and shallow resource routes, prefixes, action filters, named paths, standalone pages, HTML forms, JSON, PATCH, custom routes, local and shared HTTPS sessions, origin checks, one-time notices | Polymorphic URL helpers, host constraints, full localization, hot reload |
 | Operations | SQLite and PostgreSQL migrations, pooled PostgreSQL connections with verified TLS, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery and a service launcher | Multi-node orchestration, monitoring, disaster recovery drills at scale |
-| Other Rails components | Shared layout, fingerprinted CSS, binary attachments, outgoing mail queue, sendmail adapter, cache, inline formatting, named and per-record WebSocket subscriptions, ordered JSON broadcasts, transactional channel actions and reader/editor roles | General asset pipeline, inbound mail, visual editor, durable event delivery and replay, account recovery, per-record permissions |
+| Other Rails components | Shared layout, fingerprinted assets, CSS and script references, binary attachments, outgoing mail queue, sendmail adapter, cache, inline formatting, named and per-record WebSocket subscriptions, ordered JSON broadcasts, transactional channel actions and reader/editor roles | Automatic asset reload, inbound mail, visual editor, durable event delivery and replay, account recovery, per-record permissions |
 
 This release is experimental. It has no independent security audit, load certification or high-availability guarantee. Only the tested compiler version is supported. The Blood project describes its runtime as pre-alpha. See the [upstream notes](https://github.com/anomalyco/blood/tree/v0.0.26) before using it.

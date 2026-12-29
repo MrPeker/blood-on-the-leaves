@@ -148,6 +148,10 @@ elif [ "$3" = "--database=libpq" ]; then
   mkdir -p scripts
   cp "$root/scripts/serve.py" scripts/
 fi
-cat "$src/style.css" >> app/assets/stylesheets/application.css
+cp "$src/favicon.svg" app/assets/images/
+styles=app/assets/stylesheets
+mv "$styles/application.css" "$styles/base.css"
+cp "$src/style.css" "$styles/$1.css"
+printf '@import "base.css";\n@import "%s.css";\n' "$1" > "$styles/application.css"
 leaves assets:precompile
 leaves check

@@ -30,8 +30,9 @@ priv fn prepare_live() needs { sql.Db } fails { sql.Error } {
         index += 1
     }
 }
+"###
 
-priv const CLIENT: str = r#"
+priv const BROWSER_SCRIPT: str = r###"
 for (const section of document.querySelectorAll('[data-collection]')) {
   const add = section.querySelector('[data-add]');
   const template = section.querySelector('template');
@@ -276,5 +277,4 @@ if (location.protocol === 'https:') {
     connect();
   }
 }
-"#
 "###

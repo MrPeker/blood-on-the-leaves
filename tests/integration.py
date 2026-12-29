@@ -14,6 +14,8 @@ from http.client import HTTPConnection
 from pathlib import Path
 from urllib.parse import urlencode
 
+from asset_pipeline import build_assets, check_assets
+
 ENV = {
     key: value
     for key, value in os.environ.items()
@@ -205,6 +207,7 @@ def record_revision(port, path, channel, item):
 def exercise(directory, **options):
     post = {"title": "İlk 'yaprak' 🍂", "views": 0, "published": False}
     with server(directory, **options) as port:
+        check_assets(directory, port)
         request(
             port,
             "POST",
@@ -834,6 +837,7 @@ pub fn receive(mut tx: app.Transaction, event: app.ChannelAction) -> str needs {
         .replace("    ]", additions + "    ]")
         .replace("    fail .NotFound", batch + "    fail .NotFound")
     )
+    build_assets(app, CLI)
     subprocess.run([CLI, "check"], cwd=app, check=True)
     subprocess.run(["blood", "build", "--dev", "-o", "app-server"], cwd=app, check=True)
 

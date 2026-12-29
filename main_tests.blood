@@ -317,7 +317,7 @@ test "actions require a declared channel, a handler, an exact field list and a v
 }
 
 test "only native PostgreSQL projects link libpq and ignore local password files" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.Stdio.Null } {
         for adapter in ["sqlite", "postgresql", "libpq"] {
             create(adapter, adapter)?
             let native = adapter == "libpq"

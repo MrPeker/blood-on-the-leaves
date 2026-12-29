@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.19.0/leaves-0.19.0.zip">Leaves 0.19.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.19.0.zip
-cd leaves-0.19.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.20.0/leaves-0.20.0.zip">Leaves 0.20.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.20.0.zip
+cd leaves-0.20.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -134,7 +134,7 @@ for post in posts {
       <h1>Nested writes</h1>
       <p>Save a post and its comments in one transaction. If any change fails, the database rolls back the entire request.</p>
       <h2>Enable a collection</h2>
-      <p>Start in a new directory with Leaves 0.19. Generate the parent first. The child needs a reference to the parent.</p>
+      <p>Start in a new directory with Leaves 0.20. Generate the parent first. The child needs a reference to the parent.</p>
       <pre>leaves new notebook
 cd notebook
 leaves g scaffold Post title:string body:text
@@ -433,7 +433,7 @@ leaves routes</pre>
       <p>Run <code>leaves routes</code>. The generated index in <code>config/routes.blood</code> connects the router in <code>main.blood</code> to each controller. Keep the index intact. The generator refuses to overwrite manual changes.</p>
       <p>For the blog, edit <code>app/controllers/posts_controller.blood</code> to change request handling. Edit <code>app/views/posts.blood</code> for the list, detail and form views. Edit the shared layout in <code>app/views/layout.blood</code>.</p>
       <h2>Style the application</h2>
-      <p>Edit <code>app/assets/stylesheets/application.css</code>. The CLI embeds the stylesheet under a content-based URL. The server, test and build commands refresh it automatically. Run <code>leaves assets:precompile</code> before invoking Blood directly. Leave <code>config/assets.blood</code> unchanged.</p>
+      <p>Edit <code>app/assets/stylesheets/application.css</code>. The CLI embeds the stylesheet under a content-based URL. The server, test and build commands refresh it automatically. Run <code>leaves assets:precompile</code> before invoking Blood directly. Leave <code>config/assets.blood</code> unchanged. See <a href="#assets">Assets</a> to add scripts, fonts or images.</p>
       <h2>Build a standalone page</h2>
       <pre>leaves g controller About
 leaves server</pre>
@@ -449,6 +449,43 @@ leaves server</pre>
       <p>Run <code>leaves routes</code> and check for <code>GET /post-count</code>.</p>
       <h2>Submit a form</h2>
       <p>Forms send URL-encoded POST requests. The server checks the origin against the host. Record forms use <code>_method=patch</code> to save all editable fields or <code>_method=delete</code> to delete. Success redirects to the record or list. Invalid forms retain submitted values.</p>
+    </article>
+    <article id="assets">
+      <h1>Assets</h1>
+      <p>Put trusted stylesheets, scripts, images and fonts under <code>app/assets</code>. Leaves includes a fingerprint in each URL. The fingerprint is a SHA-256 digest of the final file contents. A change to an image also changes the URLs of stylesheets that reference it.</p>
+      <h2>Find a file</h2>
+      <p>The name inside each source directory is its logical path. For example, <code>app/assets/images/icons/mark.svg</code> has the logical path <code>icons/mark.svg</code>. Use unique paths across the five directories below.</p>
+      <table><tr><th>Directory under app/assets</th><th>Use</th></tr>
+      <tr><td>stylesheets</td><td>The layout loads application.css.</td></tr>
+      <tr><td>javascripts</td><td>The layout loads leaves.js and then application.js if present.</td></tr>
+      <tr><td>images</td><td>Add favicon.svg for a browser tab icon.</td></tr>
+      <tr><td>fonts</td><td>Reference font files in CSS.</td></tr>
+      <tr><td>builds</td><td>Output from a separate build tool. Create this directory if needed.</td></tr></table>
+      <p>Use ASCII letters, digits, hyphens, periods and underscores in names. Supported extensions are css, js, mjs, svg, png, jpg, jpeg, webp, gif, avif, ico, ttf, otf, woff and woff2. The compiler skips hidden files and other extensions. It rejects symbolic links. Keep secrets and uploads outside the source directories.</p>
+      <h2>Reference a file</h2>
+      <p>To try this with either <a href="#examples">example</a>, add the following rule to its stylesheet. Both projects include <code>favicon.svg</code>.</p>
+      <pre>nav a:first-child {
+  padding-left: 28px;
+  background: url("/favicon.svg") left center / 20px no-repeat;
+}</pre>
+      <p>Use <code>@import "theme.css";</code> to import another stylesheet. Local references in <code>url()</code> and imports resolve relative to the stylesheet. Start a path with a slash to use the logical root. The compiler preserves query strings and fragments. It skips external URLs and data URLs. The layout restricts external resources.</p>
+      <p>Use a quoted path inside <code>LEAVES_ASSET_URL</code> in a JavaScript file. The compiler replaces this expression with the final URL. It also accepts the <code>RAILS_ASSET_URL</code> spelling.</p>
+      <pre>const mark = LEAVES_ASSET_URL("favicon.svg");</pre>
+      <p>The view helpers return an optional string. Handle a missing asset before rendering. The image helper escapes the alternative text.</p>
+      <pre>let path = app.asset_path("favicon.svg")
+let image = app.image_tag("favicon.svg", "Journal") ?? ""
+let styles = app.stylesheet_link_tag("application.css")
+let script = app.javascript_include_tag("leaves.js")</pre>
+      <h2>Build and verify</h2>
+      <pre>leaves assets:precompile
+cat public/assets/.manifest.json
+leaves routes
+leaves build</pre>
+      <p>The manifest maps each logical path to a filename under <code>public/assets</code>. The server uses the copy embedded in its executable. The check, test, build and server commands refresh the embedded copy automatically. Restart after edits. A missing local reference or circular dependency stops the build.</p>
+      <p>The gateway requires sign-in for assets. A browser can keep fingerprinted files in its private cache for one year. A matching <code>If-None-Match</code> header returns 304. The old <code>/assets/leaves.js</code> path still works. The server does not keep older fingerprints across builds.</p>
+      <p>Keep the exported directory private if asset access requires sign-in. Do not map it to a public server without checking its contents. Compile Sass or TypeScript separately before running Leaves.</p>
+      <h2>Remove old files</h2>
+      <p>Use <code>leaves assets:clean</code> to remove obsolete exports after the current deployment no longer needs them. Use <code>leaves assets:clobber</code> to remove all managed exports and the manifest. Both commands check the contents of each file before removal. They preserve unrelated files, source files and the embedded copy.</p>
     </article>
     <article id="jobs">
       <h1>Background jobs</h1>
@@ -806,6 +843,9 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.20.0</h2>
+      <p>The new <a href="#assets">asset compiler</a> fingerprints scripts, stylesheets, images and fonts. The journal and board use separate stylesheets and browser icons. The gateway supports private caching of fingerprinted assets.</p>
+      <p>Generate a fresh application and port your changes. Preserve the migrations. Move custom browser code to <code>app/assets/javascripts</code>. Keep the generated <code>leaves.js</code>. Run <code>leaves assets:precompile</code> and rebuild the app and gateway. No schema changes are required from 0.19.</p>
       <h2>0.19.0</h2>
       <p>Enable <a href="#shared-sessions">shared sessions</a> to keep users signed in across gateway restarts. Sign-out, notices and rate limits apply across instances. The default store remains in memory.</p>
       <p>Back up the database. Generate a new app and port your changes. Keep your migrations. Update the server, gateway and scripts together. Run <code>leaves db:migrate</code> to create the session and sign-in limit tables, even with the default store. Run <code>leaves db:verify</code>. Skip the seed command.</p>

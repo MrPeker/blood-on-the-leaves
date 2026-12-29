@@ -1,11 +1,154 @@
 namespace leaves
 
+// Applications from before 0.20 still reference these two constants.
 priv fn compile_styles(dir: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let css = std.sys.Fs.read_text("$dir/app/assets/stylesheets/application.css")?
     let hash = std.enc.hex_32(std.crypto.sha256(css))
     let source = "namespace app\n\npriv const CSS_PATH: str = \"/assets/application-$hash.css\"\npriv const CSS: str = ${literal(css)}\n"
+    write_asset_source(dir, source)?
+}
+
+priv fn write_asset_source(dir: str, source: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let target = "$dir/config/assets.blood"
     if !std.sys.Fs.exists(target)? || std.sys.Fs.read_text(target)? != source {
         std.sys.Fs.write_atomic(target, source)?
     }
+}
+
+priv struct CompiledAsset {
+    name: str,
+    file: str,
+    digest: str,
+    data: Vec<u8>,
+}
+
+priv struct AssetGraph {
+    sources: Map<str, str>,
+    urls: Map<str, str>,
+    visiting: Set<str>,
+    compiled: Vec<CompiledAsset>,
+}
+
+priv fn asset_error(reason: str) -> std.Malformed needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("Asset build failed. $reason")
+    std.Malformed { at: 0 }
+}
+
+priv fn asset_type(name: str) -> str {
+    match std.path.extension(name) ?? "" {
+        "css" => "text/css; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "png" => "image/png",
+        "webp" => "image/webp",
+        "jpeg" | "jpg" => "image/jpeg",
+        "gif" => "image/gif",
+        "svg" => "image/svg+xml",
+        "avif" => "image/avif",
+        "ico" => "image/x-icon",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
+        "ttf" => "font/ttf",
+        "otf" => "font/otf",
+        _ => "",
+    }
+}
+
+priv fn asset_segment(part: str) -> bool {
+    if part.is_empty() || part.starts_with(".") { return false }
+    for i in 0..part.len() {
+        let c = part.byte(i)
+        if !std.text.is_ascii_alnum(c) && c != 45 && c != 95 && c != 46 { return false }
+    }
+    true
+}
+
+priv fn scan_assets(root: str, prefix: str, mut graph: AssetGraph) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    if std.sys.Fs.stat(root)?.kind != .Dir { fail asset_error("Expected a directory at $root.") }
+    for entry in std.sys.Fs.list(root)? {
+        if entry.name.starts_with(".") || entry.hidden { continue }
+        let name = "$prefix${entry.name}"
+        let file = "$root/${entry.name}"
+        if entry.kind == .Symlink { fail asset_error("Symbolic link at $file.") }
+        if entry.kind != .Dir && (entry.kind != .File || asset_type(name).is_empty()) { continue }
+        if !asset_segment(entry.name) || entry.name.len() > 190 || name.len() > 1024 {
+            fail asset_error("Invalid asset name in $root.")
+        }
+        if entry.kind == .Dir {
+            scan_assets(file, "$name/", mut graph)?
+        } else {
+            if graph.sources.contains(name) { fail asset_error("Duplicate logical path $name.") }
+            graph.sources.insert(name, file)
+        }
+    }
+}
+
+priv fn fingerprint(name: str, digest: str) -> str {
+    let dot = std.text.rfind(name, ".") ?? name.len()
+    "${name[0..dot]}-$digest${name[dot..name.len()]}"
+}
+
+// Compile dependencies before the referring file. Hash the rewritten bytes,
+// so a changed font also invalidates every stylesheet that uses it.
+priv fn compile_asset(mut graph: AssetGraph, name: str) -> str needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    if graph.urls.lookup(name) is .Some(url) { return url }
+    let file = graph.sources.get(name) ?? fail asset_error("Missing asset $name.")
+    if graph.visiting.len() >= 64 || !graph.visiting.insert(name.clone()) {
+        fail asset_error("Circular or excessively deep reference to $name.")
+    }
+    let data = if name.ends_with(".css") || name.ends_with(".js") || name.ends_with(".mjs") {
+        let text = std.sys.Fs.read_text(file)?
+        std.bytes.of_str(rewrite_assets(mut graph, name, text)?)
+    } else { std.sys.Fs.read(file)? }
+    let digest = std.enc.hex_32(std.crypto.sha256(data))
+    let path = fingerprint(name, digest)
+    let url = "/assets/$path"
+    graph.compiled.push(CompiledAsset { name: name.clone(), file: path, digest, data })
+    graph.urls.insert(name.clone(), url.clone())
+    let _ = graph.visiting.remove(name)
+    url
+}
+
+priv fn asset_source(graph: AssetGraph) -> str needs { std.sys.Stdio } fails { std.Malformed } {
+    let css = graph.urls.get("application.css") ?? fail asset_error("Missing application.css.")
+    let client = graph.urls.get("leaves.js") ?? fail asset_error("Missing leaves.js.")
+    let names = ""
+    let cases = ""
+    let routes: Vec<str> = []
+    let client_index: u64 = 0
+    for i in 0..graph.compiled.len() {
+        let item = graph.compiled[i]
+        if item.name == "leaves.js" { client_index = i }
+        let path = "/assets/${item.file}"
+        let data = std.enc.base64_str(item.data, .Standard)
+        let media = asset_type(item.name)
+        names.push("        \"${item.name}\" => .Some(\"$path\"),\n")
+        cases.push("        $i => .Some(Asset { media: \"$media\", digest: \"${item.digest}\", encoded: \"$data\" }),\n")
+        routes.push("\"$path\"")
+    }
+    let list = std.text.join(routes, ", ")
+    "namespace app\n\npriv const CSS_PATH: str = \"$css\"\npriv const CLIENT_INDEX: u32 = $client_index\npriv const CLIENT_PATH: str = \"$client\"\n\npub fn asset_path(name: str) -> Option<str> {\n    match name {\n${names}        _ => .None,\n    }\n}\n\npriv fn asset_routes() -> Vec<str> { [$list] }\n\npriv fn asset_data(index: u32) -> Option<Asset> {\n    match index {\n${cases}        _ => .None,\n    }\n}\n"
+}
+
+priv fn compile_assets(dir: str, export_files: bool) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    if !std.sys.Fs.exists("$dir/app/asset_helpers.blood")? { return compile_styles(dir)? }
+    let graph = AssetGraph {
+        sources: Map.new<str, str>(), urls: Map.new<str, str>(),
+        visiting: Set.new<str>(), compiled: [],
+    }
+    let root = "$dir/app/assets"
+    if std.sys.Fs.stat("$dir/app")?.kind != .Dir || std.sys.Fs.stat(root)?.kind != .Dir {
+        fail asset_error("Use regular application and asset directories.")
+    }
+    for folder in ["stylesheets", "javascripts", "images", "fonts", "builds"] {
+        let path = "$root/$folder"
+        if std.sys.Fs.exists(path)? { scan_assets(path, "", mut graph)? }
+    }
+    let names: Vec<str> = []
+    for name in graph.sources.keys_view() { names.push(name.clone()) }
+    names.sort()
+    for name in names { let _ = compile_asset(mut graph, name)? }
+    graph.compiled.sort_by { a, b => a.name.cmp(b.name) }
+    let source = asset_source(graph)?
+    if export_files { export_assets(graph.compiled.view_of())? }
+    write_asset_source(dir, source)?
 }
