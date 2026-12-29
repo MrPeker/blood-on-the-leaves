@@ -2699,6 +2699,12 @@ def verify_previews(app, options, prefix):
             and parsed["In-Reply-To"] == "<preview@example.invalid>"
         )
         verify_receipt(parsed, prefix[:-1], 29)
+        empty = get(report + "?value=&view=eml")
+        assert empty == cli("mail:preview", "activity_mailer/report", "")
+        assert (
+            BytesParser(policy=policy.default).parsebytes(empty)["Subject"]
+            == "Saved " + prefix + " (0) - empty CSV"
+        )
         html = get(report + "?value=11,23")
         assert b"sandbox=''" in html
         frame = base64.b64decode(

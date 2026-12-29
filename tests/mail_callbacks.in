@@ -7,7 +7,7 @@ priv fn before_deliver(delivery: MailDelivery) -> DeliveryDecision needs { sql.D
     .Send
 }
 
-priv fn around_deliver(mut attempt: MailAttempt) needs { sql.Db, std.sys.Process } fails { sql.Error } {
+priv fn around_deliver(mut attempt: MailAttempt) needs { sql.Db, std.sys.Env, std.sys.Process } fails { sql.Error } {
     let mode = cache_read("callback_test")?
     if mode == .Some("skip") { return }
     attempt.proceed()?

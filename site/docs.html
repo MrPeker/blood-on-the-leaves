@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.52.0/leaves-0.52.0.zip">Leaves 0.52.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.52.0.zip
-cd leaves-0.52.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.53.0/leaves-0.53.0.zip">Leaves 0.53.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.53.0.zip
+cd leaves-0.53.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -1498,6 +1498,7 @@ leaves dev</pre>
         <tr><td><code>app/mailers/user_mailer.blood</code></td><td>Define actions and prepare values for each view.</td></tr>
         <tr><td><code>app/views/mailers/user_mailer/welcome.blood</code></td><td>Set the subject, text, HTML and optional <a href="#multipart">attachments</a>.</td></tr>
         <tr><td><code>app/views/mailers/layout.blood</code></td><td>Change the HTML layout shared by the generated views.</td></tr>
+        <tr><td><code>config/mail_hooks.blood</code></td><td>Set <a href="#mail-hooks">interceptors and observers</a> for previews and delivery.</td></tr>
         <tr><td><code>config/mail_actions.blood</code></td><td>Apply <a href="#mailer-actions">mailer action callbacks</a> when the application builds a message.</td></tr>
         <tr><td><code>config/mailboxes.blood</code></td><td>Register the action and set its preview label and sample value.</td></tr>
         <tr><td><code>test/user_mailer_tests.blood</code></td><td>Check the rendered message for each action.</td></tr>
@@ -1552,11 +1553,49 @@ message.deliver_later("reader@example.invalid")?</pre>
       <h2>Handle errors and retries</h2>
       <p>A callback can fail with <code>sql.Error.Usage</code> for invalid input. The <a href="#mailers">browser preview</a> shows an error. The command exits with an error and does not enqueue the message. The application checks the final subject, body and attachments before preview or storage.</p>
       <p><a href="#mailboxes">Automatic receipts</a> use the saved record ID. Callbacks cannot change the ID passed to the receipt view. A failed receipt action rolls back the record and the receipt together. If no reply was requested, the handler saves the record without building a receipt.</p>
-      <p>Direct <code>app.mail</code> and <code>mail:queue</code> calls supply an existing message and skip action callbacks. The delivery worker uses the stored message. A retry does not rebuild it.</p>
+      <p>Direct <code>app.mail</code> and <code>mail:queue</code> calls supply an existing message and skip action callbacks. A retry starts with the stored message and runs the <a href="#mail-hooks">delivery interceptor</a> again.</p>
+    </article>
+    <article id="mail-hooks">
+      <h1>Mail interceptors and observers</h1>
+      <p>An interceptor changes a message before a preview or delivery. An observer reads the submitted message after the mail service accepts it. Use them to send reports to a reviewer and record the final recipient count.</p>
+      <h2>Send a report to one reviewer</h2>
+      <p>Build the SQLite version of <a href="#examples">Journal or Board</a> with <code>blood build --dev -o app-server</code>. Run this example in the application directory. It uses a temporary database and writes the message to a local file.</p>
+      <pre>(
+  set -e
+  umask 077
+  unset LEAVES_SMTP_GATEWAY
+  export LEAVES_REPORT_REVIEW_TO=review@example.invalid
+  work=$(mktemp -d)
+  export LEAVES_ENV=development
+  export LEAVES_DATABASE="$work/demo.sqlite3"
+  export LEAVES_SENDMAIL="$work/save"
+  printf '%s\n' '#!/bin/sh' 'cat &gt; "$LEAVES_DATABASE.eml"' &gt; "$work/save"
+  chmod 700 "$work/save"
+  ./app-server db:migrate
+  ./app-server mail:enqueue activity_mailer/report ada@example.invalid 11,23 \
+    --cc=editor@example.invalid --bcc=archive@example.invalid
+  ./app-server mail:work
+  ./app-server cache:read report_delivery_1
+  ./app-server mail:status
+  echo "$LEAVES_DATABASE.eml"
+)</pre>
+      <p>Check for <code>review 1</code> and an empty queue. Open the printed file. Only <code>review@example.invalid</code> receives the report. The subject starts with <code>[Review]</code>. The CSV still contains 11 and 23.</p>
+      <p>Both examples read <code>LEAVES_REPORT_REVIEW_TO</code> in the worker. It replaces all To, Cc and Bcc addresses for reports. It affects every database that worker serves, including pending reports. Set one valid address or remove the variable to use the original recipients. An empty or invalid value stops the attempt. Check this setting before a retry.</p>
+      <h2>Set the order of operations</h2>
+      <p>Edit <code>config/mail_hooks.blood</code>. Call your functions in the required order inside each hook. Rebuild the application after a change. The <code>OutgoingMail</code> value contains <code>recipients</code> and <code>message</code>.</p>
+      <ol>
+        <li><code>previewing_email</code> runs after the <a href="#mailer-actions">mailer action</a> for browser and command line previews. It has no database access. Try an empty list of IDs. The preview adds <code>empty CSV</code> to the subject. The queued report keeps its original subject.</li>
+        <li><code>delivering_email</code> runs inside <a href="#delivery-callbacks">attempt.proceed()</a> before SMTP or sendmail. It receives the delivery ID, mailer name and a new copy of the queued message. You can change the recipients, subject, body, HTML and files. Keep the mailer name unchanged. Automatic receipts can go only to the original sender.</li>
+        <li><code>delivered_email</code> receives the final message and its envelope after acceptance or <code>mail:confirm</code>. It runs before <code>after_deliver</code> in the same database transaction. The examples cache the mode and recipient count for one day. Acceptance does not guarantee arrival in the inbox.</li>
+      </ol>
+      <h2>Recover from a failure</h2>
+      <p>Leaves checks addresses, headers and attachments again after each interceptor. A failed preview creates no message. A failed delivery check sets the state to <code>failed</code> before submission. Correct the rule and use <code>mail:retry ID</code>. Each attempt starts with the original message. <code>mail:export</code> also uses the original.</p>
+      <p>Check the relay log before you retry or <a href="#smtp">confirm a held message</a>. The queue retains a changed message in <code>submitted</code> for confirmation or recovery. Protect this column and backups. The envelope can contain <a href="#recipients">blind copy addresses</a>. Keep addresses and message contents out of logs.</p>
+      <p>If the observer or final callback fails, the database rolls back both operations. Correct the cause. Run <code>./app-server mail:finish ID</code> for a message in the <code>callback</code> state. This repeats the transaction with the submitted copy. It skips the interceptor and sends no more mail. Keep external operations out of the transaction.</p>
     </article>
     <article id="delivery-callbacks">
       <h1>Delivery callbacks</h1>
-      <p>A delivery callback is a function that the worker calls when it processes a message. Use it to stop a report or record when the mail server accepts it. Previews, exports and queue insertion do not run callbacks.</p>
+      <p>A delivery callback is a function that the worker calls when it processes a message. Use it to stop a report or record when the mail server accepts it. Previews, exports and queue insertion skip delivery callbacks. To change the message, use a <a href="#mail-hooks">mail interceptor</a>.</p>
       <h2>Pause a report and release it</h2>
       <p>Build the SQLite version of <a href="#examples">Journal or Board</a>. Run <code>blood build --dev -o app-server</code> in that application. Use this shell example to save a message locally. It uses a new temporary database and sends no network mail.</p>
       <pre>(
@@ -2198,6 +2237,9 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.53.0</h2>
+      <p>Use <a href="#mail-hooks">mail interceptors and observers</a> to change previews, route mail and record accepted deliveries. Journal and Board can send reports to one reviewer.</p>
+      <p>Stop all workers and back up the database. Generate a project with the same adapter. Add <code>config/mail_hooks.blood</code> and <code>app/mail_interception.blood</code>. Merge <code>main.blood</code>, <code>app/delivery.blood</code>, <code>app/mail_recipients.blood</code>, <code>app/mailers.blood</code> and <code>app/mail_previews.blood</code>. Add <code>std.sys.Env</code> to the <code>around_deliver</code> requirements in <code>config/mail_callbacks.blood</code>. Rebuild. Run <code>./app-server db:migrate</code> and <code>./app-server db:verify</code> on each writer before restart. The migration adds <code>leaves_mail.submitted</code> and preserves queued messages. Older workers skip interceptors. Resolve held messages and unfinished callbacks before a downgrade.</p>
       <h2>0.52.0</h2>
       <p>Use <a href="#mailer-actions">mailer action callbacks</a> to prepare inputs, wrap rendering and change a completed message. Journal and Board remove repeated report IDs and include record numbers in receipt subjects.</p>
       <p>To upgrade from 0.51, generate a project with the same adapter and mailers. Add <code>config/mail_actions.blood</code>. Merge <code>app/mailers.blood</code>, <code>main.blood</code> and the methods under <code>app/mailers</code>. In <code>config/mailboxes.blood</code>, use the new receipt <code>compose</code> method for previews. Keep custom views and existing migrations. Rebuild and check previews before restart. This release keeps the 0.51 schema. It leaves queued messages unchanged.</p>

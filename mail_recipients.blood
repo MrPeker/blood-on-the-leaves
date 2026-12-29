@@ -78,15 +78,6 @@ priv fn envelope_for(target: MailRecipients) -> MailEnvelope fails { sql.Error }
     MailEnvelope { headers, stored, addresses }
 }
 
-priv fn stored_envelope(raw: str, message: str) -> MailEnvelope fails { sql.Error } {
-    if raw.len() > 25600 { fail .Usage }
-    let lists = raw.split("|")
-    if lists.len() != 3 { fail .Usage }
-    let envelope = envelope_for(recipients(lists[0], lists[1], lists[2])?)?
-    if envelope.stored != raw || !message.starts_with("${envelope.headers}Subject: ") { fail .Usage }
-    move envelope
-}
-
 priv fn mail_arguments(args: Vec<str>, named: bool) -> MailRecipients fails { sql.Error } {
     if args.len() < 4 || args.len() > 121 { fail .Usage }
     let target = recipients(if named { args[2].clone() } else { args[1].clone() })?

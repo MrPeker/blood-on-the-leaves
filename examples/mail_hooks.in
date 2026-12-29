@@ -1,0 +1,24 @@
+namespace app
+
+priv fn previewing_email(mut mail: OutgoingMail) fails { sql.Error } {
+    if mail.message.mailer != "activity_mailer/report" { return }
+    if mail.message.parts.attachments.len() != 1 { fail .Usage }
+    if mail.message.parts.attachments[0].data == std.bytes.of_str("id\r\n") {
+        mail.message.subject.push(" - empty CSV")
+    }
+}
+
+priv fn delivering_email(delivery: MailDelivery, mut mail: OutgoingMail) needs { std.sys.Env } fails { sql.Error } {
+    if delivery.mailer != "activity_mailer/report" { return }
+    let .Some(address) = std.sys.Env.var("LEAVES_REPORT_REVIEW_TO") else { return }
+    check_address(address)?
+    mail.recipients = MailRecipients { to: [address.clone()] }
+    mail.message.subject = "[Review] ${mail.message.subject}"
+}
+
+priv fn delivered_email(delivery: MailDelivery, mail: OutgoingMail) needs { sql.Db } fails { sql.Error } {
+    if delivery.mailer != "activity_mailer/report" { return }
+    let mode = if mail.message.subject.starts_with("[Review] ") { "review" } else { "standard" }
+    let count = mail.recipients.to.len() + mail.recipients.cc.len() + mail.recipients.bcc.len()
+    cache_write("report_delivery_${delivery.id}", "$mode $count", 86400)?
+}

@@ -171,10 +171,21 @@ priv fn record_number(value: str) -> i64 fails { sql.Error } {
 
 priv const PREVIEW_TO: str = "reader@example.invalid"
 
-priv fn preview_source(action: MailerAction, message: MailMessage) -> str fails { sql.Error } {
-    if !action.receipt { return message.source(PREVIEW_TO)? }
-    let headers = reply_headers("<preview@example.invalid>")?
-    letter_source(envelope_for(recipients(PREVIEW_TO)?)?, message.subject, message.body, .Some(headers), message.parts)?
+priv fn preview_mail(action: MailerAction, value: str) -> OutgoingMail fails { sql.Error } {
+    let message = render_mailer(action.path, value)?
+    let mail = OutgoingMail { recipients: recipients(PREVIEW_TO)?, message }
+    previewing_email(mut mail)?
+    move mail
+}
+
+priv fn preview_source(action: MailerAction, mail: OutgoingMail) -> str fails { sql.Error } {
+    let target = mail.recipients
+    if !action.receipt && target.to == [PREVIEW_TO] && target.cc.is_empty() && target.bcc.is_empty() {
+        return mail.message.source(PREVIEW_TO)?
+    }
+    let reply: Option<str> = if action.receipt { .Some(reply_headers("<preview@example.invalid>")?) } else { .None }
+    let prepared = prepare_mail(mail, reply)?
+    prepared.source.clone()
 }
 
 priv fn preview_task(command: str) needs { std.sys.Env, std.sys.Stdio } fails { sql.Error, std.sys.IoError } {
@@ -186,8 +197,8 @@ priv fn preview_task(command: str) needs { std.sys.Env, std.sys.Stdio } fails { 
     let action = mailer_action(std.sys.Env.arg(1) ?? "")?
     let value = std.sys.Env.arg(2) ?? action.sample.clone()
     if std.sys.Env.arg(3).is_some() { fail .Usage }
-    let message = render_mailer(action.path, value)?
-    std.sys.Stdio.write_out(preview_source(action, message)?)?
+    let mail = preview_mail(action, value)?
+    std.sys.Stdio.write_out(preview_source(action, mail)?)?
 }
 "###
 

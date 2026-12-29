@@ -7,7 +7,7 @@ priv fn before_deliver(delivery: MailDelivery) -> DeliveryDecision needs { sql.D
     .Send
 }
 
-priv fn around_deliver(mut attempt: MailAttempt) needs { sql.Db, std.sys.Process } fails { sql.Error } {
+priv fn around_deliver(mut attempt: MailAttempt) needs { sql.Db, std.sys.Env, std.sys.Process } fails { sql.Error } {
     let report = attempt.delivery.mailer == "activity_mailer/report"
     if report { cache_write("report_attempt_${attempt.delivery.id}", "started", 86400)? }
     attempt.proceed()?

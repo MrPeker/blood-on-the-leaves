@@ -655,6 +655,7 @@ def verify(app, folder):
     assert run("mail:status", env=isolated) == b"ID State\n5 callback\n"
     assert run("cache:read", "report_attempt_5", env=isolated) == b"accepted\n"
     assert run("cache:read", "last_report", env=isolated) == b"4\n"
+    run("cache:read", "report_delivery_5", env=isolated, ok=False)
     run("mail:retry", "5", env=isolated, ok=False)
     run("mail:work", env=isolated)
     with sqlite3.connect(isolated["LEAVES_DATABASE"]) as db:
@@ -662,7 +663,52 @@ def verify(app, folder):
     run("mail:finish", "5", env=isolated)
     assert run("cache:read", "last_report", env=isolated) == b"5\n"
     assert run("mail:status", env=isolated) == b"ID State\n"
+    assert run("cache:read", "report_delivery_5", env=isolated) == b"standard 5\n"
     print("Report suppression, attempt results and confirmed delivery callbacks passed")
+    address = "review@example.invalid"
+    review = {**isolated, "LEAVES_REPORT_REVIEW_TO": address}
+    run(*group, env=isolated)
+    for invalid in ("", "a@example.invalid,b@example.invalid"):
+        run("mail:work", env={**isolated, "LEAVES_REPORT_REVIEW_TO": invalid}, ok=False)
+        assert run("mail:status", env=isolated) == b"ID State\n6 failed\n"
+        run("mail:retry", "6", env=isolated)
+    for queue_id in ("6", "7"):
+        with relay(review, recipient=address, result="lost") as (env, letters):
+            run("mail:work", env=env, ok=False)
+        (copy,) = letters
+        assert copy["To"] == address and "Cc" not in copy and "Bcc" not in copy
+        assert copy["Subject"] == "[Review] Saved tasks (2)"
+        assert all(a.encode() not in copy.as_bytes() for a in team)
+        assert [
+            p.get_payload(decode=True) for p in copy.walk() if not p.is_multipart()
+        ] == [
+            p.get_payload(decode=True) for p in expected.walk() if not p.is_multipart()
+        ]
+        assert (
+            run("mail:status", env=isolated) == f"ID State\n{queue_id} held\n".encode()
+        )
+        key = "report_delivery_" + queue_id
+        run("cache:read", key, env=isolated, ok=False)
+        run("mail:export", env=isolated)
+        assert (app / f"tmp/mail/{queue_id}.eml").read_bytes() == saved
+        if queue_id == "6":
+            run("mail:confirm", "6", env=isolated)
+            run(*group, env=isolated)
+        else:
+            run("mail:retry", "7", env=isolated)
+            with sqlite3.connect(isolated["LEAVES_DATABASE"]) as db:
+                assert db.execute(
+                    "SELECT submitted FROM leaves_mail WHERE id=7"
+                ).fetchone() == ("",)
+            with relay(review, recipient=address) as (env, letters):
+                run("mail:work", env=env)
+            (sent,) = letters
+            assert sent["Subject"] == copy["Subject"]
+        assert run("cache:read", key, env=isolated) == b"review 1\n"
+    assert run("mail:status", env=isolated) == b"ID State\n"
+    print(
+        "Report redirection, invalid inbox refusal and submitted copy recovery passed"
+    )
     print(
         "SMTP group delivery, privacy, refusal before DATA, recovery and concurrent claim passed"
     )

@@ -85,8 +85,9 @@ priv fn preview_detail(req: http.Request) -> http.Response fails { http.Answered
     let back = "<header><a href='/_leaves/mailers'>Mail previews</a>"
     let title = html.escape_text(entry.path)
     let error = preview_page(entry.path, "$back</header><main><h1>$title</h1>$form<p role='alert'>Cannot render this message. Check the value and template.</p></main>", 422)
-    let message = render_mailer(entry.path, value) ?? return move error
-    let source = preview_source(entry, message) ?? return move error
+    let mail = preview_mail(entry, value) ?? return move error
+    let source = preview_source(entry, mail) ?? return move error
+    let message = mail.message
     if view == "eml" {
         return http.Response.text(200, source).with_content_type("message/rfc822")
             .with_header("Content-Disposition", "attachment; filename=\"mail.eml\"")
@@ -110,7 +111,9 @@ priv fn preview_detail(req: http.Request) -> http.Response fails { http.Answered
     let address = "$path?value="
     std.url.encode_component(mut address, value)
     let link = html.escape_attr(address)
-    let body = "$back<a href='$link&amp;view=eml'>Download .eml</a></header><main><h1>${html.escape_text(message.subject)}</h1><p>To $PREVIEW_TO · $title</p>$form<nav aria-label='Message format'>"
+    let to = if mail.recipients.to.is_empty() { "undisclosed-recipients:;" } else { std.text.join(mail.recipients.to, ", ") }
+    let visible = if mail.recipients.cc.is_empty() { to } else { "$to · Cc ${std.text.join(mail.recipients.cc, ", ")}" }
+    let body = "$back<a href='$link&amp;view=eml'>Download .eml</a></header><main><h1>${html.escape_text(message.subject)}</h1><p>To ${html.escape_text(visible)} · $title</p>$form<nav aria-label='Message format'>"
     if has_html { body.push(preview_link(link, "html", view)) }
     body.push(preview_link(link, "text", view))
     body.push(preview_link(link, "source", view))

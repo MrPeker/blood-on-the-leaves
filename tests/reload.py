@@ -121,6 +121,24 @@ def exercise(app, port, process, log, auth):
     assert "Welcome, Ada. See you soon." in page(welcome + "?view=text")
     assert "See you soon" not in page(mailers + "/user_mailer/follow_up?view=text")
 
+    filters = app / "config/mail_hooks.blood"
+    hook = "priv fn previewing_email(mut mail: OutgoingMail) fails { sql.Error } {"
+    current = filters.read_text()
+    assert current.count(hook) == 1
+    filters.write_text(
+        current.replace(
+            hook,
+            hook
+            + '\n    if mail.message.mailer == "user_mailer/welcome" { mail.recipients = recipients("review@example.invalid", "copy@example.invalid", "blind@example.invalid")? }',
+        )
+    )
+    wait_for(lambda: status()[0][:64] != fixed[0][:64])
+    fixed = status()
+    html = page(welcome + "?view=source")
+    assert "review@example.invalid" in html and "copy@example.invalid" in html
+    assert "blind@example.invalid" not in html
+    assert "review@example.invalid" not in page(mailers + "/user_mailer/follow_up")
+
     # A valid program can fail before it binds its listener.
     main = app / "main.blood"
     working = main.read_text()

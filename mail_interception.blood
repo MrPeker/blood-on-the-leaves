@@ -1,0 +1,137 @@
+namespace leaves
+
+priv const MAIL_HOOKS: str = r###"namespace app
+
+// Register preview filters here. They have no access to the worker or database.
+priv fn previewing_email(mut mail: OutgoingMail) fails { sql.Error } {
+}
+
+// Apply delivery filters in order. Fail before the transport sees an invalid message.
+priv fn delivering_email(delivery: MailDelivery, mut mail: OutgoingMail) needs { std.sys.Env } fails { sql.Error } {
+}
+
+// Keep observer writes in the same transaction as after_deliver.
+priv fn delivered_email(delivery: MailDelivery, mail: OutgoingMail) needs { sql.Db } fails { sql.Error } {
+}
+"###
+
+priv const MAIL_INTERCEPTION: str = r###"namespace app
+
+pub struct OutgoingMail {
+    pub recipients: MailRecipients,
+    pub message: MailMessage,
+}
+
+priv struct PreparedMail {
+    envelope: MailEnvelope,
+    source: str,
+}
+
+priv fn prepare_mail(mail: OutgoingMail, reply: Option<str>) -> PreparedMail fails { sql.Error } {
+    let envelope = envelope_for(mail.recipients)?
+    let source = letter_source(envelope, mail.message.subject, mail.message.body, reply, mail.message.parts)?
+    PreparedMail { envelope, source }
+}
+
+priv fn mail_bytes(encoded: str) -> Vec<u8> fails { sql.Error } {
+    std.enc.base64_decode_vec(encoded, .Standard) ?? fail sql.Error.Usage
+}
+
+priv fn mail_text(encoded: str) -> str fails { sql.Error } {
+    let bytes = mail_bytes(encoded)?
+    std.bytes.Bytes.into_str(std.bytes.Bytes.from_vec(move bytes)) ?? fail sql.Error.Usage
+}
+
+// Read only the formats produced by mail_content. The caller verifies an exact
+// round trip before a hook can modify anything or the transport can run.
+priv fn read_mail_parts(raw: str, mut message: MailMessage) fails { sql.Error } {
+    let plain = "Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n"
+    if raw.starts_with(plain) {
+        if raw.len() < plain.len() + 2 || !raw.ends_with("\r\n") { fail .Usage }
+        message.body = raw[plain.len()..raw.len()-2].clone()
+        return
+    }
+    let marker = "Content-Transfer-Encoding: base64\r\n\r\n"
+    let offset: u64 = 0
+    for _ in 0..18 {
+        let header_end = raw.find_from(marker, offset) ?? break
+        let start = header_end + marker.len()
+        let end = raw.find_from("\r\n--", start) ?? fail sql.Error.Usage
+        let header = raw[offset..header_end]
+        let encoded = raw[start..end].clone().replace("\r\n", "")
+        if offset == 0 {
+            message.body = mail_text(encoded)?
+        } else if header.contains("Content-Type: text/html; charset=utf-8\r\n") {
+            message.parts.html_body = mail_text(encoded)?
+        } else {
+            let key = "filename=\""
+            let first = (header.find(key) ?? fail sql.Error.Usage) + key.len()
+            let last = header.find_from("\"", first) ?? fail sql.Error.Usage
+            let file = MailAttachment {
+                name: header[first..last].clone(),
+                inline_image: header.contains("Content-Disposition: inline;"),
+                data: mail_bytes(encoded)?,
+            }
+            message.parts.attachments.push(move file)
+        }
+        offset = end + 2
+    }
+}
+
+priv fn read_outgoing(source: str, stored: str, mailer: str) -> (OutgoingMail, Option<str>) fails { sql.Error } {
+    if stored.len() > 25600 || source.len() > MAIL_LIMIT || !source.starts_with("To: ") { fail .Usage }
+    let title = "\r\nSubject: =?UTF-8?B?"
+    let at = source.find(title) ?? fail sql.Error.Usage
+    if at < 4 { fail .Usage }
+    let target = if stored.is_empty() {
+        MailRecipients { to: [source[4..at].clone()] }
+    } else {
+        let lists = stored.split("|")
+        if lists.len() != 3 { fail .Usage }
+        recipients(lists[0], lists[1], lists[2])?
+    }
+    let start = at + title.len()
+    let end = source.find_from("?=\r\n", start) ?? fail sql.Error.Usage
+    let subject = mail_text(source[start..end].clone())?
+    let mime = "MIME-Version: 1.0\r\n"
+    let content = source.find_from(mime, end + 4) ?? fail sql.Error.Usage
+    let reply: Option<str> = .None
+    if content != end + 4 {
+        let extra = source[end+4..content]
+        let prefix = "In-Reply-To: "
+        let pos = extra.find(prefix) ?? extra.len()
+        let id = if pos < extra.len() {
+            if pos + prefix.len() + 2 > extra.len() { fail sql.Error.Usage }
+            extra[pos+prefix.len()..extra.len()-2].clone()
+        } else { "" }
+        reply = .Some(reply_headers(id)?)
+    }
+    let message = MailMessage { mailer: mailer.clone(), subject, body: "" }
+    read_mail_parts(source[content+mime.len()..source.len()].clone(), mut message)?
+    let mail = OutgoingMail { recipients: target, message }
+    let check = prepare_mail(mail, reply)?
+    if check.source != source || check.envelope.stored != stored { fail .Usage }
+    (mail, reply)
+}
+
+priv fn intercept_mail(row: Letter, delivery: MailDelivery) -> PreparedMail needs { std.sys.Env } fails { sql.Error } {
+    if row.envelope.is_empty() != (row.claimed == 0) { fail .Usage }
+    let (mail, reply) = read_outgoing(row.message, row.envelope, row.mailer)?
+    delivering_email(delivery, mut mail)?
+    let result = prepare_mail(mail, reply)?
+    if mail.message.mailer != row.mailer { fail .Usage }
+    if reply.is_some() && !row.message.starts_with(result.envelope.headers) { fail .Usage }
+    move result
+}
+
+priv fn observe_mail(row: Letter, delivery: MailDelivery) needs { sql.Db } fails { sql.Error } {
+    if row.submitted.is_empty() {
+        let (mail, _) = read_outgoing(row.message, row.envelope, row.mailer)?
+        delivered_email(delivery, mail)?
+    } else {
+        let split = row.submitted.find("\r\n") ?? fail sql.Error.Usage
+        let (mail, _) = read_outgoing(row.submitted[split+2..row.submitted.len()].clone(), row.submitted[0..split].clone(), row.mailer)?
+        delivered_email(delivery, mail)?
+    }
+}
+"###

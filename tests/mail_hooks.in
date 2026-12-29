@@ -1,0 +1,32 @@
+namespace app
+
+priv fn previewing_email(mut mail: OutgoingMail) fails { sql.Error } {
+    if mail.message.mailer != "notice_mailer/plain" { return }
+    mail.message.subject = "Preview"
+    mail.recipients = recipients("sample@example.invalid", "copy@example.invalid", "private@example.invalid")?
+    if mail.message.body.contains("invalid") { mail.message.subject.push("\r\nBad: header") }
+}
+
+priv fn delivering_email(delivery: MailDelivery, mut mail: OutgoingMail) needs { std.sys.Env } fails { sql.Error } {
+    let .Some(mode) = std.sys.Env.var("LEAVES_TEST_ROUTE") else { return }
+    if mode == "stop" { fail .Usage }
+    if mode == "duplicate" { mail.recipients.bcc.push("A@example.invalid"); return }
+    if mode == "header" { mail.message.subject.push("\nBcc: b@example.invalid"); return }
+    if mode == "identity" { mail.message.mailer = "other"; return }
+    if mode == "blind" { mail.recipients.bcc.push("secret@example.invalid"); return }
+    if mode != "review" { fail .Usage }
+    mail.recipients = recipients("review@example.invalid", "copy@example.invalid", "private@example.invalid")?
+    mail.message.subject = "Check ${mail.message.subject}"
+    mail.message.body.push(" edited")
+    mail.message.parts.html_body = "<p>Review</p>"
+    mail.message.parts.attachments.push(MailAttachment { name: "copy.txt", data: std.bytes.of_str("file") })
+}
+
+priv fn delivered_email(delivery: MailDelivery, mail: OutgoingMail) needs { sql.Db } fails { sql.Error } {
+    if !mail.message.subject.starts_with("Check ") { return }
+    if mail.recipients.to != ["review@example.invalid"] || mail.recipients.cc != ["copy@example.invalid"] || mail.recipients.bcc != ["private@example.invalid"] { fail .Usage }
+    if mail.message.parts.html_body != "<p>Review</p>" || mail.message.parts.attachments.len() != 1 { fail .Usage }
+    if mail.message.parts.attachments[0].data != std.bytes.of_str("file") { fail .Usage }
+    cache_write("observer_${delivery.id}", "${mail.message.subject} - ${mail.message.body}", 600)?
+    if cache_read("callback_test")? == .Some("observer") { fail .Usage }
+}

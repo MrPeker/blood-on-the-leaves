@@ -612,6 +612,13 @@ def verify_mail_actions(app):
     )
     other = call("mail:preview", "notice_mailer/plain", "Ada")
     plain = BytesParser(policy=policy.default).parsebytes(other)
+    assert plain["Subject"] == "Preview"
+    assert (
+        plain["To"] == "sample@example.invalid"
+        and plain["Cc"] == "copy@example.invalid"
+    )
+    assert "Bcc" not in plain and b"private@example.invalid" not in other
+    call("mail:preview", "notice_mailer/plain", "invalid", ok=False)
     assert plain.get_body(("plain",)).get_content() == "Hello, Ada."
     assert "before" not in plain.get_body(("html",)).get_content()
     assert not db_path.exists()
@@ -644,8 +651,93 @@ def verify_mail_actions(app):
     with sqlite3.connect(db_path) as db:
         assert db.execute("SELECT body FROM comments").fetchall() == [("One comment",)]
     assert call("mail:status") == b"ID State\n1 pending\n"
+    call("mail:enqueue", "notice_mailer/plain", address, "Ada")
+    call("mail:export")
+    original = (app / "tmp/mail/2.eml").read_bytes()
+    assert b"example.invalid" in original and b"sample@example.invalid" not in original
+    assert BytesParser(policy=policy.default).parsebytes(original)["Subject"] == "Plain"
     print(
         "Mailer action order, halting, validation, isolation and receipt rollback passed"
+    )
+
+
+def verify_interception(app, run):
+    db_path = app / "interception.sqlite3"
+    spool = app / "collect-mail"
+    spool.write_text(
+        '#!/bin/sh\nprintf "%s\\n" "$@" >> envelope.log\ncat > reviewed.eml\n'
+    )
+    spool.chmod(0o700)
+    sent = app / "reviewed.eml"
+
+    def call(*args, **opts):
+        return run(
+            *args, LEAVES_DATABASE=str(db_path), LEAVES_SENDMAIL=str(spool), **opts
+        )
+
+    call("mail:queue", "a@example.invalid", "Request", "Body")
+    for mode in ("stop", "duplicate", "header", "identity"):
+        call("mail:work", LEAVES_TEST_ROUTE=mode, success=False)
+        assert call("mail:status") == "ID State\n1 failed\n"
+        call("mail:retry", "1")
+    assert not sent.exists()
+    call("cache:write", "callback_test", "observer", "600")
+    call("mail:work", LEAVES_TEST_ROUTE="review", success=False)
+    assert call("mail:status") == "ID State\n1 callback\n"
+    call("cache:read", "observer_1", success=False)
+    call("cache:read", "accepted", success=False)
+    raw = sent.read_bytes()
+    msg = BytesParser(policy=policy.default).parsebytes(raw)
+    assert msg["Subject"] == "Check Request"
+    assert msg["To"] == "review@example.invalid" and msg["Cc"] == "copy@example.invalid"
+    assert b"private@example.invalid" not in raw and "Bcc" not in msg
+    assert msg.get_body(("plain",)).get_content() == "Body edited"
+    assert msg.get_body(("html",)).get_content() == "<p>Review</p>"
+    (file,) = msg.iter_attachments()
+    assert (
+        file.get_filename() == "copy.txt" and file.get_payload(decode=True) == b"file"
+    )
+    call("mail:export")
+    original = (app / "tmp/mail/1.eml").read_bytes()
+    assert (
+        original.startswith(b"To: a@example.invalid\r\n") and b"edited" not in original
+    )
+    call("cache:write", "callback_test", "ok", "600")
+    call("mail:work")
+    call("mail:finish", "1")
+    assert call("cache:read", "observer_1").strip() == "Check Request - Body edited"
+    assert call("cache:read", "accepted").strip() == "/direct-1"
+    assert (app / "envelope.log").read_text().splitlines() == [
+        "-i",
+        "--",
+        "review@example.invalid",
+        "copy@example.invalid",
+        "private@example.invalid",
+    ]
+    # An automatic reply is bound to the original sender. Also reject damaged rows.
+    reply = original.replace(
+        b"MIME-Version:",
+        b"Auto-Submitted: auto-replied\r\nX-Auto-Response-Suppress: All\r\nIn-Reply-To: <id@example.invalid>\r\nMIME-Version:",
+    )
+    with sqlite3.connect(db_path) as db:
+        db.execute(
+            "INSERT INTO leaves_mail(message, mailer) VALUES (?, 'receipt')",
+            (reply.decode(),),
+        )
+        db.execute(
+            "INSERT INTO leaves_mail(message) VALUES (?)",
+            (original.decode().replace("Subject:", "Bad:"),),
+        )
+    call("mail:work", LEAVES_TEST_ROUTE="review", success=False)
+    assert call("mail:status") == "ID State\n2 failed\n3 failed\n"
+    call("mail:retry", "2")
+    call("mail:work", LEAVES_TEST_ROUTE="blind", success=False)
+    assert sent.read_bytes() == raw
+    call("mail:retry", "2")
+    call("mail:work")
+    assert sent.read_bytes() == reply
+    print(
+        "Preview isolation, delivery changes, observer recovery and receipt restrictions passed"
     )
 
 
@@ -834,8 +926,8 @@ def verify_tasks(app, project):
     assert run("mail:status", **options) == "ID State\n1 held\n2 pending\n"
     with sqlite3.connect(path) as db:
         assert db.execute(
-            "SELECT message, envelope, claimed FROM leaves_mail WHERE id=1"
-        ).fetchone() == (message.decode(), "", 2)
+            "SELECT message, envelope, claimed, submitted FROM leaves_mail WHERE id=1"
+        ).fetchone() == (message.decode(), "", 2, "")
         assert db.execute(
             "SELECT count(*) FROM leaves_mail WHERE claimed=0"
         ).fetchone() == (0,)
@@ -868,6 +960,7 @@ def verify_tasks(app, project):
         "Upgraded SQLite mail queue, recipient validation, private export and sendmail handoff passed"
     )
     verify_callbacks(app, run)
+    verify_interception(app, run)
     routes = run("routes")
     assert routes.count("GET /up\n") == 1
     assert "POST /savepoints/cancel" in routes
@@ -1331,6 +1424,9 @@ pub fn receive(mut tx: app.Transaction, event: app.ChannelAction) -> str needs {
 """
     (app / "config/mail_actions.blood").write_bytes(
         Path(__file__).with_name("mail_actions.in").read_bytes()
+    )
+    (app / "config/mail_hooks.blood").write_bytes(
+        Path(__file__).with_name("mail_hooks.in").read_bytes()
     )
     (app / "config/mail_callbacks.blood").write_bytes(
         Path(__file__).with_name("mail_callbacks.in").read_bytes()

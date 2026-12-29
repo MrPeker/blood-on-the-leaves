@@ -1,6 +1,6 @@
 # Field journal
 
-An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.52 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
+An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.53 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
 Run these commands from this directory. Seed a new database once.
 
@@ -351,6 +351,38 @@ Open the new message under `tmp/mail`. Check `comments.csv` against the database
 
 Check the [recipients](https://leaves.mrpeker.com/docs#recipients). Ada and Eli share the report with the editor. Only the delivery envelope contains the archive address. Confirm that the exported message has two To addresses, one Cc address and no Bcc header. Use test addresses because shell history can keep command arguments.
 
+### Send a report to one reviewer
+
+Build the SQLite application with `blood build --dev -o app-server`. Run these commands from the application directory. They save the message in a temporary directory and send no network mail.
+
+```sh
+(
+  set -e
+  umask 077
+  unset LEAVES_SMTP_GATEWAY
+  export LEAVES_REPORT_REVIEW_TO=review@example.invalid
+  work=$(mktemp -d)
+  export LEAVES_ENV=development
+  export LEAVES_DATABASE="$work/demo.sqlite3"
+  export LEAVES_SENDMAIL="$work/save"
+  printf '%s\n' '#!/bin/sh' 'cat > "$LEAVES_DATABASE.eml"' > "$work/save"
+  chmod 700 "$work/save"
+  ./app-server db:migrate
+  ./app-server mail:enqueue activity_mailer/report ada@example.invalid 11,23 \
+    --cc=editor@example.invalid --bcc=archive@example.invalid
+  ./app-server mail:work
+  ./app-server cache:read report_delivery_1
+  ./app-server mail:status
+  echo "$LEAVES_DATABASE.eml"
+)
+```
+
+Check for `review 1` and an empty queue. Open the printed file. Check the subject for `[Review] Saved comments (2)`. The only recipient is `review@example.invalid`. Check the CSV for 11 and 23.
+
+Edit `config/mail_hooks.blood` to change the [mail interceptors and observers](https://leaves.mrpeker.com/docs#mail-hooks). In a preview, clear the input to see `empty CSV` in the subject. This label appears only in previews.
+
+`LEAVES_REPORT_REVIEW_TO` replaces all report recipients on the worker, including blind copies. It affects pending reports and retries across all databases that worker serves. It leaves receipts unchanged. An invalid or empty address stops the attempt. Remove the variable to restore the original recipients. The cache keeps the mode and recipient count for one day.
+
 ### Pause and release a report
 
 Build the SQLite application with `blood build --dev -o app-server`. Run the following commands in the application directory. They use a new temporary database and save the message to a local file.
@@ -605,7 +637,7 @@ The browser resumes the same subscription within the same session. The database 
 
 ### Upgrade the application
 
-Stop workers. Back up the database. Update the application, launcher and gateway together to 0.52. Keep existing migrations. Version 0.52 adds mailer action callbacks and keeps the 0.51 schema. Existing queued messages keep their original content. Version 0.50 adds a private envelope. Version 0.51 adds a mailer name and delivery callbacks. Run `./app-server db:migrate` and `./app-server db:verify` before restart. Older messages use `direct`. Review them before you enable delivery.
+Stop workers. Back up the database. Update the application, launcher and gateway together to 0.53. Keep existing migrations. Version 0.53 adds `leaves_mail.submitted`. Rebuild with `app/mail_interception.blood` and `config/mail_hooks.blood`. Review the worker environment before you release pending reports. Version 0.52 adds mailer action callbacks and keeps the 0.51 schema. Existing queued messages keep their original content. Version 0.50 adds a private envelope. Version 0.51 adds a mailer name and delivery callbacks. Run `./app-server db:migrate` and `./app-server db:verify` before restart. Older messages use `direct`. Review them before you enable delivery.
 
 Version 0.49 adds editable mailers and previews. It uses the 0.48 schema. Version 0.48 adds multipart receipts and uses the 0.47 schema. Version 0.47 adds optional mail delivery and receipts. Review pending messages with `./app-server mail:status` before enabling delivery. Version 0.46 adds message recovery and uses the 0.45 schema. Rebuild assets before you restart. Version 0.45 adds the daily report and uses the 0.44 schema. Version 0.44 adds grouped queries and uses the 0.43 schema. Version 0.43 adds decimal calculations and uses the 0.42 schema. Version 0.42 adds two migrations for `readings`. Version 0.41 adds an account settings table during migration. Version 0.40 adds two migrations for `observations`. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
 

@@ -235,9 +235,10 @@ def verify_blog(app, options):
     spool.write_text("#!/bin/sh\ncat >/dev/null || exit 1\necho sent >> sent.log\n")
     spool.chmod(0o700)
     task("cache:write", "callback_test", "after", "600")
-    task("mail:work", LEAVES_SENDMAIL=str(spool), ok=False)
+    task("mail:work", LEAVES_SENDMAIL=str(spool), LEAVES_TEST_ROUTE="review", ok=False)
     assert task("mail:status").splitlines() == ["ID State", "1 callback", "2 callback"]
     task("cache:read", "accepted", ok=False)
+    task("cache:read", "observer_1", ok=False)
     task("cache:write", "callback_test", "ok", "600")
     task("mail:work", LEAVES_SENDMAIL=str(spool))
     with ThreadPoolExecutor(max_workers=4) as pool:
@@ -258,6 +259,10 @@ def verify_blog(app, options):
         )
     assert completions.count(0) == 1, completions
     task("mail:finish", "2")
+    assert (
+        task("cache:read", "observer_1").strip() == "Check Hi - From PostgreSQL edited"
+    )
+    assert task("cache:read", "observer_2").strip() == "Check Team - Hello edited"
     assert task("cache:read", "accepted").strip() == "/direct-1/direct-2"
     assert (app / "sent.log").read_text().splitlines() == ["sent", "sent"]
     assert task("mail:status").splitlines() == ["ID State"]
