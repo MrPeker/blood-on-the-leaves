@@ -1,0 +1,232 @@
+"""Exercise native PostgreSQL, certificate checks and the HTTPS launcher."""
+
+import json
+import secrets
+import socket
+import ssl
+import subprocess
+import sys
+import tempfile
+import time
+from contextlib import contextmanager
+from http.client import HTTPSConnection
+from pathlib import Path
+from urllib.parse import urlencode
+
+from integration import CLI, ENV, build_app, request, server
+from postgres import cluster, verify_blog
+
+import examples
+
+GATEWAY = CLI.with_name("leaves-gateway")
+
+
+def local_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+@contextmanager
+def service(app, env, call):
+    cmd = [
+        sys.executable,
+        "scripts/serve.py",
+        "--gateway",
+        GATEWAY,
+        "--worker-seconds",
+        "1",
+    ]
+    proc = subprocess.Popen(cmd, cwd=app, env=env)
+    try:
+        for _ in range(150):
+            if proc.poll() is not None:
+                raise RuntimeError("Service exited during startup")
+            try:
+                request(int(env["PORT"]), "GET", "/up", 401)
+                call("GET", "/projects", 401)
+                break
+            except ConnectionRefusedError:
+                time.sleep(0.05)
+        else:
+            raise TimeoutError("Service not ready")
+        yield
+    finally:
+        proc.terminate()
+        assert proc.wait(timeout=45) == 0
+
+
+def verify_connection(app, options):
+    def scalar(statement):
+        return subprocess.check_output(
+            ["psql", "-XAtw", "-v", "ON_ERROR_STOP=1", "-c", statement],
+            env={**ENV, **options},
+            text=True,
+            timeout=10,
+        ).strip()
+
+    with server(app, **options) as port:
+        # This is the sole application connection in the temporary blog database.
+        session = "datname=current_database() AND application_name='leaves'"
+        assert (
+            scalar(
+                f"SELECT ssl FROM pg_stat_ssl JOIN pg_stat_activity USING(pid) WHERE {session}"
+            )
+            == "t"
+        )
+        assert (
+            scalar(
+                f"SELECT pg_terminate_backend(pid,1000) FROM pg_stat_activity WHERE {session}"
+            )
+            == "t"
+        )
+        request(port, "GET", "/up", 503)
+        request(port, "GET", "/up", 200)
+
+
+def verify_service(base, options):
+    app = base / "board"
+    gate = base / "gate"
+    users = base / "users"
+    gate.write_text(secrets.token_hex(32))
+    password = secrets.token_urlsafe(24)
+    with users.open("wb") as stream:
+        for role in ["editor", "reader"]:
+            subprocess.run(
+                [GATEWAY, "user", role, role],
+                input=password + "\n",
+                text=True,
+                stdout=stream,
+                check=True,
+                env=ENV,
+            )
+    gate.chmod(0o600)
+    users.chmod(0o600)
+    cert = Path(options["PGSSLROOTCERT"])
+    ctx = ssl.create_default_context(cafile=cert)
+    port = local_port()
+    backend = local_port()
+    while port == backend:
+        backend = local_port()
+    origin = f"https://localhost:{port}"
+    env = {
+        **ENV,
+        **options,
+        "LEAVES_ENV": "production",
+        "LEAVES_GATE_FILE": str(gate),
+        "LEAVES_USERS": str(users),
+        "LEAVES_CERT": str(cert),
+        "LEAVES_KEY": str(cert.with_suffix(".key")),
+        "LEAVES_ORIGIN": origin,
+        "LEAVES_LISTEN": f"127.0.0.1:{port}",
+        "PORT": str(backend),
+    }
+
+    def task(*args, ok=True):
+        result = subprocess.run(
+            ["./app-server", *args],
+            cwd=app,
+            env=env,
+            timeout=15,
+            capture_output=True,
+            check=False,
+        )
+        assert (result.returncode == 0) == ok, args
+
+    def call(method, path, status, cookie="", data=None):
+        client = HTTPSConnection("localhost", port, timeout=10, context=ctx)
+        try:
+            login = path == "/session"
+            mime = "application/x-www-form-urlencoded" if login else "application/json"
+            body = urlencode(data) if login else json.dumps(data) if data else None
+            client.request(
+                method,
+                path,
+                body,
+                {"Content-Type": mime, "Cookie": cookie, "Origin": origin},
+            )
+            reply = client.getresponse()
+            raw = reply.read()
+            assert reply.status == status, (method, path, reply.status)
+            if login:
+                return reply.getheader("Set-Cookie").split(";")[0]
+            return json.loads(raw) if raw and status in (200, 201) else None
+        finally:
+            client.close()
+
+    def login(role):
+        return call("POST", "/session", 303, data={"user": role, "password": password})
+
+    task("db:verify", ok=False)
+    task("server", ok=False)
+    task("db:migrate")
+    task("db:verify")
+    task("db:seed", ok=False)
+    task("db:rollback", ok=False)
+    with service(app, env, call):
+        reader, editor = login("reader"), login("editor")
+        project = {
+            "name": "Check",
+            "tasks_attributes": [{"title": "Launch", "done": False}],
+        }
+        call("POST", "/projects", 403, reader, project)
+        call(
+            "POST",
+            "/projects",
+            422,
+            editor,
+            {
+                **project,
+                "tasks_attributes": [*project["tasks_attributes"], {"done": True}],
+            },
+        )
+        assert call("GET", "/projects", 200, reader) == []
+        assert call("GET", "/tasks", 200, reader) == []
+        saved = call("POST", "/projects", 201, editor, project)
+        task("jobs:enqueue", "close_project", str(saved["id"]))
+        for _ in range(100):
+            rows = call("GET", "/tasks", 200, reader)
+            if rows and rows[0]["done"]:
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError("Worker did not persist the update")
+    backup = base / "board.dump"
+    with backup.open("xb") as stream:
+        subprocess.run(
+            ["pg_dump", "--no-password", "--format=custom"],
+            env=env,
+            stdout=stream,
+            check=True,
+        )
+    subprocess.run(
+        [
+            "pg_restore",
+            "--no-password",
+            "--single-transaction",
+            "--no-owner",
+            "--no-privileges",
+            "--dbname=restore",
+            backup,
+        ],
+        env=env,
+        check=True,
+    )
+    env["PGDATABASE"] = "restore"
+    task("db:verify")
+    with service(app, env, call):
+        call("GET", "/tasks", 401, reader)
+        assert call("GET", "/tasks", 200, login("reader")) == rows
+    print("Production HTTPS login, roles, rollback, worker and database restore passed")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        build_app(base / "blog", "--database=libpq")
+        with cluster(base, native=True) as dbs:
+            verify_blog(base / "blog", dbs["blog"])
+            verify_connection(base / "blog", dbs["blog"])
+            examples.build(base, dbs)
+            examples.verify(base, dbs)
+            verify_service(base, dbs["gateway"])

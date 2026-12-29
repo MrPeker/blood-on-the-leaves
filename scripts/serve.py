@@ -29,8 +29,14 @@ def main():
     os.umask(0o077)
     if os.environ.get("LEAVES_ENV") != "production":
         parser.error("Set LEAVES_ENV=production")
+    adapter = Path("config/database").read_text().strip()
+    if adapter not in ("sqlite", "libpq"):
+        parser.error("Use a SQLite or libpq build in production")
+    database_files = (
+        ("LEAVES_DATABASE",) if adapter == "sqlite" else ("PGSSLROOTCERT", "PGPASSFILE")
+    )
     for key in (
-        "LEAVES_DATABASE",
+        *database_files,
         "LEAVES_GATE_FILE",
         "LEAVES_USERS",
         "LEAVES_CERT",
@@ -41,15 +47,16 @@ def main():
             parser.error(f"Set {key} to an absolute file path")
     if not all(os.environ.get(k) for k in ("LEAVES_LISTEN", "LEAVES_ORIGIN", "PORT")):
         parser.error("Set LEAVES_LISTEN, LEAVES_ORIGIN and PORT")
-    subprocess.run(
-        [
-            sys.executable,
-            str(Path(__file__).with_name("database.py")),
-            "check",
-            os.environ["LEAVES_DATABASE"],
-        ],
-        check=True,
-    )
+    if adapter == "sqlite":
+        subprocess.run(
+            [
+                sys.executable,
+                str(Path(__file__).with_name("database.py")),
+                "check",
+                os.environ["LEAVES_DATABASE"],
+            ],
+            check=True,
+        )
     subprocess.run(["./app-server", "db:verify"], check=True)
     stopping = False
 
@@ -63,7 +70,12 @@ def main():
     worker = None
     try:
         children.append(subprocess.Popen(["./app-server"]))
-        children.append(subprocess.Popen([args.gateway]))
+        gateway_env = {
+            k: v
+            for k, v in os.environ.items()
+            if not k.startswith(("PG", "LEAVES_DATABASE"))
+        }
+        children.append(subprocess.Popen([args.gateway], env=gateway_env))
         due = time.monotonic()
         while not stopping:
             if any(child.poll() is not None for child in children):

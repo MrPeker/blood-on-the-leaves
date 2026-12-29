@@ -339,7 +339,7 @@ def verify(base, databases=None):
             if row["project_id"] == project_id
         ] == ["Plan", "Print"]
         assert all(row["done"] for row in request(port, "GET", "/tasks", 200))
-    if "LEAVES_DATABASE_URL" in options:
+    if "LEAVES_DATABASE_URL" in options or "PGDATABASE" in options:
         print("Both PostgreSQL example applications passed")
         return
     with tempfile.TemporaryDirectory() as folder:
@@ -361,7 +361,13 @@ def verify(base, databases=None):
 
 
 def build(base, databases=None):
-    flags = ["--database=postgresql"] if databases else []
+    flags = []
+    if databases:
+        flags = [
+            "--database=libpq"
+            if "PGDATABASE" in databases["journal"]
+            else "--database=postgresql"
+        ]
     for name in ("journal", "board"):
         options = databases[name] if databases else {}
         env = {**ENV, **options, "PATH": f"{CLI.parent}:{ENV['PATH']}"}

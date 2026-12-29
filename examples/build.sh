@@ -1,9 +1,11 @@
 #!/bin/sh
 set -eu
-case "${1:-}" in journal|board) ;; *) echo 'Usage: examples/build.sh journal|board NEW_DIRECTORY [--database=postgresql]' >&2; exit 2 ;; esac
-if [ "$#" -ne 2 ] && { [ "$#" -ne 3 ] || [ "$3" != "--database=postgresql" ]; }; then
-  exit 2
-fi
+case "${1:-}" in journal|board) ;; *) echo 'Usage: examples/build.sh journal|board NEW_DIRECTORY [--database=postgresql|libpq]' >&2; exit 2 ;; esac
+case "$#" in
+  2) ;;
+  3) case "$3" in --database=postgresql|--database=libpq) ;; *) exit 2 ;; esac ;;
+  *) exit 2 ;;
+esac
 root=$(CDPATH= cd "$(dirname "$0")/.." && pwd)
 src=$root/examples/$1
 export PATH=$root:$PATH
@@ -63,6 +65,9 @@ cp "$root/.github/PULL_REQUEST_TEMPLATE.md" .github/
 if [ "$#" -eq 2 ]; then
   mkdir -p scripts
   cp "$root/scripts/database.py" "$root/scripts/serve.py" scripts/
+elif [ "$3" = "--database=libpq" ]; then
+  mkdir -p scripts
+  cp "$root/scripts/serve.py" scripts/
 fi
 cat "$src/style.css" >> app/assets/stylesheets/application.css
 leaves assets:precompile

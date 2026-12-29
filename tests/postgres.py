@@ -14,7 +14,7 @@ import examples
 
 
 @contextmanager
-def cluster(root):
+def cluster(root, native=False):
     # Never run migrations or seed scripts against a developer's configured server.
     env = {k: v for k, v in ENV.items() if not k.startswith("PG")}
     password = secrets.token_urlsafe(24)
@@ -45,6 +45,37 @@ def cluster(root):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
+    tls = ""
+    if native:
+        cert = data / "server.crt"
+        key = data / "server.key"
+        subprocess.run(
+            [
+                "openssl",
+                "req",
+                "-x509",
+                "-newkey",
+                "rsa:2048",
+                "-noenc",
+                "-days",
+                "1",
+                "-subj",
+                "/CN=localhost",
+                "-addext",
+                "subjectAltName=DNS:localhost",
+                "-keyout",
+                key,
+                "-out",
+                cert,
+            ],
+            check=True,
+            capture_output=True,
+            env=env,
+        )
+        key.chmod(0o600)
+        tls = " -c ssl=on"
+        secret.write_text(f"*:{port}:*:leaves:{password}\n")
+        secret.chmod(0o600)
     control = ["pg_ctl", "-D", data, "-w"]
     subprocess.run(
         [
@@ -52,7 +83,7 @@ def cluster(root):
             "-l",
             root / "pg.log",
             "-o",
-            f"-h 127.0.0.1 -p {port} -c unix_socket_directories=",
+            f"-h 127.0.0.1 -p {port} -c unix_socket_directories={tls}",
             "start",
         ],
         env=env,
@@ -60,7 +91,10 @@ def cluster(root):
     )
     try:
         databases = {}
-        for name in ("blog", "journal", "board"):
+        names = ["blog", "journal", "board"]
+        if native:
+            names.extend(["gateway", "restore"])
+        for name in names:
             subprocess.run(
                 [
                     "createdb",
@@ -76,6 +110,19 @@ def cluster(root):
                 env={**env, "PGPASSWORD": password},
                 check=True,
             )
+            if native:
+                databases[name] = {
+                    "LEAVES_ENV": "test",
+                    "PGHOST": "localhost",
+                    "PGHOSTADDR": "127.0.0.1",
+                    "PGPORT": str(port),
+                    "PGUSER": "leaves",
+                    "PGDATABASE": name,
+                    "PGSSLMODE": "verify-full",
+                    "PGSSLROOTCERT": str(cert),
+                    "PGPASSFILE": str(secret),
+                }
+                continue
             databases[name] = {
                 "LEAVES_ENV": "test",
                 "LEAVES_DATABASE_URL": f"postgres://leaves:{password}@127.0.0.1:{port}/{name}?sslmode=disable",
@@ -98,15 +145,36 @@ def verify_blog(app, options):
             check=False,
         )
         if (
-            config["LEAVES_DATABASE_URL"]
+            config.get("LEAVES_DATABASE_URL")
             and config["LEAVES_DATABASE_URL"] in result.stdout + result.stderr
         ):
             raise AssertionError("Task printed its database URL")
+        if "PGPASSFILE" in options:
+            password = Path(options["PGPASSFILE"]).read_text().strip().split(":")[-1]
+            if password in result.stdout + result.stderr:
+                raise AssertionError("Task printed the database password")
         assert (result.returncode == 0) == ok, args
         return result.stdout
 
     assert "PostgreSQL" in task("about")
-    task("db:migrate", LEAVES_ENV="production", ok=False)
+    if "PGDATABASE" in options:
+        for invalid in [
+            {"PGSSLMODE": "disable"},
+            {"PGSSLMODE": "require"},
+            {"PGSSLMODE": "verify-ca"},
+            {"PGHOST": "127.0.0.1"},
+            {"PGHOST": "/tmp"},
+            {"PGPASSWORD": "plain"},
+            {"PGSSLROOTCERT": ""},
+            {"PGSSLROOTCERT": options["PGPASSFILE"]},
+            {"PGPASSFILE": ""},
+            {"PGDATABASE": ""},
+            {"PGSERVICE": "unexpected"},
+        ]:
+            task("db:migrate", LEAVES_ENV="production", ok=False, **invalid)
+        task("jobs:status", LEAVES_ENV="production", ok=False)
+    else:
+        task("db:migrate", LEAVES_ENV="production", ok=False)
     task("db:migrate", LEAVES_DATABASE_URL="", ok=False)
     task("db:verify", ok=False)
     with ThreadPoolExecutor(max_workers=4) as pool:

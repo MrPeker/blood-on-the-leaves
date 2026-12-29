@@ -13,7 +13,11 @@ from http.client import HTTPConnection
 from pathlib import Path
 from urllib.parse import urlencode
 
-ENV = {key: value for key, value in os.environ.items() if not key.startswith("LEAVES_")}
+ENV = {
+    key: value
+    for key, value in os.environ.items()
+    if not key.startswith(("LEAVES_", "PG"))
+}
 CLI = Path(__file__).resolve().parents[1] / "leaves"
 
 
@@ -137,7 +141,7 @@ def session_checks(directory, **options):
         cookie = header.split(";")[0]
         client.close()
         assert request(port, "GET", "/posts", 200, Authorization="Basic " + token) == []
-        if "LEAVES_DATABASE_URL" in options:
+        if "LEAVES_DATABASE_URL" in options or "PGDATABASE" in options:
             result = subprocess.run(
                 [CLI, "dbconsole"],
                 cwd=directory,

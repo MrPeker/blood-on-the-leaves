@@ -1,0 +1,416 @@
+namespace leaves
+
+priv const PQ_LINK: str = r###"    ffi: Ffi {
+        symbols: ["leaves_pq_*", "PQclear", "PQnfields", "PQntuples", "PQftype", "PQgetisnull"]
+        common: Link { c_sources: ["db/libpq.c"], libs: ["pq"], ld_flags: ["-pthread"] }
+        macos: Link { ld_flags: ["-L/opt/homebrew/lib", "-L/usr/local/lib"] }
+    }
+"###
+
+priv const PQ_BRIDGE: str = r###"#include <stdbool.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <pthread.h>
+#if __has_include(<libpq-fe.h>)
+#include <libpq-fe.h>
+#elif __has_include(<postgresql/libpq-fe.h>)
+#include <postgresql/libpq-fe.h>
+#elif __has_include("/opt/homebrew/include/libpq-fe.h")
+#include "/opt/homebrew/include/libpq-fe.h"
+#else
+#error Install the PostgreSQL client headers
+#endif
+
+// One connection per application process. Do not let another request enter
+// a transaction between statements, even if the current statement failed.
+typedef struct {
+    PGconn *conn;
+    pthread_mutex_t lock;
+    uint64_t next, active;
+    bool production;
+} Database;
+
+enum { OK, CONNECTION, BUSY, TIMEOUT, UNIQUE_KEY, FOREIGN_KEY, CONSTRAINT,
+       SYNTAX, TRANSACTION, USAGE, INTERNAL };
+
+static void ignore_notice(void *ctx, const char *message) {
+    (void)ctx;
+    (void)message;
+}
+
+static bool connect_db(Database *db) {
+    if (db->conn) PQfinish(db->conn);
+    const char *keys[] = {"sslmode", "gssencmode", "client_encoding", "connect_timeout",
+                          "application_name", "options", NULL};
+    const char *values[] = {db->production ? "verify-full" : NULL, "disable", "UTF8", "5",
+                            "leaves", "-c standard_conforming_strings=on -c bytea_output=hex "
+                            "-c statement_timeout=30000 -c lock_timeout=5000 "
+                            "-c idle_in_transaction_session_timeout=60000", NULL};
+    db->conn = PQconnectdbParams(keys, values, 0);
+    if (!db->conn || PQstatus(db->conn) != CONNECTION_OK ||
+        (db->production && !PQsslInUse(db->conn))) {
+        if (db->conn) PQfinish(db->conn);
+        db->conn = NULL;
+        return false;
+    }
+    PQsetNoticeProcessor(db->conn, ignore_notice, NULL);
+    return true;
+}
+
+Database *leaves_pq_open(bool production) {
+    Database *db = calloc(1, sizeof(*db));
+    if (!db) return NULL;
+    db->production = production;
+    if (pthread_mutex_init(&db->lock, NULL)) { free(db); return NULL; }
+    if (!connect_db(db)) {
+        pthread_mutex_destroy(&db->lock);
+        free(db);
+        return NULL;
+    }
+    return db;
+}
+
+void leaves_pq_close(Database *db) {
+    if (db->conn) PQfinish(db->conn);
+    pthread_mutex_destroy(&db->lock);
+    free(db);
+}
+
+static int result_code(PGresult *result) {
+    if (!result) return CONNECTION;
+    ExecStatusType status = PQresultStatus(result);
+    if (status == PGRES_COMMAND_OK || status == PGRES_TUPLES_OK ||
+        status == PGRES_EMPTY_QUERY) return OK;
+    const char *state = PQresultErrorField(result, PG_DIAG_SQLSTATE);
+    if (!state || !strncmp(state, "08", 2)) return CONNECTION;
+    if (!strcmp(state, "23505")) return UNIQUE_KEY;
+    if (!strcmp(state, "23503")) return FOREIGN_KEY;
+    if (!strncmp(state, "23", 2)) return CONSTRAINT;
+    if (!strcmp(state, "55P03") || !strncmp(state, "40", 2)) return BUSY;
+    if (!strcmp(state, "57014")) return TIMEOUT;
+    if (!strncmp(state, "42", 2)) return SYNTAX;
+    if (!strncmp(state, "25", 2)) return TRANSACTION;
+    return INTERNAL;
+}
+
+// Never retry a statement. Reconnect only before a new operation outside a transaction.
+static int ready(Database *db, uint64_t id) {
+    if (db->active != id) return id ? TRANSACTION : BUSY;
+    if (db->conn && PQstatus(db->conn) == CONNECTION_OK) return OK;
+    return !id && connect_db(db) ? OK : CONNECTION;
+}
+
+int leaves_pq_begin(Database *db, bool read_only, uint64_t *id) {
+    pthread_mutex_lock(&db->lock);
+    int code = ready(db, 0);
+    if (code == OK) {
+        PGresult *result = PQexec(db->conn, read_only ? "BEGIN READ ONLY" : "BEGIN");
+        code = result_code(result);
+        if (code == OK) {
+            if (++db->next == 0) ++db->next;
+            *id = db->active = db->next;
+        }
+        PQclear(result);
+    }
+    pthread_mutex_unlock(&db->lock);
+    return code;
+}
+
+int leaves_pq_end(Database *db, uint64_t id, bool commit) {
+    pthread_mutex_lock(&db->lock);
+    int code = id ? ready(db, id) : TRANSACTION;
+    if (code == OK) {
+        // COMMIT on a failed transaction can return a successful ROLLBACK tag.
+        PGresult *result = PQexec(db->conn, commit ? "COMMIT" : "ROLLBACK");
+        code = result_code(result);
+        if (code == OK && commit && strcmp(PQcmdStatus(result), "COMMIT")) code = TRANSACTION;
+        PQclear(result);
+    }
+    if (id && id == db->active && (code == OK || !commit)) {
+        db->active = 0;
+        if (code != OK) {
+            if (db->conn) PQfinish(db->conn);
+            db->conn = NULL;
+        }
+    }
+    pthread_mutex_unlock(&db->lock);
+    return code;
+}
+
+// Bind values separately from SQL. Each value has a type byte and a terminated
+// UTF-8 payload. The buffers belong to Blood for the duration of this call.
+PGresult *leaves_pq_run(Database *db, uint64_t id, const unsigned char *query, size_t size,
+                       const unsigned char *args, size_t length, uint64_t count,
+                       bool script, int *code) {
+    *code = USAGE;
+    if (count > 32767 || !size || size == SIZE_MAX || memchr(query, 0, size)) return NULL;
+    PGresult *result = NULL;
+    const char **values = count ? calloc(count, sizeof(*values)) : NULL;
+    Oid *types = count ? calloc(count, sizeof(*types)) : NULL;
+    char *sql = malloc(size + 1);
+    if (!sql || (count && (!values || !types))) { *code = INTERNAL; goto done; }
+    memcpy(sql, query, size);
+    sql[size] = 0;
+    for (size_t i = 0; i < count; i++) {
+        if (length < 2) goto done;
+        unsigned char type = *args++;
+        length--;
+        const unsigned char *end = memchr(args, 0, length);
+        if (!end) goto done;
+        if (type != 'n') values[i] = (const char *)args;
+        switch (type) {
+            case 'i': types[i] = 20; break; // int8
+            case 'b': types[i] = 16; break; // bool
+            case 'x': types[i] = 17; break; // bytea
+            case 'r': types[i] = 701; break; // float8
+            case 't': case 'n': break; // server infers the target type
+            default: goto done;
+        }
+        length -= (size_t)(end - args) + 1;
+        args = end + 1;
+    }
+    if (length || (script && count)) goto done;
+    pthread_mutex_lock(&db->lock);
+    *code = ready(db, id);
+    if (*code == OK) {
+        result = script ? PQexec(db->conn, sql)
+                        : PQexecParams(db->conn, sql, (int)count, types, values, NULL, NULL, 0);
+        *code = result_code(result);
+        if (PQtransactionStatus(db->conn) == PQTRANS_ACTIVE ||
+            (!id && PQtransactionStatus(db->conn) != PQTRANS_IDLE)) {
+            PQfinish(db->conn);
+            db->conn = NULL;
+            if (*code == OK) *code = TRANSACTION;
+        }
+        if (*code != OK) { PQclear(result); result = NULL; }
+    }
+    pthread_mutex_unlock(&db->lock);
+done:
+    free(sql);
+    free(values);
+    free(types);
+    return result;
+}
+
+int64_t leaves_pq_count(PGresult *result) {
+    return strtoll(PQcmdTuples(result), NULL, 10);
+}
+
+uint64_t leaves_pq_cell(PGresult *result, int row, int col, unsigned char *dst, size_t size) {
+    const char *src = row < 0 ? PQfname(result, col) : PQgetvalue(result, row, col);
+    size_t length = row < 0 ? strlen(src) : (size_t)PQgetlength(result, row, col);
+    if (length && size == length) memcpy(dst, src, size);
+    return length;
+}
+"###
+
+priv const PQ_LAYER: str = r###"namespace app
+
+@repr(transparent)
+@derive(Copy)
+priv struct Connection { priv raw: u64 }
+
+@repr(transparent)
+@derive(Copy)
+priv struct Reply { priv raw: u64 }
+
+priv extern service Pq {
+    fn open(production: bool) -> Option<Connection> = "leaves_pq_open"
+    fn close(db: Connection) = "leaves_pq_close"
+    fn begin(db: Connection, read_only: bool, mut id: u64) -> i32 = "leaves_pq_begin"
+    fn finish(db: Connection, id: u64, commit: bool) -> i32 = "leaves_pq_end"
+    fn execute(db: Connection, id: u64, query: [u8], args: [u8], count: u64, script: bool, mut code: i32) -> Option<Reply> = "leaves_pq_run"
+    fn count(reply: Reply) -> i64 = "leaves_pq_count"
+    fn cell(reply: Reply, row: i32, col: i32, mut dest: [u8]) -> u64 = "leaves_pq_cell"
+    fn columns(reply: Reply) -> i32 = "PQnfields"
+    fn rows(reply: Reply) -> i32 = "PQntuples"
+    fn tag(reply: Reply, col: i32) -> u32 = "PQftype"
+    fn missing(reply: Reply, row: i32, col: i32) -> i32 = "PQgetisnull"
+    fn clear(reply: Reply) = "PQclear"
+}
+
+priv fn pq_error(code: i32) -> sql.Error {
+    match code {
+        1 => .Connection, 2 => .Busy, 3 => .Timeout, 4 => .UniqueViolation,
+        5 => .ForeignKeyViolation, 6 => .Constraint, 7 => .Syntax { at: 0 },
+        8 => .Transaction, 9 => .Usage, _ => .Internal,
+    }
+}
+
+// Skip quoted spans, dollar strings and comments. Native $N queries can use JSON operators.
+priv fn pq_query(source: str, count: u64) -> str fails { sql.Error } {
+    if count == 0 || !source.contains("?") { return source.clone() }
+    let out = ""
+    let next: u64 = 1
+    let start: u64 = 0
+    let i: u64 = 0
+    while i < source.len() {
+        let end = sql.internal.skip_sql_span(source, i, .Postgres)?
+        if end > i { i = end; continue }
+        let byte = source.byte(i)
+        if byte == '$' && i + 1 < source.len() && source.byte(i+1) >= '0' && source.byte(i+1) <= '9'
+            && sql.internal.can_start_dollar_token(source, i) { return source.clone() }
+        if byte != '?' { i += 1; continue }
+        out.push(source[start..i])
+        i += 1
+        let digit = i
+        while i < source.len() && source.byte(i) >= '0' && source.byte(i) <= '9' { i += 1 }
+        let slot = if i == digit { next } else { std.num.parse_u64(source[digit..i]) ?? fail sql.Error.Usage }
+        if slot == 0 || slot > count { fail .Usage }
+        if slot >= next { next = slot + 1 }
+        out.push("$$$slot")
+        start = i
+    }
+    out.push(source[start..source.len()])
+    out
+}
+
+priv fn pq_bind(params: [sql.Val]) -> std.bytes.Bytes fails { sql.Error } {
+    let args = std.bytes.Bytes.new()
+    for param in params {
+        match param {
+            .Null => args.push_byte('n'),
+            .Bool(v) => args.push_str(if v { "btrue" } else { "bfalse" }),
+            .Int(v) => args.push_str("i$v"),
+            .Real(v) => args.push_str("r$v"),
+            .Text(v) => {
+                if v.contains("\x00") { fail .Usage }
+                args.push_byte('t')
+                args.push_str(v)
+            },
+            .Bytes(v) => {
+                args.push_str("x\\x")
+                args.push_str(std.enc.hex_str(v.view_of()))
+            },
+            .Ext { .. } => fail .Usage,
+        }
+        args.push_byte(0)
+    }
+    args
+}
+
+priv fn pq_text(reply: Reply, row: i32, col: i32) -> str needs { Pq } fails { sql.Error } {
+    let empty: Vec<u8> = []
+    let size = Pq.cell(reply, row, col, mut empty[0..0])
+    let data = std.bytes.Bytes.zeroed(size).into_vec()
+    if Pq.cell(reply, row, col, mut data[0..size]) != size { fail .Decode }
+    std.Vec.into_str(move data) ?? fail .Decode
+}
+
+priv fn pq_value(reply: Reply, row: i32, col: i32) -> sql.Val needs { Pq } fails { sql.Error } {
+    if Pq.missing(reply, row, col) != 0 { return .Null }
+    let value = pq_text(reply, row, col)?
+    match Pq.tag(reply, col) {
+        16 => match value { "t" => .Bool(true), "f" => .Bool(false), _ => fail .Decode },
+        17 => {
+            if !value.starts_with("\\x") { fail .Decode }
+            .Bytes(std.enc.hex_decode_vec(value[2..value.len()]) ?? fail sql.Error.Decode)
+        },
+        20 | 21 | 23 | 26 => .Int(std.num.parse_i64(value) ?? fail sql.Error.Decode),
+        700 | 701 => .Real(std.num.parse_f64(value) ?? fail sql.Error.Decode),
+        _ => .Text(value),
+    }
+}
+
+priv fn pq_run(db: Connection, id: u64, kind: sql.BatchKind, source: str, params: [sql.Val], script: bool) -> sql.BatchOut needs { Pq } fails { sql.Error } {
+    if params.len > 32767 { fail .Usage }
+    let query = std.bytes.of_str(pq_query(source, params.len)?)
+    let args = pq_bind(params)?
+    let code: i32 = 0
+    let reply = Pq.execute(db, id, query.view_of(), args.view_of(), params.len, script, mut code) ?? fail pq_error(code)
+    defer Pq.clear(reply)
+    if kind == .Exec { return .Exec { changes: Pq.count(reply) } }
+    let rows = sql.Rows { columns: [], items: [] }
+    let fields = Pq.columns(reply)
+    let total = Pq.rows(reply)
+    let col: i32 = 0
+    while col < fields {
+        rows.columns.push(pq_text(reply, -1, col)?)
+        col += 1
+    }
+    let row: i32 = 0
+    while row < total {
+        let vals: Vec<sql.Val> = []
+        col = 0
+        while col < fields {
+            vals.push(pq_value(reply, row, col)?)
+            col += 1
+        }
+        rows.items.push(sql.Record { vals: move vals })
+        row += 1
+    }
+    .Rows { rows: move rows }
+}
+
+priv layer NativePg(db: Connection): sql.Db needs { Pq } {
+    fn dialect() -> sql.Dialect { .Postgres }
+    fn run(scope: sql.TxScope, kind: sql.BatchKind, s: str, params: [sql.Val], stmt_id: u64) -> sql.BatchOut fails { sql.Error } {
+        let id = match scope { .Auto => 0u64, .In(n) => n }
+        pq_run(db, id, kind, s, params, false)?
+    }
+    fn exec_script(s: str) fails { sql.Error } {
+        if !s.trim().is_empty() { let _ = pq_run(db, 0, .Exec, s, [], true)? }
+    }
+    fn begin(mode: sql.TxMode) -> u64 fails { sql.Error } {
+        let id: u64 = 0
+        let code = Pq.begin(db, mode == .ReadOnly, mut id)
+        if code != 0 { fail pq_error(code) }
+        id
+    }
+    fn commit(id: u64) fails { sql.Error } {
+        let code = Pq.finish(db, id, true)
+        if code != 0 { fail pq_error(code) }
+    }
+    fn rollback(id: u64) fails { sql.Error } {
+        let code = Pq.finish(db, id, false)
+        if code != 0 { fail pq_error(code) }
+    }
+}
+
+test "PostgreSQL placeholders preserve literals and comments" {
+    assert pq_query("SELECT '?', ?1, ? /* ? */ -- ?", 2)? == "SELECT '?', $$1, $$2 /* ? */ -- ?"
+    assert pq_query("SELECT $$1::jsonb ? 'x'", 1)? == "SELECT $$1::jsonb ? 'x'"
+    assert (try pq_query("SELECT ?0", 1)).is_err()
+    assert (try pq_query("SELECT ?2", 1)).is_err()
+}
+"###
+
+priv const LIBPQ: str = r###"        if action == "about" {
+            std.sys.Stdio.write_out("Leaves 0.9.0\nEnvironment: $env\nDatabase: PostgreSQL (libpq)\n")?
+            return
+        }
+        let host = std.sys.Env.var("PGHOST") ?? ""
+        let user = std.sys.Env.var("PGUSER") ?? ""
+        let database = std.sys.Env.var("PGDATABASE") ?? ""
+        let mode = std.sys.Env.var("PGSSLMODE") ?? ""
+        let root = std.sys.Env.var("PGSSLROOTCERT") ?? ""
+        let pass = std.sys.Env.var("PGPASSFILE") ?? ""
+        if host.is_empty() || user.is_empty() || database.is_empty() || mode.is_empty()
+            || std.sys.Env.var("LEAVES_DATABASE_URL").is_some() || std.sys.Env.var("PGSERVICE").is_some() {
+            std.sys.Stdio.eprintln("Set PGHOST, PGUSER, PGDATABASE and PGSSLMODE. Unset LEAVES_DATABASE_URL and PGSERVICE.")
+            fail sql.Error.Usage
+        }
+        if production && (mode != "verify-full" || host.contains("/") || host.contains(",") || host.starts_with("@")
+            || !root.starts_with("/") || !pass.starts_with("/") || std.sys.Env.var("PGPASSWORD").is_some()
+            || !std.sys.Fs.exists(root)? || !std.sys.Fs.exists(pass)?) {
+            std.sys.Stdio.eprintln("Production requires a single TCP host, PGSSLMODE=verify-full, PGSSLROOTCERT and PGPASSFILE. Unset PGPASSWORD.")
+            fail sql.Error.Usage
+        }
+        if action == "db:schema:dump" || action == "dbconsole" {
+            let cmd = std.sys.command(if action == "dbconsole" { "psql" } else { "pg_dump" })
+            let opts: Vec<str> = ["PATH=${std.sys.Env.var("PATH") ?? ""}", "PGHOST=$host", "PGUSER=$user", "PGDATABASE=$database",
+                "PGSSLMODE=$mode", "PGGSSENCMODE=disable", "PGCONNECT_TIMEOUT=5"]
+            for key in ["PGPORT", "PGHOSTADDR", "PGSSLCERT", "PGSSLKEY", "PGSSLROOTCERT", "PGPASSFILE", "PGPASSWORD"] {
+                if std.sys.Env.var(key) is .Some(value) { opts.push("$key=$value") }
+            }
+            cmd.env = .Some(move opts)
+@pg_tools        }
+        provide { Pq } {
+            let db = Pq.open(production) ?? fail sql.Error.Connection
+            defer Pq.close(db)
+            provide { NativePg(db), Web(auth) } {
+                run(action, production)?
+            }
+        }
+"###

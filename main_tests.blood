@@ -150,3 +150,22 @@ test "resource routes validate registration, references and action selection" {
         assert std.sys.Fs.read_text("config/resources.blood")? == config
     }
 }
+
+test "only native PostgreSQL projects link libpq and ignore local password files" {
+    provide { std.sys.MemFs } {
+        for adapter in ["sqlite", "postgresql", "libpq"] {
+            create(adapter, adapter)?
+            let native = adapter == "libpq"
+            let manifest = std.sys.Fs.read_text("$adapter/package.blood")?
+            assert manifest.contains("ffi: Ffi") == native
+            assert manifest.contains("name: \"sql.pg\"") == (adapter == "postgresql")
+            assert std.sys.Fs.exists("$adapter/db/libpq.c")? == native
+            assert std.sys.Fs.exists("$adapter/db/libpq.blood")? == native
+            assert std.sys.Fs.read_text("$adapter/.gitignore")?.contains("*.pgpass") == native
+            assert std.sys.Fs.read_text("$adapter/config/database")?.trim() == adapter
+            let server = std.sys.Fs.read_text("$adapter/main.blood")?
+            assert !server.contains("@pg_tools")
+            assert server.contains("pg_dump") == (adapter != "sqlite")
+        }
+    }
+}

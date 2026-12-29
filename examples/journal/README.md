@@ -53,19 +53,27 @@ curl http://127.0.0.1:3000/posts \
 
 The journal enables `leaves g nested Post Comment`. The JSON API can edit comments through their post. It rejects nested deletions. See [Nested writes](https://leaves.mrpeker.com/docs#nested) for the request format.
 
-## PostgreSQL development
+## PostgreSQL
 
 Generate a separate copy from the framework checkout with `sh examples/build.sh journal ../journal-pg --database=postgresql`. Set `LEAVES_DATABASE_URL` to a new database before seeding. See the [PostgreSQL guide](https://leaves.mrpeker.com/docs#postgresql).
 
+For a native PostgreSQL build, run the following command in the framework checkout.
+
+```sh
+sh examples/build.sh journal ../journal-native --database=libpq
+```
+
+Install the PostgreSQL client headers and library. Configure the [libpq connection](https://leaves.mrpeker.com/docs#postgresql) before running the setup commands. Use a separate database for this example. Only seed a new development database.
+
 ## HTTPS and live updates
 
-The following instructions apply to SQLite builds.
+Use a SQLite or libpq build. The Blood PostgreSQL driver supports development and tests only.
 
 Write `**bold**` text or enclose inline code in backticks. The feed loads comments for the displayed posts in one query.
 
-The feed refreshes after committed record changes when served through the Leaves 0.8 gateway. Readers can view records. Editors can change all records. Run one gateway instance per application.
+The feed refreshes after committed record changes when served through the Leaves 0.9 gateway. Readers can view records. Editors can change all records. Run one gateway instance per application.
 
-Follow the [deployment guide](https://leaves.mrpeker.com/docs#deployment). Build the gateway from the framework repository. Build this app with `leaves build`. The service launcher and backup utility are in `scripts/`. Use the [recovery guide](https://leaves.mrpeker.com/docs#recovery) before upgrading.
+Follow the [deployment guide](https://leaves.mrpeker.com/docs#deployment). Build the gateway from the framework repository. Build this app with `leaves build`. Use `scripts/serve.py` to start the service. Use `scripts/database.py` for SQLite backups or `pg_dump` for PostgreSQL backups. Use the [recovery guide](https://leaves.mrpeker.com/docs#recovery) before upgrading.
 
 ## Contribute
 

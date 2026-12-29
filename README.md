@@ -2,7 +2,7 @@
 
 Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite by default. You can generate a PostgreSQL application for development and testing.
 
-[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.8.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.8.0/leaves-0.8.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
+[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.9.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.9.0/leaves-0.9.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
 
 ## Run a blog
 
@@ -65,7 +65,15 @@ leaves db:verify
 leaves server
 ```
 
-See the [PostgreSQL guide](https://leaves.mrpeker.com/docs#postgresql) for setup, schema exports and limits. The driver uses pre-alpha authentication code. The generated PostgreSQL server refuses production mode.
+See the [PostgreSQL guide](https://leaves.mrpeker.com/docs#postgresql) for setup, schema exports and limits. The Blood driver uses pre-alpha authentication code. Apps built with `--database=postgresql` refuse production mode.
+
+## Use PostgreSQL with libpq
+
+Generate a separate project with `leaves new ../blog-native --database=libpq`. Install PostgreSQL client headers and the shared library before building. The native adapter uses the PostgreSQL client for database authentication and TLS. It supports development, test and production settings.
+
+Follow the [connection instructions](https://leaves.mrpeker.com/docs#postgresql). In production, set `PGSSLMODE=verify-full` and supply a trusted root certificate and a private password file. Set the PostgreSQL environment separately for each app. Leave `LEAVES_DATABASE_URL` unset.
+
+The adapter uses one connection per process. It does not replay failed queries. Check the database before retrying a write after a lost connection. Test your workload before deployment. Blood remains pre-alpha.
 
 ## Try the example projects
 
@@ -79,7 +87,7 @@ sh examples/build.sh board ../board
 (cd ../journal && leaves db:seed && leaves server -p 3100)
 ```
 
-Visit [the journal](http://127.0.0.1:3100/read). Start the board in a second terminal with `(cd ../board && leaves db:seed && leaves server -p 3200)`. Open [the board](http://127.0.0.1:3200/board). Seed each new database once. For PostgreSQL, append `--database=postgresql` to the example build command. Set the database URL before seeding.
+Visit [the journal](http://127.0.0.1:3100/read). Start the board in a second terminal with `(cd ../board && leaves db:seed && leaves server -p 3200)`. Open [the board](http://127.0.0.1:3200/board). Seed each new database once. For PostgreSQL, append `--database=libpq` or `--database=postgresql` to the build command. Set the matching database environment before seeding.
 
 ## Where to edit
 
@@ -107,16 +115,17 @@ See the [guides and HTTP reference](https://leaves.mrpeker.com/docs) for command
 - `make test` also uses Python 3 to generate a project, compile the server and test it over HTTP. The first run needs network access to fetch Blood packages.
 - Run `make test-postgres` with PostgreSQL 15 tools on PATH as a non-root user. It starts a temporary cluster on loopback and runs the HTTP suite and both examples.
 - Run `make test-examples` to generate, build and test both applications over HTTP.
+- Run `make test-libpq` with the PostgreSQL development files, OpenSSL 3 and the gateway build tools. It checks TLS, database operations, both examples, the production launcher and a database restore.
 - `make dist` rebuilds the downloadable source archive from the project. No local databases, executables or credentials are packaged.
 - Run `leaves test` and `leaves build` inside a generated application. The executable is named `app-server`.
 
-The CLI renders application files from the templates in models.blood, transactions.blood, nested.blood, routing.blood, scoped.blood, controllers.blood, views.blood, jobs.blood, services.blood, delivery.blood and server.blood. The original 0.1 generator remains available to existing projects through `leaves generate RESOURCE FIELD:TYPE ...`. Back up existing data before migrating manually. New applications reject blank text fields.
+The CLI renders application files from the templates in models.blood, transactions.blood, nested.blood, routing.blood, scoped.blood, controllers.blood, views.blood, jobs.blood, services.blood, delivery.blood, libpq.blood and server.blood. The original 0.1 generator remains available to existing projects through `leaves generate RESOURCE FIELD:TYPE ...`. Back up existing data before migrating manually. New applications reject blank text fields.
 
 ## Run behind HTTPS
 
 Build the optional gateway with Go 1.26.12 and `make gateway`. The Blood server handles routes, models, pages, files and jobs on loopback. The gateway terminates HTTPS, authenticates users and sends WebSocket updates. Run one gateway per application. The gateway stores sessions in memory.
 
-Read the [deployment instructions](https://leaves.mrpeker.com/docs#deployment) and the [recovery procedure](https://leaves.mrpeker.com/docs#recovery) before enabling production mode. The example applications include the Python service and database tools. For another app, copy `scripts/database.py` and `scripts/serve.py` to its `scripts/` directory.
+Read the [deployment instructions](https://leaves.mrpeker.com/docs#deployment) and the [recovery procedure](https://leaves.mrpeker.com/docs#recovery) before enabling production mode. The SQLite and libpq examples include `scripts/serve.py`. Copy it to custom apps. SQLite apps also need `scripts/database.py`.
 
 Run `make test-production` to build the examples, run the database checks, and test the gateway with a real Blood process over HTTPS. This requires Go with the race detector and a native compiler.
 
@@ -134,7 +143,7 @@ Leaves and the two examples use the [MIT + No Capture License, version 1.1](LICE
 
 ## Upgrading
 
-Install 0.8 in a new directory. The CLI does not rewrite earlier application templates. Back up the database and port custom changes. Rehearse migrations on a copy. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for queued jobs.
+Install 0.9 in a new directory. The CLI does not rewrite earlier application templates. Back up the database and port custom changes. Rehearse migrations on a copy. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for queued jobs.
 
 ## Scope and limits
 
@@ -146,7 +155,7 @@ The design draws on the [Rails guides](https://guides.rubyonrails.org/). Leaves 
 | --- | --- | --- |
 | Models | Typed CRUD, filters, association preloading, nested collection writes, save, destroy, commit and rollback callbacks, search, ordering, pagination and constraints | One-to-one and polymorphic associations, nested savepoint callbacks, multiple database connections per app |
 | Controllers and views | Nested and shallow resource routes, prefixes, action filters, named paths, standalone pages, HTML forms, JSON, PATCH, custom routes, local sessions, origin checks, session notices | Polymorphic URL helpers, host constraints, full localization, hot reload |
-| Operations | SQLite and development PostgreSQL migrations, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery and a service launcher | Multi-node orchestration, monitoring, disaster recovery drills at scale |
+| Operations | SQLite and PostgreSQL migrations, native PostgreSQL connections with verified TLS, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery and a service launcher | Multi-node orchestration, monitoring, disaster recovery drills at scale |
 | Other Rails components | Shared layout, fingerprinted CSS, binary attachments, outgoing mail queue, sendmail adapter, cache, inline formatting, WebSocket revisions and reader/editor roles | General asset pipeline, inbound mail, visual editor, subscription channels, account recovery, per-record permissions |
 
 This release is experimental. It has no independent security audit, load certification or high-availability guarantee. Only the tested compiler version is supported. The Blood project describes its runtime as pre-alpha. See the [upstream notes](https://github.com/anomalyco/blood/tree/v0.0.26) before using it.

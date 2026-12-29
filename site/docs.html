@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.8.0/leaves-0.8.0.zip">Leaves 0.8.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.8.0.zip
-cd leaves-0.8.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.9.0/leaves-0.9.0.zip">Leaves 0.9.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.9.0.zip
+cd leaves-0.9.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -109,7 +109,7 @@ for post in posts {
       <h1>Nested writes</h1>
       <p>Save a post and its comments in one transaction. If any change fails, the database rolls back the entire request.</p>
       <h2>Enable a collection</h2>
-      <p>Start in a new directory with Leaves 0.8. Generate the parent first. The child needs a reference to the parent.</p>
+      <p>Start in a new directory with Leaves 0.9. Generate the parent first. The child needs a reference to the parent.</p>
       <pre>leaves new notebook
 cd notebook
 leaves g scaffold Post title:string body:text
@@ -212,8 +212,34 @@ WHERE NOT EXISTS (SELECT 1 FROM posts WHERE title = 'Hello');</pre>
     </article>
     <article id="postgresql">
       <h1>PostgreSQL</h1>
-      <p>Use PostgreSQL 15 for local development and integration tests. SQLite remains the default. Choose the adapter when you create the app. Editing <code>config/database</code> alone cannot change the compiled adapter.</p>
-      <h2>Start a project</h2>
+      <p>Leaves supports two PostgreSQL adapters. Both use PostgreSQL migrations. SQLite remains the default. Choose the adapter when you create the app. Editing <code>config/database</code> alone cannot change the compiled adapter.</p>
+      <h2>Use the native PostgreSQL client</h2>
+      <p>Choose <code>--database=libpq</code> for a native connection. Install the PostgreSQL client headers and shared library. The build needs a C compiler and POSIX threads. We tested PostgreSQL 15 on macOS.</p>
+      <pre>leaves new ledger --database=libpq
+cd ledger
+leaves g scaffold Entry title:string amount:integer
+leaves build
+./app-server about</pre>
+      <p>Check that the output names libpq. Create an empty PostgreSQL database. Use an account with schema permissions for migrations. Give the runtime account only the permissions it needs.</p>
+      <h2>Connect with certificate verification</h2>
+      <p>Use a TCP hostname that matches the database certificate. Set the full path to a trusted root certificate. Store the password in a private <a href="https://www.postgresql.org/docs/15/libpq-pgpass.html">PostgreSQL password file</a> with mode <code>0600</code>. Use separate credentials for each environment.</p>
+      <pre>unset LEAVES_DATABASE_URL PGPASSWORD PGSERVICE
+export PGHOST=db.example.org
+export PGPORT=5432
+export PGDATABASE=ledger
+export PGUSER=ledger_app
+export PGSSLMODE=verify-full
+export PGSSLROOTCERT=/run/secrets/database-ca.pem
+export PGPASSFILE=/run/secrets/database.pgpass
+export PGGSSENCMODE=disable
+export LEAVES_ENV=production
+./app-server db:migrate
+./app-server db:verify</pre>
+      <p>Replace the sample values before running these commands. Run migrations with your migration account. Run verification and the <a href="#deployment">HTTPS service</a> with the runtime account. A custom app needs a copy of <code>scripts/serve.py</code> from the framework.</p>
+      <p>Production requires <a href="https://www.postgresql.org/docs/15/libpq-ssl.html">verify-full</a>, one TCP host, a root certificate and a password file. Leave the connection URL unset. The launcher checks the schema before starting the web server and workers.</p>
+      <p>Each process uses one connection. A competing request can receive HTTP 503 while a transaction holds it. The adapter uses a five-second connection timeout, a five-second lock timeout and a 30-second statement timeout. It does not replay failed statements. Check the saved data before retrying a write after a connection failure.</p>
+      <p>The adapter binds values separately from SQL. It supports the generated field types, null values and binary attachments. Custom <code>sql.Val.Ext</code> parameters are unsupported. There is no connection pool. Test your workload before deployment.</p>
+      <h2>Use the Blood driver for development</h2>
       <p>Create an empty database and an account that can create tables, functions and triggers in its schema. Set <code>LEAVES_DATABASE_URL</code> through your local environment. Use a separate database for each app. The URL below assumes a local server and a user named <code>leaves</code>. If the server requires a password, supply a URL with percent-encoded credentials through your secret manager.</p>
       <pre>export LEAVES_DATABASE_URL='postgres://leaves@127.0.0.1:5432/blog?sslmode=disable'
 leaves new blog-pg --database=postgresql
@@ -222,12 +248,15 @@ leaves g scaffold Post title:string:unique body:text
 leaves db:migrate
 leaves db:verify
 leaves server</pre>
-      <p>Use that example URL only on loopback. Use disposable data. The <a href="https://github.com/anomalyco/blood/tree/v0.0.26/pkg/pg">Blood driver</a> uses pre-alpha cryptography for password authentication even with TLS disabled. The PostgreSQL adapter rejects production mode.</p>
+      <p>Use that example URL only on loopback. Use disposable data. The <a href="https://github.com/anomalyco/blood/tree/v0.0.26/pkg/pg">Blood driver</a> uses pre-alpha cryptography for password authentication even with TLS disabled. This driver rejects production mode.</p>
       <h2>Inspect the database</h2>
       <p>Install <code>psql</code> and <code>pg_dump</code> on PATH. Run <code>leaves dbconsole</code> to query the application database. Run <code>leaves db:schema:dump</code> to write its schema to <code>db/schema.sql</code>. This export contains no application records. Use PostgreSQL backup tools for recovery.</p>
       <p>Generated migrations contain SQL for both adapters. PostgreSQL serializes schema changes in a transaction. Workers check the current schema before they process jobs. A custom migration uses the same SQL on both unless you supply <code>pg_up</code> and <code>pg_down</code> in its Change record. Leave existing migrations unchanged. Use portable SQL for seeds and jobs, or adapt them to your database.</p>
       <h2>Run the examples</h2>
-      <p>Run these commands in the framework directory. Set the URL to an empty journal database before you seed it. Use a different database for the board.</p>
+      <p>For native builds, run these commands in the framework directory. Configure a separate database for each app. Use development mode to load sample data. Use the production launcher with an explicitly migrated database.</p>
+      <pre>sh examples/build.sh journal ../journal-native --database=libpq
+sh examples/build.sh board ../board-native --database=libpq</pre>
+      <p>For the Blood driver, run these commands in the framework directory. Set the URL to an empty journal database before you seed it. Use a different database for the board.</p>
       <pre>sh examples/build.sh journal ../journal-pg --database=postgresql
 sh examples/build.sh board ../board-pg --database=postgresql
 (cd ../journal-pg &amp;&amp; leaves db:seed &amp;&amp; leaves server -p 3100)</pre>
@@ -390,7 +419,7 @@ leaves server -p 3200</pre>
     </article>
     <article id="deployment">
       <h1>HTTPS deployment</h1>
-      <p>Use this procedure on one isolated host. Test with disposable data first. Blood is <a href="https://blood-lang.org/">pre-alpha</a>. The optional Go gateway handles TLS and sign-in. The application and its SQLite driver still use Blood. This release has no independent audit.</p>
+      <p>Use this procedure on one isolated host. Test with disposable data first. Blood is <a href="https://blood-lang.org/">pre-alpha</a>. The optional Go gateway handles TLS and sign-in. Use a SQLite build or a <a href="#postgresql">libpq build</a>. The application runs in Blood. This release has no independent audit.</p>
       <h2>Build both executables</h2>
       <p>In the framework source, use Blood 0.0.26 and Go 1.26.12. The release test also needs Python 3, a native C compiler and Go race detector support.</p>
       <pre>make leaves gateway
@@ -406,6 +435,7 @@ leaves-gateway user ada editor &lt; /run/secrets/ada-password &gt; secrets/users
 leaves-gateway user leo reader &lt; /run/secrets/leo-password &gt;&gt; secrets/users</pre>
       <p>Each password input contains one line of 14 to 72 bytes. The user command prints a bcrypt hash with the username and role. The gateway requires private file permissions. Restart the gateway after user changes or certificate renewal.</p>
       <h2>Configure the service</h2>
+      <p>For SQLite, set <code>LEAVES_DATABASE</code> as shown. For libpq, omit that line and set the <a href="#postgresql">PostgreSQL variables</a> first. Use the same variables for workers.</p>
       <pre>export LEAVES_ENV=production
 export LEAVES_DATABASE="$PWD/data.sqlite3"
 export LEAVES_GATE_FILE="$PWD/secrets/gate"
@@ -433,6 +463,16 @@ python3 scripts/serve.py</pre>
     </article>
     <article id="recovery">
       <h1>Backup and recovery</h1>
+      <h2>PostgreSQL</h2>
+      <p>Use the <a href="#postgresql">native connection settings</a>. Keep the backup private. Supply an unused destination filename. Restore only a trusted backup to a separate empty database. Use an account that can create the schema.</p>
+      <pre>umask 077
+mkdir -p backups
+pg_dump --no-password --format=custom --file=backups/ledger.dump
+export PGDATABASE=ledger_restore
+pg_restore --no-password --single-transaction --no-owner --no-privileges --dbname="$PGDATABASE" backups/ledger.dump
+./app-server db:verify</pre>
+      <p>Set the password file to cover the restore database. Reapply the required permissions. Check records, attachments and pending jobs before switching traffic. Keep workers stopped until you decide which jobs can run again. See <a href="https://www.postgresql.org/docs/15/app-pgrestore.html">pg_restore</a> for restore options.</p>
+      <h2>SQLite</h2>
       <p>The Python utility uses the <a href="https://www.sqlite.org/backup.html">SQLite backup API</a>. Run it on the database host. Protect the backup directory. A snapshot includes file attachments, queued jobs, cache entries and pending mail.</p>
       <pre>umask 077
 mkdir -p backups
@@ -456,11 +496,13 @@ leaves build</pre>
       <table><tr><th>Variable</th><th>Use</th></tr><tr><td>PORT</td><td>Local port. The default is 3000. Override with <code>leaves server -p 4000</code>.</td></tr>
       <tr><td>LEAVES_ENV</td><td>Use development or test locally. Production requires the <a href="#deployment">gateway configuration</a> and an explicit migration.</td></tr>
       <tr><td>LEAVES_DATABASE</td><td>Override the database path. The default is development.sqlite3 in the working directory.</td></tr>
-      <tr><td>LEAVES_DATABASE_URL</td><td>Connection URL for <a href="#postgresql">PostgreSQL apps</a>. Change it when switching between development and test databases.</td></tr>
+      <tr><td>LEAVES_DATABASE_URL</td><td>Connection URL for the <a href="#postgresql">Blood PostgreSQL driver</a>. Change it when switching between development and test databases.</td></tr>
+      <tr><td>PGHOST, PGUSER, PGDATABASE, PGSSLMODE</td><td>Use the <a href="#postgresql">native client settings</a> for libpq apps. Production also requires PGSSLROOTCERT and PGPASSFILE.</td></tr>
       <tr><td>LEAVES_BASIC_AUTH</td><td>Optional user and password separated by a colon. Set through the environment. The default is open access on loopback.</td></tr></table>
       <p>Use <code>leaves about</code> to verify the environment. The local HTTP server has no TLS. Use disposable credentials only.</p>
       <h2>Test the framework</h2>
       <p>Run <code>make test</code> in the Leaves source directory. The Python integration test compiles a temporary project and runs it on a local port. Run <code>make test-postgres</code> as a non-root user with PostgreSQL 15 tools on PATH. It creates a temporary server with three databases and checks the blog and both examples.</p>
+      <p>For the native adapter, run <code>make test-libpq</code>. Install libpq, the client headers, OpenSSL 3 and the gateway build tools first. The test uses a temporary certificate and checks a restore to an empty database.</p>
     </article>
     <article id="api">
       <h1>API reference</h1>
@@ -513,6 +555,9 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.9.0</h2>
+      <p>Use <a href="#postgresql">PostgreSQL with libpq</a> for native database authentication and TLS. This adapter supports the production launcher, workers, migrations and both examples.</p>
+      <p>Existing apps keep their adapter. Generate a new app with <code>--database=libpq</code>. Port your custom code and preserve the migration files. Test against a restored copy of the database before switching. Moving from SQLite requires a separate data transfer.</p>
       <h2>0.8.0</h2>
       <p>New models can run <a href="#callbacks">callbacks after commit or rollback</a>. Group writes with one transaction handle. The journal and board use a commit callback to link to a recent record.</p>
       <p>Generate a fresh application to get the transaction helpers. Port your custom callbacks and handle both new phases in each exhaustive match. Keep your migration history. Test the upgrade on a database copy.</p>

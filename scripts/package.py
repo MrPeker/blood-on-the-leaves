@@ -31,6 +31,7 @@ paths = [
     "tests/integration.py",
     "tests/examples.py",
     "tests/postgres.py",
+    "tests/libpq.py",
     "examples/build.sh",
     ".gitignore",
 ]

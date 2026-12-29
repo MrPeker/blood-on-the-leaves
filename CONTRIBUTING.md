@@ -16,11 +16,12 @@ Start with an empty directory. Record the generator commands, the request and th
 | Resource routing | `routing.blood`, `scoped.blood`, `server.blood` | `make test` and `make test-examples` |
 | Nested writes | `nested.blood`, `models.blood`, `controllers.blood`, `views.blood`, `live.blood` | `make test-examples` |
 | PostgreSQL, including both examples | Database templates and `tests/postgres.py` | `make test-postgres` |
+| Native PostgreSQL, TLS and recovery | `libpq.blood`, `scripts/serve.py`, `tests/libpq.py` | `make test-libpq` |
 | Journal and board | `examples/`, `tests/examples.py` | `make test-examples` |
 | HTTPS, access control and live updates | `gateway/`, `scripts/` | `make test-production` |
 | Guides and landing page | `site/` | `make site` |
 
-The PostgreSQL test requires a non-root account and PostgreSQL 15 server and client programs on PATH. It creates a temporary cluster with separate databases for each application.
+The PostgreSQL test requires a non-root account and PostgreSQL 15 server and client programs on PATH. It creates a temporary cluster with separate databases for each application. The native test also requires PostgreSQL client headers, libpq, OpenSSL 3 and the gateway build tools. It creates its own certificates and password file.
 
 Edit the template when a change applies to every new application. Generate a fresh application to check the result. The CLI leaves existing applications unchanged. Add a regression test that runs the affected path.
 
