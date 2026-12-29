@@ -2666,6 +2666,11 @@ def verify_previews(app, options, prefix):
     cli("mail:preview", prefix + "_receipt/saved", "-1", ok=False)
     cli("mail:enqueue", prefix + "_receipt/saved", default, "1", ok=False)
     cli("mail:enqueue", "activity_mailer/report", default, "2,bad", ok=False)
+    repeated = ",".join(["11"] * 1000)
+    assert cli("mail:preview", "activity_mailer/report", repeated) == cli(
+        "mail:preview", "activity_mailer/report", "11"
+    )
+    cli("mail:enqueue", "activity_mailer/report", default, repeated + ",11", ok=False)
     with server(app, **options) as port:
         get(index, 404)
         get(report, 404)
@@ -2705,7 +2710,12 @@ def verify_previews(app, options, prefix):
         assert b"multipart/mixed" in get(report + "?value=11,23&view=source")
         download = get(report + "?value=11,23&view=eml")
         assert download == cli("mail:preview", "activity_mailer/report", "11,23")
+        assert get(report + "?value=11,%2023,11&view=eml") == download
+        assert get(report + "?value=23,11,23&view=file&file=0") == b"id\r\n23\r\n11\r\n"
+        subject = "Saved " + prefix + " (2)"
+        assert subject.encode() in frame and subject.encode() in html
         msg = BytesParser(policy=policy.default).parsebytes(download)
+        assert msg["Subject"] == subject
         (attached,) = msg.iter_attachments()
         assert attached.get_filename() == prefix + ".csv"
         data = get(report + "?value=11,23&view=file&file=0")

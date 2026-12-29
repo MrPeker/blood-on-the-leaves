@@ -2,7 +2,7 @@
 
 Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite by default. You can generate a PostgreSQL application for development and testing.
 
-[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.51.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.51.0/leaves-0.51.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
+[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.52.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.52.0/leaves-0.52.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
 
 ## Run a blog
 
@@ -559,6 +559,12 @@ Use `leaves mail:preview user_mailer/welcome Ada` to print the message without o
 
 See [Mailers and previews](https://leaves.mrpeker.com/docs#mailers) for HTML, plain text, message source and attachments. Use sample values. Browser previews are available only during local development with reload enabled.
 
+### Customize message creation
+
+Edit `config/mail_actions.blood`. Use `action.path` to select an action. Prepare `action.value` in `before_action`. Call `render_action(mut action, view)?` once in `around_action`. The view runs first. Then `after_action` can change the message before control returns to `around_action`.
+
+The [mailer action callbacks](https://leaves.mrpeker.com/docs#mailer-actions) run in previews, generated mailer methods and requested receipts. A failure prevents queue insertion. A failed receipt also rolls back the new record. The worker uses the stored message on every attempt. Direct `app.mail` calls skip action callbacks.
+
 ## Deliver outgoing mail
 
 Use `app.mail(to, subject, body)` in a database handler. Run `./app-server mail:status` to list message IDs and states. Run `./app-server mail:export` to inspect the queue under `tmp/mail` without sending anything.
@@ -680,7 +686,9 @@ Leaves and the two examples use the [MIT + No Capture License, version 1.1](LICE
 
 ## Upgrading
 
-Install 0.51 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
+Install 0.52 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
+
+Version 0.52 keeps the 0.51 schema. Generate the same mailers in a new project. Add `config/mail_actions.blood`. Merge `main.blood`, `app/mailers.blood` and the generated wrappers under `app/mailers`. Route receipt previews through `compose` in `config/mailboxes.blood`. Keep custom views. Rebuild and check previews before restart. Existing queued messages keep their content.
 
 Version 0.51 adds a mailer name and delivery callbacks. Stop all workers and back up the database. Merge `main.blood`, `db/database.blood`, `app/delivery.blood`, `app/mailers.blood`, `app/inbound.blood` and `app/monitoring.blood`. Add `config/mail_callbacks.blood`. Merge the new wrappers under `app/mailers`. Rebuild the app and gateway. Run `./app-server db:migrate` and `./app-server db:verify` on each writer. Review existing messages before restart. They keep their states and use `direct`. Older workers can bypass the new rules. Resolve suppressed messages and incomplete callbacks before a downgrade.
 
@@ -739,6 +747,6 @@ The design draws on the [Rails guides](https://guides.rubyonrails.org/). Leaves 
 | Models | Typed CRUD, optimistic locking, filters, association preloading, read-only association chains, many-to-many links with extra fields and ID lists, optional links with deletion rules, polymorphic references with one or many children, one-to-one and collection writes, optional child replacement, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination, decimal arithmetic, filtered decimal summaries, grouped counts, grouped statistics, total filters and constraints | Adding parent types without a schema change, filtering and reporting on different measures in one group query, cross-database associations, vertical partitioning and multiple replicas per primary |
 | Controllers and views | Singular, multi-level nested and shallow resource routes, host and subdomain rules, prefixes, action filters, named paths, polymorphic paths and URLs, standalone pages, HTML forms, JSON, PATCH, custom routes, local and shared HTTPS sessions, origin checks, one-time notices, English and Turkish pages, calendar dates, UTC timestamps with application and account time zones, exact decimals with configurable precision and scale, fixed-currency amounts, translation helpers and development page refresh | Mounted engines and code reload within a running process |
 | Operations | SQLite and PostgreSQL migrations, pooled PostgreSQL connections with verified TLS, host-based sharding across independent clusters and optional standby reads, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery, a service launcher, JSON access logs, health checks and local Prometheus metrics | Multi-node orchestration, distributed tracing, alerts and disaster recovery drills at scale |
-| Other Rails components | Shared layout, fingerprinted assets, automatic stylesheet updates, CSS and script references, binary attachments, inbound mailboxes, named mailers, editable layouts and development previews, plain text and HTML mail, multiple To, Cc and Bcc recipients, attachments and inline images, SMTP and sendmail delivery, before, around and after delivery callbacks, optional mailbox receipts, cache, inline formatting, named and per-record WebSocket subscriptions, ordered JSON broadcasts, reconnects with bounded replay, transactional channel actions and reader/editor roles | Provider-specific mail APIs, mailer action callbacks, visual editor, durable consumer acknowledgments and long-term event storage, account recovery, per-record permissions |
+| Other Rails components | Shared layout, fingerprinted assets, automatic stylesheet updates, CSS and script references, binary attachments, inbound mailboxes, named mailers, action callbacks, editable layouts and development previews, plain text and HTML mail, multiple To, Cc and Bcc recipients, attachments and inline images, SMTP and sendmail delivery, before, around and after delivery callbacks, optional mailbox receipts, cache, inline formatting, named and per-record WebSocket subscriptions, ordered JSON broadcasts, reconnects with bounded replay, transactional channel actions and reader/editor roles | Provider-specific mail APIs, mail interceptors and observers, visual editor, durable consumer acknowledgments and long-term event storage, account recovery, per-record permissions |
 
 This release is experimental. It has no independent security audit, load certification or high-availability guarantee. Only the tested compiler version is supported. The Blood project describes its runtime as pre-alpha. See the [upstream notes](https://github.com/anomalyco/blood/tree/v0.0.26) before using it.

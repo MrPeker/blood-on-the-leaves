@@ -1,6 +1,6 @@
 # Project board
 
-An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.51 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
+An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.52 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
 Run these commands from this directory. Seed a new database once.
 
@@ -315,6 +315,29 @@ Run `leaves dev`. Open [Mail previews](http://127.0.0.1:3000/_leaves/mailers). S
 
 Select `activity_mailer/report`. Enter `11,23`. Select **Preview** and download `tasks.csv`. Verify that the file contains those two IDs. Edit `app/views/mailers/activity_mailer/report.blood` to change the report. Change the shared HTML layout in `app/views/mailers/layout.blood`. See [Mailers and previews](https://leaves.mrpeker.com/docs#mailers).
 
+### Check the report before delivery
+
+Enter `23, 11, 23` in the report preview. Check the subject and HTML heading for `Saved tasks (2)`. The CSV keeps 23 and 11 in that order. Enter `23,0` to check rejection. In the receipt preview, enter `29`. The subject reads `Record saved #29`.
+
+Stop the development server. Build the SQLite example with `blood build --dev -o app-server`. Run this check from the application directory.
+
+```sh
+(
+  set -e
+  umask 077
+  work=$(mktemp -d)
+  export LEAVES_ENV=development
+  export LEAVES_DATABASE="$work/example.sqlite3"
+  ./app-server mail:preview activity_mailer/report "23, 11, 23" > "$work/report.eml"
+  ./app-server mail:status
+  echo "$work/report.eml"
+)
+```
+
+Check for an empty queue. Open the file at the printed path. Compare it with the browser preview.
+
+Edit `config/mail_actions.blood` to change the [mailer action callbacks](https://leaves.mrpeker.com/docs#mailer-actions). The report checks up to 1,000 input IDs before removing duplicates. The HTML layout uses the final subject. The worker does not repeat these steps on a retry.
+
 ### Export a task report with an attachment
 
 Stop the development server. Use a separate SQLite database without a delivery worker. Run the seed step first. The command selects up to 1,000 task IDs from the database.
@@ -583,7 +606,7 @@ The browser resumes the same subscription within the same session. The database 
 
 ### Upgrade the application
 
-Stop workers. Back up the database. Update the application, launcher and gateway together to 0.51. Keep existing migrations. Version 0.50 adds a private envelope. Version 0.51 adds a mailer name and delivery callbacks. Run `./app-server db:migrate` and `./app-server db:verify` before restart. Older messages use `direct`. Review them before you enable delivery.
+Stop workers. Back up the database. Update the application, launcher and gateway together to 0.52. Keep existing migrations. Version 0.52 adds mailer action callbacks and keeps the 0.51 schema. Existing queued messages keep their original content. Version 0.50 adds a private envelope. Version 0.51 adds a mailer name and delivery callbacks. Run `./app-server db:migrate` and `./app-server db:verify` before restart. Older messages use `direct`. Review them before you enable delivery.
 
 Version 0.49 adds editable mailers and previews. It uses the 0.48 schema. Version 0.48 adds multipart receipts and uses the 0.47 schema. Version 0.47 adds optional mail delivery and receipts. Review pending messages with `./app-server mail:status` before enabling delivery. Version 0.46 adds message recovery and uses the 0.45 schema. Rebuild assets before you restart. Version 0.45 adds the daily report and uses the 0.44 schema. Version 0.44 adds grouped queries and uses the 0.43 schema. Version 0.43 adds decimal calculations and uses the 0.42 schema. Version 0.42 adds two migrations for `estimates`. Version 0.41 adds an account settings table during migration. Version 0.40 adds two migrations for `milestones`. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
 

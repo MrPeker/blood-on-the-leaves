@@ -104,6 +104,23 @@ def exercise(app, port, process, log, auth):
     assert "Welcome, Ada." in page(welcome + "?view=text")
     assert "Welcome, Ada." in page(welcome + "?view=text&value=Ada")
 
+    # A callback edit applies to the selected action on the next build.
+    actions = app / "config/mail_actions.blood"
+    hook = "    if message.subject.trim().is_empty()"
+    current = actions.read_text()
+    assert current.count(hook) == 1
+    actions.write_text(
+        current.replace(
+            hook,
+            '    if action.path == "user_mailer/welcome" { message.body.push(" See you soon.") }\n'
+            + hook,
+        )
+    )
+    wait_for(lambda: status()[0][:64] != fixed[0][:64])
+    fixed = status()
+    assert "Welcome, Ada. See you soon." in page(welcome + "?view=text")
+    assert "See you soon" not in page(mailers + "/user_mailer/follow_up?view=text")
+
     # A valid program can fail before it binds its listener.
     main = app / "main.blood"
     working = main.read_text()

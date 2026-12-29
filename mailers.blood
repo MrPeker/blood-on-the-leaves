@@ -46,13 +46,16 @@ priv fn add_mailer(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fai
     let updated = std.sys.Fs.read_text(config)?
     let files: Vec<(str, str)> = []
     let callbacks = std.sys.Fs.exists("config/mail_callbacks.blood")?
+    let actions = std.sys.Fs.exists("config/mail_actions.blood")?
     let methods = "namespace app.$name\n"
     let tests = "namespace app\n"
     for action in args[3..args.len()] {
         if !identifier(action) || action.len() > 45 { fail std.Malformed { at: 0 } }
         updated = register_mailer(updated, "$name/$action", "$name.r#$action(value)?", false)?
         let render = "app.view_$name.r#$action(value)?"
-        let code = if callbacks { "let message = $render\n    message.mailer = \"$name/$action\"\n    message" } else { render }
+        let code = if actions {
+            "app.build_mail(\"$name/$action\", value, |input: str| -> app.MailMessage {\n        app.view_$name.r#$action(input)?\n    })?"
+        } else if callbacks { "let message = $render\n    message.mailer = \"$name/$action\"\n    message" } else { render }
         methods.push("\npub fn r#$action(value: str) -> app.MailMessage fails { sql.Error } {\n    $code\n}\n")
         let subject = action.replace("_", " ")
         let title = "${std.text.ascii_upper_str(subject[0..1].clone())}${subject[1..subject.len()]}"
@@ -69,6 +72,25 @@ priv fn add_mailer(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fai
     0
 }
 
+priv const MAIL_ACTIONS: str = r###"namespace app
+
+// Adjust action.value or fail before the view runs.
+priv fn before_action(mut action: MailAction) fails { sql.Error } {
+    if action.value.contains("\0") { fail .Usage }
+}
+
+// Call render_action once. Its return value includes changes from after_action.
+@inline
+priv fn around_action(mut action: MailAction, view: |str| -> MailMessage fails E) -> MailMessage fails { sql.Error, E } {
+    render_action(mut action, view)?
+}
+
+// Edit the message before preview or enqueue. Use action.path to select a mailer.
+priv fn after_action(action: MailAction, mut message: MailMessage) fails { sql.Error } {
+    if message.subject.trim().is_empty() { fail .Usage }
+}
+"###
+
 priv const MAILERS: str = r###"namespace app
 
 pub struct MailMessage {
@@ -76,6 +98,37 @@ pub struct MailMessage {
     pub subject: str,
     pub body: str,
     pub parts: MailParts = MailParts {},
+}
+
+pub struct MailAction {
+    pub path: str,
+    pub value: str,
+    priv started: bool = false,
+    priv complete: bool = false,
+}
+
+@inline
+priv fn render_action(mut action: MailAction, view: |str| -> MailMessage fails E) -> MailMessage fails { sql.Error, E } {
+    if action.started {
+        action.complete = false
+        fail sql.Error.Usage
+    }
+    action.started = true
+    let message = view(action.value)?
+    message.mailer = action.path.clone()
+    after_action(action, mut message)?
+    action.complete = true
+    message
+}
+
+@inline
+pub fn build_mail(path: str, value: str, view: |str| -> MailMessage fails E) -> MailMessage fails { sql.Error, E } {
+    let action = MailAction { path: path.clone(), value: value.clone() }
+    before_action(mut action)?
+    let message = around_action(mut action, view)?
+    if !action.complete || action.path != path { fail sql.Error.Usage }
+    message.mailer = path.clone()
+    message
 }
 
 pub fn MailMessage.deliver_later(message: MailMessage, to: str, cc: str = "", bcc: str = "") needs { sql.Db } fails { sql.Error } {

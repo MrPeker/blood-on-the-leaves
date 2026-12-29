@@ -15,7 +15,7 @@ pub fn report(value: str) -> app.MailMessage fails { sql.Error } {
     let rows = if count == 1 { "@singular ID" } else { "@singular IDs" }
     let details = "<p>The report contains <strong>$count</strong> $rows.</p><p>Open <b>@model.csv</b> to read the list.</p>"
     let content = app.MailParts {
-        html_body: app.mail_layout("Saved @model", details),
+        html_body: details,
         attachments: [report],
     }
     app.MailMessage { subject: "Saved @model", body: "The report contains $count $rows. Open @model.csv to read the list.", parts: content }
@@ -32,4 +32,14 @@ test "report reveals only the intended shared addresses" {
     assert source.starts_with("To: ada@example.invalid,\r\n eli@example.invalid\r\nCc: editor@example.invalid\r\n")
     assert !source.contains("Bcc:") && !source.contains("archive@example.invalid")
     assert source.contains("filename=\"@model.csv\"")
+}
+
+test "report action prepares unique rows and applies the layout to the final subject" {
+    let mail = app.activity_mailer.report("23, 11,23")?
+    assert mail.subject == "Saved @model (2)"
+    assert mail.mailer == "activity_mailer/report"
+    assert mail.parts.html_body.contains(mail.subject)
+    assert mail.parts.attachments[0].data == std.bytes.of_str("id\r\n23\r\n11\r\n")
+    assert app.activity_mailer.report(" ")?.subject == "Saved @model (0)"
+    assert (try app.activity_mailer.report("1,,2")).is_err()
 }

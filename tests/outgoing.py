@@ -177,6 +177,7 @@ def relay(env, *, mode="starttls", result="ok", sender=FROM, recipient=TO):
 
 
 def verify_receipt(receipt, model, record):
+    assert receipt["Subject"] == f"Record saved #{record}"
     assert receipt.get_content_type() == "multipart/alternative"
     plain, html = receipt.iter_parts()
     assert plain.get_content_type() == "text/plain"
@@ -529,7 +530,7 @@ def verify(app, folder):
         "mail:enqueue",
         "activity_mailer/report",
         "reader@example.invalid",
-        "11,23",
+        "11,23,11",
         env=isolated,
     )
     run("mail:export", env=isolated)
@@ -541,7 +542,7 @@ def verify(app, folder):
     (report,) = letters
     assert report["To"] == "reader@example.invalid"
     expected = BytesParser(policy=policy.default).parsebytes(rendered)
-    assert report["Subject"] == expected["Subject"]
+    assert report["Subject"] == expected["Subject"] == "Saved tasks (2)"
     assert [
         p.get_payload(decode=True) for p in report.walk() if not p.is_multipart()
     ] == [p.get_payload(decode=True) for p in expected.walk() if not p.is_multipart()]

@@ -1,0 +1,33 @@
+namespace app
+
+priv fn before_action(mut action: MailAction) fails { sql.Error } {
+    if action.path != "activity_mailer/report" || action.value.trim().is_empty() { return }
+    let ids: Vec<str> = []
+    let items = action.value.split(",")
+    if items.len() > 1000 { fail .Usage }
+    for item in items {
+        let id = record_number(item.trim())?
+        if !ids.contains("$id") { ids.push("$id") }
+    }
+    action.value = std.text.join(ids, ",")
+}
+
+@inline
+priv fn around_action(mut action: MailAction, view: |str| -> MailMessage fails E) -> MailMessage fails { sql.Error, E } {
+    let report = action.path == "activity_mailer/report"
+    let message = render_action(mut action, view)?
+    if report {
+        message.parts.html_body = mail_layout(message.subject, message.parts.html_body)
+    }
+    message
+}
+
+priv fn after_action(action: MailAction, mut message: MailMessage) fails { sql.Error } {
+    if action.path == "activity_mailer/report" {
+        let count: u64 = if action.value.trim().is_empty() { 0 } else { action.value.split(",").len() }
+        message.subject.push(" ($count)")
+    } else if action.path.ends_with("_receipt/saved") {
+        let id = record_number(action.value)?
+        message.subject.push(" #$id")
+    }
+}

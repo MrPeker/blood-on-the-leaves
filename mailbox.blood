@@ -54,9 +54,20 @@ pub fn saved(id: i64) -> app.MailMessage {
     app.MailMessage { subject: "Record saved", body: text, parts: content }
 }
 
+@compose
 pub fn deliver(tx: app.Transaction, message: app.InboundMail, id: i64) needs { sql.Db } fails { sql.Error } {
-    let receipt = saved(id)
+    if message.reply_id.is_none() { return }
+    let receipt = @render
     app.reply_in(tx, message, receipt.subject, receipt.body, receipt.parts)?
+}
+"###
+
+priv const RECEIPT_ACTION: str = r###"pub fn compose(id: i64) -> app.MailMessage fails { sql.Error } {
+    if id <= 0 { fail .Usage }
+    app.build_mail("@name_receipt/saved", "$id", |input: str| -> app.MailMessage {
+        if input != "$id" { fail sql.Error.Usage }
+        saved(id)
+    })?
 }
 "###
 
@@ -145,8 +156,11 @@ priv fn add_mailbox(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fa
     if receipt {
         std.sys.Fs.make_dir_all("app/mailers")?
         let template = if std.sys.Fs.exists("app/mailers.blood")? {
-            updated = register_mailer(updated, "${name}_receipt/saved", "${name}_receipt.saved(record_number(value)?)", true)?
-            RECEIPT_MAILER
+            let actions = std.sys.Fs.exists("config/mail_actions.blood")?
+            let call = if actions { "compose(record_number(value)?)?" } else { "saved(record_number(value)?)" }
+            updated = register_mailer(updated, "${name}_receipt/saved", "${name}_receipt.$call", true)?
+            RECEIPT_MAILER.replace("@compose", if actions { RECEIPT_ACTION } else { "" })
+                .replace("@render", if actions { "compose(id)?" } else { "saved(id)" })
         } else { LEGACY_RECEIPT }
         let mailer = template.replace("@name", name).replace("@label", base.replace("_", " "))
         files.push(("app/mailers/${name}_receipt.blood", mailer))

@@ -585,6 +585,70 @@ def check_reply_routes(port):
         client.close()
 
 
+def verify_mail_actions(app):
+    db_path = app / "actions.sqlite3"
+    env = {**ENV, "LEAVES_DATABASE": str(db_path)}
+
+    def call(*args, ok=True, data=None):
+        result = subprocess.run(
+            ["./app-server", *args],
+            cwd=app,
+            env=env,
+            check=False,
+            capture_output=True,
+            timeout=20,
+            input=data,
+        )
+        assert (result.returncode == 0) == ok, (args, result.stderr)
+        return result.stdout
+
+    action = "notice_mailer/greeting"
+    address = "reader@example.invalid"
+    preview = call("mail:preview", action, "Ada")
+    parsed = BytesParser(policy=policy.default).parsebytes(preview)
+    assert (
+        parsed.get_body(("plain",)).get_content()
+        == "Hello, Ada before enter. after leave"
+    )
+    other = call("mail:preview", "notice_mailer/plain", "Ada")
+    plain = BytesParser(policy=policy.default).parsebytes(other)
+    assert plain.get_body(("plain",)).get_content() == "Hello, Ada."
+    assert "before" not in plain.get_body(("html",)).get_content()
+    assert not db_path.exists()
+    call("db:migrate")
+    for value in ("reject", "skip", "twice", "exit", "invalid", "stop"):
+        call("mail:preview", action, value, ok=False)
+        call("mail:enqueue", action, address, value, ok=False)
+    assert call("mail:status") == b"ID State\n"
+    call("mail:enqueue", action, address, "Ada")
+    call("mail:export")
+    assert (app / "tmp/mail/1.eml").read_bytes() == preview
+    # An action failure must undo the new comment and its receipt together.
+    envelope = {
+        "sender": address,
+        "recipient": "comments@inbox.example.invalid",
+        "subject": "Reply",
+        "body": "One comment",
+        "digest": "1" * 64,
+        "source": base64.b64encode(b"Subject: Reply\r\n\r\nOne comment").decode(),
+        "reply_id": "<1@example.invalid>",
+    }
+    call("mailbox:receive", data=json.dumps(envelope).encode())
+    assert call("mailbox:work") == b"1 rejected\n"
+    with sqlite3.connect(db_path) as db:
+        assert db.execute("SELECT body FROM comments").fetchall() == []
+    del envelope["reply_id"]
+    envelope["digest"] = "2" * 64
+    call("mailbox:receive", data=json.dumps(envelope).encode())
+    assert call("mailbox:work") == b"2 delivered\n"
+    with sqlite3.connect(db_path) as db:
+        assert db.execute("SELECT body FROM comments").fetchall() == [("One comment",)]
+    assert call("mail:status") == b"ID State\n1 pending\n"
+    print(
+        "Mailer action order, halting, validation, isolation and receipt rollback passed"
+    )
+
+
 def verify_callbacks(app, run):
     spool = app / "count-sends"
     spool.write_text("#!/bin/sh\ncat >/dev/null || exit 1\necho sent >> sent.log\n")
@@ -1170,6 +1234,8 @@ def build_app(app, *flags):
     for resource in (
         "posts title:string:unique views:integer published:boolean",
         "comments body:string",
+        "mailbox comments Comment body:body --receipt",
+        "mailer NoticeMailer greeting plain",
         "scaffold Reply post:references body:text",
         "routes Post Reply --shallow",
         "routes Post Reply --prefix=/review --as=review_replies --except=destroy",
@@ -1263,6 +1329,9 @@ pub fn receive(mut tx: app.Transaction, event: app.ChannelAction) -> str needs {
         return http.Response.no_content()
     }
 """
+    (app / "config/mail_actions.blood").write_bytes(
+        Path(__file__).with_name("mail_actions.in").read_bytes()
+    )
     (app / "config/mail_callbacks.blood").write_bytes(
         Path(__file__).with_name("mail_callbacks.in").read_bytes()
     )
@@ -1657,6 +1726,10 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         app = Path(tmp) / "blog"
         build_app(app)
+        actions = Path(tmp) / "mail-actions"
+        (actions / "db").mkdir(parents=True)
+        (actions / "app-server").symlink_to(app / "app-server")
+        verify_mail_actions(actions)
         production = {
             "LEAVES_ENV": "production",
             "LEAVES_DATABASE": str(app / "prod.sqlite3"),

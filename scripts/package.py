@@ -48,6 +48,8 @@ paths = [
     "examples/review.in",
     "examples/report.in",
     "examples/mail_callbacks.in",
+    "examples/mail_actions.in",
+    "tests/mail_actions.in",
     "tests/mail_callbacks.in",
     "examples/spending.in",
     "examples/spending.css",

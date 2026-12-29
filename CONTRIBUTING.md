@@ -33,6 +33,7 @@ Start with an empty directory. Record the generator commands, the request and th
 | Native PostgreSQL, TLS and recovery | `libpq.blood`, `scripts/serve.py`, `tests/libpq.py` | `make test-libpq` |
 | Access logs, health checks and queue metrics | `monitoring.blood`, `server.blood`, `gateway/access.go`, `gateway/metrics.go`, `gateway/live.go` | `make test-production` and `make test-libpq` |
 | Named mailers, previews, HTML layouts and downloads | `mailers.blood`, `mail_previews.blood`, `mailbox.blood`, `delivery.blood`, `server.blood`, `examples/report.in` | `make test-reload`, `make test-production` and `make test-libpq` |
+| Mailer action callbacks | `mailers.blood`, `mailbox.blood`, `examples/mail_actions.in`, `tests/mail_actions.in` | `make test`, `make test-reload`, `make test-production`, `make test-postgres` and `make test-libpq` |
 | Delivery callbacks and recovery | `delivery.blood`, `mailers.blood`, `examples/mail_callbacks.in`, `tests/mail_callbacks.in`, `tests/outgoing.py` | `make test`, `make test-production`, `make test-postgres` and `make test-libpq` |
 | Group recipients and blind copies | `mail_recipients.blood`, `delivery.blood`, `gateway/smtp.go`, `tests/outgoing.py` | `make test`, `make test-production`, `make test-postgres` and `make test-libpq` |
 | Outgoing mail, receipts, retries and delivery monitoring | `delivery.blood`, `mail_parts.blood`, `mailbox.blood`, `monitoring.blood`, `gateway/smtp.go`, `gateway/mail_parts.go`, `scripts/serve.py`, `tests/outgoing.py` | `make test-production`, `make test-libpq` and `make test-shards` |

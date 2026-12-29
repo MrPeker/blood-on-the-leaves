@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.51.0/leaves-0.51.0.zip">Leaves 0.51.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.51.0.zip
-cd leaves-0.51.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.52.0/leaves-0.52.0.zip">Leaves 0.52.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.52.0.zip
+cd leaves-0.52.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -1498,6 +1498,7 @@ leaves dev</pre>
         <tr><td><code>app/mailers/user_mailer.blood</code></td><td>Define actions and prepare values for each view.</td></tr>
         <tr><td><code>app/views/mailers/user_mailer/welcome.blood</code></td><td>Set the subject, text, HTML and optional <a href="#multipart">attachments</a>.</td></tr>
         <tr><td><code>app/views/mailers/layout.blood</code></td><td>Change the HTML layout shared by the generated views.</td></tr>
+        <tr><td><code>config/mail_actions.blood</code></td><td>Apply <a href="#mailer-actions">mailer action callbacks</a> when the application builds a message.</td></tr>
         <tr><td><code>config/mailboxes.blood</code></td><td>Register the action and set its preview label and sample value.</td></tr>
         <tr><td><code>test/user_mailer_tests.blood</code></td><td>Check the rendered message for each action.</td></tr>
       </table>
@@ -1521,6 +1522,37 @@ message.deliver_later("reader@example.invalid")?</pre>
       <h2>Try the journal and board</h2>
       <p>Run <code>leaves dev</code> in either <a href="#examples">example</a>. Open <code>activity_mailer/report</code>. Enter <code>11,23</code> and download the CSV. The report uses the IDs you enter. It does not query records. Use the example README to build a report from a database.</p>
       <p>Open <code>comments_receipt/saved</code> in the journal or <code>tasks_receipt/saved</code> in the board. Change the record ID to inspect the receipt. Only the <a href="#mailboxes">mailbox handler</a> can queue that receipt. The preview uses a sample sender and message ID.</p>
+    </article>
+    <article id="mailer-actions">
+      <h1>Mailer action callbacks</h1>
+      <p>An action callback runs when the application builds a message. It can prepare the input, change the subject or add an HTML layout. A <a href="#delivery-callbacks">delivery callback</a> runs later, when a worker submits a queued message.</p>
+      <h2>Preview a report</h2>
+      <p>Run <code>leaves dev</code> in <a href="#examples">Journal or Board</a>. Open the <a href="http://127.0.0.1:3000/_leaves/mailers/activity_mailer/report">report preview</a>. Enter <code>23, 11, 23</code> and select <strong>Preview</strong>.</p>
+      <p>The subject and HTML heading show a count of two. Download the CSV. The first data row contains 23 and the second contains 11. Try <code>23,0</code>. The application rejects the entire report.</p>
+      <p>To inspect the same message from the command line, stop the development server. Build the SQLite example with <code>blood build --dev -o app-server</code>. Run these commands in the application directory.</p>
+      <pre>(
+  set -e
+  umask 077
+  work=$(mktemp -d)
+  export LEAVES_ENV=development
+  export LEAVES_DATABASE="$work/example.sqlite3"
+  ./app-server mail:preview activity_mailer/report "23, 11, 23" &gt; "$work/report.eml"
+  ./app-server mail:status
+  echo "$work/report.eml"
+)</pre>
+      <p>The empty queue shows only <code>ID State</code>. Open the file at the printed path in a mail client. Journal uses <code>Saved comments (2)</code>. Board uses <code>Saved tasks (2)</code>.</p>
+      <h2>Change the rules</h2>
+      <p>Edit <code>config/mail_actions.blood</code>. Use <code>action.path</code> to select a mailer and action. Keep the path unchanged. The example applies three rules to <code>activity_mailer/report</code>.</p>
+      <ol>
+        <li><code>before_action</code> prepares <code>action.value</code>. The report accepts up to 1,000 input IDs. It checks each positive integer and keeps the first occurrence of each ID. An empty input produces a report with only the CSV header.</li>
+        <li><code>around_action</code> calls <code>render_action(mut action, view)?</code> once. This runs the view and then <code>after_action</code>. Skipping the call or repeating it stops the build.</li>
+        <li><code>after_action</code> receives the rendered message. It adds the count to the subject. When control returns to <code>around_action</code>, the layout uses that subject as its heading.</li>
+      </ol>
+      <p>Keep callbacks independent of the database and the network. The preview can run several times as you change formats or download a file. Use the generated mailer method in application code. Calling a view directly skips these rules.</p>
+      <h2>Handle errors and retries</h2>
+      <p>A callback can fail with <code>sql.Error.Usage</code> for invalid input. The <a href="#mailers">browser preview</a> shows an error. The command exits with an error and does not enqueue the message. The application checks the final subject, body and attachments before preview or storage.</p>
+      <p><a href="#mailboxes">Automatic receipts</a> use the saved record ID. Callbacks cannot change the ID passed to the receipt view. A failed receipt action rolls back the record and the receipt together. If no reply was requested, the handler saves the record without building a receipt.</p>
+      <p>Direct <code>app.mail</code> and <code>mail:queue</code> calls supply an existing message and skip action callbacks. The delivery worker uses the stored message. A retry does not rebuild it.</p>
     </article>
     <article id="delivery-callbacks">
       <h1>Delivery callbacks</h1>
@@ -2166,6 +2198,9 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.52.0</h2>
+      <p>Use <a href="#mailer-actions">mailer action callbacks</a> to prepare inputs, wrap rendering and change a completed message. Journal and Board remove repeated report IDs and include record numbers in receipt subjects.</p>
+      <p>To upgrade from 0.51, generate a project with the same adapter and mailers. Add <code>config/mail_actions.blood</code>. Merge <code>app/mailers.blood</code>, <code>main.blood</code> and the methods under <code>app/mailers</code>. In <code>config/mailboxes.blood</code>, use the new receipt <code>compose</code> method for previews. Keep custom views and existing migrations. Rebuild and check previews before restart. This release keeps the 0.51 schema. It leaves queued messages unchanged.</p>
       <h2>0.51.0</h2>
       <p>Use <a href="#delivery-callbacks">delivery callbacks</a> before, around and after submission. Journal and Board can pause reports. Retry a failed database update without sending a second copy.</p>
       <p>Stop all mail workers. Back up the database. Generate a new project with the same adapter. Merge <code>main.blood</code>, <code>db/database.blood</code>, <code>app/delivery.blood</code>, <code>app/mailers.blood</code>, <code>app/inbound.blood</code> and <code>app/monitoring.blood</code>. Add <code>config/mail_callbacks.blood</code>. Merge the generated action wrappers under <code>app/mailers</code> to set each message’s mailer name.</p>

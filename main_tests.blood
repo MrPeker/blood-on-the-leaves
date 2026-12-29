@@ -340,6 +340,15 @@ test "generate mailer views and tests together and preserve existing files" {
         assert routes.contains("user_mailer/welcome") && routes.contains("user_mailer/follow_up")
         assert add_mailer(args)? == 1
         assert std.sys.Fs.read_text(config)? == routes
+        // Old projects have neither action callbacks nor a new renderer.
+        assert !std.sys.Fs.read_text("app/mailers/user_mailer.blood")?.contains("build_mail")
+        std.sys.write_text("config/mail_callbacks.blood", MAIL_CALLBACKS)?
+        assert add_mailer(["g", "mailer", "TeamMailer", "summary"])? == 0
+        let earlier = std.sys.Fs.read_text("app/mailers/team_mailer.blood")?
+        assert earlier.contains("message.mailer = \"team_mailer/summary\"") && !earlier.contains("build_mail")
+        std.sys.write_text("config/mail_actions.blood", MAIL_ACTIONS)?
+        assert add_mailer(["g", "mailer", "NewsMailer", "digest"])? == 0
+        assert std.sys.Fs.read_text("app/mailers/news_mailer.blood")?.contains("app.build_mail(\"news_mailer/digest\"")
     }
 }
 

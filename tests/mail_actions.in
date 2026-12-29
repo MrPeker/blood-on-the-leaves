@@ -1,0 +1,28 @@
+namespace app
+
+priv fn before_action(mut action: MailAction) fails { sql.Error } {
+    if action.path == "notice_mailer/greeting" {
+        if action.value == "reject" { fail .Usage }
+        action.value.push(" before")
+    }
+}
+
+@inline
+priv fn around_action(mut action: MailAction, view: |str| -> MailMessage fails E) -> MailMessage fails { sql.Error, E } {
+    if action.path != "notice_mailer/greeting" { return render_action(mut action, view)? }
+    if action.value == "skip before" { return MailMessage { subject: "No view", body: "Skipped" } }
+    action.value.push(" enter")
+    let message = render_action(mut action, view)?
+    if action.value == "twice before enter" { return render_action(mut action, view)? }
+    if action.value == "exit before enter" { fail sql.Error.Usage }
+    message.body.push(" leave")
+    message
+}
+
+priv fn after_action(action: MailAction, mut message: MailMessage) fails { sql.Error } {
+    if action.path == "comments_receipt/saved" { fail .Usage }
+    if action.path != "notice_mailer/greeting" { return }
+    if action.value == "invalid before enter" { message.subject.push("\r\nCc: bad@example.invalid") }
+    if action.value == "stop before enter" { fail .Usage }
+    message.body.push(" after")
+}

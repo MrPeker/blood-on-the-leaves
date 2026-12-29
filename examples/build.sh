@@ -408,6 +408,7 @@ hook = """
     }"""
 path.write_text(source.replace(start, signature + " needs { sql.Db } fails { sql.Error } {" + hook.replace("@model", name)))
 PYTHON
+cp "$root/examples/mail_actions.in" config/mail_actions.blood
 cp "$root/examples/mail_callbacks.in" config/mail_callbacks.blood
 cp "$src/translations.in" config/translations.blood
 cp "$src/subject.in" test/subject_tests.blood
