@@ -14,14 +14,15 @@ import (
 type traceKey struct{}
 
 type requestEvent struct {
-	Time     time.Time `json:"time"`
-	ID       string    `json:"request_id"`
-	Method   string    `json:"method"`
-	Route    string    `json:"route"`
-	Status   int       `json:"status"`
-	Duration float64   `json:"duration_seconds"`
-	Bytes    int64     `json:"bytes"`
-	Aborted  bool      `json:"aborted"`
+	Time       time.Time `json:"time"`
+	ID         string    `json:"request_id"`
+	Method     string    `json:"method"`
+	Route      string    `json:"route"`
+	ReadSource string    `json:"read_source,omitempty"`
+	Status     int       `json:"status"`
+	Duration   float64   `json:"duration_seconds"`
+	Bytes      int64     `json:"bytes"`
+	Aborted    bool      `json:"aborted"`
 }
 
 type observedResponse struct {
@@ -108,12 +109,18 @@ var routePattern = regexp.MustCompile(`^(?:assets|application|unmatched|/[a-zA-Z
 
 func captureRoute(res *http.Response) {
 	pattern := res.Header.Get("X-Leaves-Route")
+	source := res.Header.Get("X-Leaves-Read-Source")
+	res.Header.Del("X-Leaves-Read-Source")
 	res.Header.Del("X-Leaves-Route")
 	res.Header.Del("X-Request-Id")
 	if e, ok := res.Request.Context().Value(traceKey{}).(*requestEvent); ok {
 		e.Route = "application"
 		if routePattern.MatchString(pattern) {
 			e.Route = pattern
+		}
+		switch source {
+		case "replica", "lag", "unavailable":
+			e.ReadSource = source
 		}
 	}
 }

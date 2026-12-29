@@ -12,6 +12,7 @@ priv const PQ_BRIDGE: str = r###"#include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
 #include <pthread.h>
+#include <time.h>
 #if __has_include(<libpq-fe.h>)
 #include <libpq-fe.h>
 #elif __has_include(<postgresql/libpq-fe.h>)
@@ -29,12 +30,13 @@ enum { MAX_CONNECTIONS = 32 };
 typedef struct {
     PGconn *conn;
     uint64_t next, active;
-    bool production, leased, used;
+    bool production, leased, used, standby, pinned;
 } Database;
 
 typedef struct {
     pthread_mutex_t lock;
     uint64_t size;
+    bool replicas;
     Database slots[];
 } Pool;
 
@@ -49,11 +51,18 @@ static void ignore_notice(void *ctx, const char *message) {
 static bool connect_db(Database *db) {
     if (db->conn) PQfinish(db->conn);
     const char *keys[] = {"sslmode", "gssencmode", "client_encoding", "connect_timeout",
-                          "application_name", "options", NULL};
-    const char *values[] = {db->production ? "verify-full" : NULL, "disable", "UTF8", "5",
-                            "leaves", "-c standard_conforming_strings=on -c bytea_output=hex "
+                          "application_name", "options", "host", "hostaddr", "port", "user",
+                          "target_session_attrs", NULL};
+    const char *values[] = {db->production ? "verify-full" : NULL, "disable", "UTF8",
+                            db->standby ? "2" : "5", db->standby ? "leaves-reader" : "leaves",
+                            "-c standard_conforming_strings=on -c bytea_output=hex "
                             "-c statement_timeout=30000 -c lock_timeout=5000 "
-                            "-c idle_in_transaction_session_timeout=60000", NULL};
+                            "-c idle_in_transaction_session_timeout=60000",
+                            db->standby ? getenv("LEAVES_REPLICA_HOST") : NULL,
+                            db->standby ? getenv("LEAVES_REPLICA_HOSTADDR") : NULL,
+                            db->standby ? getenv("LEAVES_REPLICA_PORT") : NULL,
+                            db->standby ? getenv("LEAVES_REPLICA_USER") : NULL,
+                            db->standby ? "standby" : "read-write", NULL};
     db->conn = PQconnectdbParams(keys, values, 0);
     if (!db->conn || PQstatus(db->conn) != CONNECTION_OK ||
         (db->production && !PQsslInUse(db->conn))) {
@@ -65,14 +74,17 @@ static bool connect_db(Database *db) {
     return true;
 }
 
-Pool *leaves_pq_open(bool production, uint64_t size) {
+Pool *leaves_pq_open(bool production, uint64_t size, bool replicas) {
     if (!PQisthreadsafe() || size < 1 || size > MAX_CONNECTIONS) return NULL;
-    Pool *pool = calloc(1, sizeof(*pool) + size * sizeof(Database));
+    uint64_t count = replicas ? 2 * size : size;
+    Pool *pool = calloc(1, sizeof(*pool) + count * sizeof(Database));
     if (!pool) return NULL;
     if (pthread_mutex_init(&pool->lock, NULL)) { free(pool); return NULL; }
     pool->size = size;
-    for (uint64_t i = 0; i < size; ++i) {
+    pool->replicas = replicas;
+    for (uint64_t i = 0; i < count; ++i) {
         pool->slots[i].production = production;
+        pool->slots[i].standby = i >= size;
         // Distinct transaction ID sequences across slots.
         pool->slots[i].next = i;
     }
@@ -85,7 +97,8 @@ Pool *leaves_pq_open(bool production, uint64_t size) {
 }
 
 void leaves_pq_close(Pool *pool) {
-    for (uint64_t i = 0; i < pool->size; ++i) {
+    uint64_t count = pool->replicas ? 2 * pool->size : pool->size;
+    for (uint64_t i = 0; i < count; ++i) {
         if (pool->slots[i].conn) PQfinish(pool->slots[i].conn);
     }
     pthread_mutex_destroy(&pool->lock);
@@ -105,7 +118,7 @@ Database *leaves_pq_checkout(Pool *pool) {
     return db;
 }
 
-void leaves_pq_release(Pool *pool, Database *db) {
+static void reset_db(Database *db) {
     if (db->conn && db->used) {
         // Never pass an interrupted transaction or session state to the next user.
         PGresult *reset = NULL;
@@ -120,6 +133,12 @@ void leaves_pq_release(Pool *pool, Database *db) {
     }
     db->active = 0;
     db->used = false;
+    db->pinned = false;
+}
+
+void leaves_pq_release(Pool *pool, Database *db) {
+    reset_db(db);
+    if (pool->replicas) reset_db(db + pool->size);
     pthread_mutex_lock(&pool->lock);
     db->leased = false;
     pthread_mutex_unlock(&pool->lock);
@@ -147,7 +166,54 @@ static int ready(Database *db, uint64_t id) {
     db->used = true;
     if (db->active != id) return id ? TRANSACTION : BUSY;
     if (db->conn && PQstatus(db->conn) == CONNECTION_OK) return OK;
-    return !id && connect_db(db) ? OK : CONNECTION;
+    return !id && !db->pinned && connect_db(db) ? OK : CONNECTION;
+}
+
+// A leased writer owns the matching reader until release. Decide before
+// dispatch, so a controller is never replayed or split across databases.
+enum { REPLICA, BEHIND, UNAVAILABLE };
+
+Database *leaves_pq_read(Pool *pool, Database *writer, bool startup, int *source) {
+    if (!pool->replicas || ready(writer, 0) != OK) return NULL;
+    Database *reader = writer + pool->size;
+    PGresult *point = PQexec(writer->conn,
+        "SELECT system_identifier, pg_catalog.pg_current_wal_flush_lsn(), current_schema() "
+        "FROM pg_catalog.pg_control_system() WHERE NOT pg_catalog.pg_is_in_recovery() "
+        "AND pg_catalog.current_setting('synchronous_commit') <> 'off'");
+    if (result_code(point) != OK || PQntuples(point) != 1 || PQgetisnull(point, 0, 2)) {
+        PQclear(point);
+        return NULL;
+    }
+    *source = UNAVAILABLE;
+    if (ready(reader, 0) == OK) {
+        const char *params[] = {PQgetvalue(point, 0, 0), PQgetvalue(point, 0, 1),
+                                PQgetvalue(point, 0, 2)};
+        // At startup allow a newly migrated standby to catch up to the
+        // sampled position. Web requests never wait for replay.
+        for (int attempt = 0; ; ++attempt) {
+            PGresult *check = PQexecParams(reader->conn,
+                "SELECT pg_catalog.pg_last_wal_replay_lsn() >= $2::pg_catalog.pg_lsn "
+                "FROM pg_catalog.pg_control_system() WHERE system_identifier = $1::bigint "
+                "AND current_schema() = $3 AND pg_catalog.pg_is_in_recovery() "
+                "AND pg_catalog.current_setting('transaction_read_only') = 'on'",
+                3, NULL, params, NULL, NULL, 0);
+            bool valid = result_code(check) == OK && PQntuples(check) == 1;
+            bool current = valid && !strcmp(PQgetvalue(check, 0, 0), "t");
+            PQclear(check);
+            *source = !valid ? UNAVAILABLE : current ? REPLICA : BEHIND;
+            if (!startup || *source != BEHIND || attempt >= 40) break;
+            nanosleep(&(struct timespec){0, 25000000L}, NULL);
+        }
+    }
+    PQclear(point);
+    Database *selected = *source == REPLICA ? reader : writer;
+    // Keep reads read-only even after promotion or fallback. DISCARD ALL
+    // resets the setting before the slot can serve a mutation.
+    PGresult *guard = PQexec(selected->conn, "SET default_transaction_read_only = on");
+    bool ok = result_code(guard) == OK;
+    PQclear(guard);
+    selected->pinned = true;
+    return ok ? selected : NULL;
 }
 
 int leaves_pq_begin(Database *db, bool read_only, uint64_t *id) {
@@ -156,8 +222,8 @@ int leaves_pq_begin(Database *db, bool read_only, uint64_t *id) {
         PGresult *result = PQexec(db->conn, read_only ? "BEGIN READ ONLY" : "BEGIN");
         code = result_code(result);
         if (code == OK) {
-            db->next += MAX_CONNECTIONS;
-            if (!db->next) db->next += MAX_CONNECTIONS;
+            db->next += 2 * MAX_CONNECTIONS;
+            if (!db->next) db->next += 2 * MAX_CONNECTIONS;
             *id = db->active = db->next;
         }
         PQclear(result);
@@ -264,7 +330,8 @@ priv struct Connection { priv raw: u64 }
 priv struct Reply { priv raw: u64 }
 
 priv shareable extern service Pq {
-    fn open(production: bool, size: u64) -> Option<ConnectionPool> = "leaves_pq_open"
+    fn open(production: bool, size: u64, replicas: bool) -> Option<ConnectionPool> = "leaves_pq_open"
+    fn read(pool: ConnectionPool, db: Connection, startup: bool, mut source: i32) -> Option<Connection> = "leaves_pq_read"
     fn close(pool: ConnectionPool) = "leaves_pq_close"
     fn checkout(pool: ConnectionPool) -> Option<Connection> = "leaves_pq_checkout"
     fn release(pool: ConnectionPool, db: Connection) = "leaves_pq_release"
@@ -427,7 +494,7 @@ test "PostgreSQL placeholders preserve literals and comments" {
 "###
 
 priv const LIBPQ: str = r###"        if action == "about" {
-            std.sys.Stdio.write_out("Leaves 0.36.0\nEnvironment: $env\nDatabase: PostgreSQL (libpq)\n")?
+            std.sys.Stdio.write_out("Leaves 0.37.0\nEnvironment: $env\nDatabase: PostgreSQL (libpq)\n")?
             return
         }
         let host = std.sys.Env.var("PGHOST") ?? ""
@@ -456,17 +523,42 @@ priv const LIBPQ: str = r###"        if action == "about" {
             }
             cmd.env = .Some(move opts)
 @pg_tools        }
+        let check_replica = action == "db:replica:check"
+        let replicas = (action == "server" || check_replica) && replica_settings(user, check_replica)?
         provide { Pq, std.tasks.PoolTasks } {
             let capacity = if action == "server" { pool_size()? } else { 1u64 }
-            let connections = Pq.open(production, capacity) ?? fail sql.Error.Connection
+            let connections = Pq.open(production, capacity, replicas) ?? fail sql.Error.Connection
             defer Pq.close(connections)
             let db = Pq.checkout(connections) ?? fail sql.Error.Busy
-            let port = provide { NativePg(db) } {
+            let port: Option<u16> = provide { NativePg(db) } {
                 defer Pq.release(connections, db)
-                prepare(action, production)?
+                if check_replica {
+                    verify_schema()?
+                    .None
+                } else { prepare(action, production)? }
+            }
+            if replicas {
+                let primary = Pq.checkout(connections) ?? fail sql.Error.Busy
+                defer Pq.release(connections, primary)
+                let source: i32 = 0
+                let reader = Pq.read(connections, primary, true, mut source) ?? {
+                    std.sys.Stdio.eprintln("Cannot read the primary log position. Check pg_control_system() access and synchronous_commit.")
+                    fail sql.Error.Connection
+                }
+                if source == 2 {
+                    std.sys.Stdio.eprintln("Cannot verify the PostgreSQL standby. Check its connection, system identifier, schema and permissions.")
+                    fail sql.Error.Connection
+                }
+                if source == 1 {
+                    std.sys.Stdio.eprintln("The PostgreSQL standby is behind the primary.")
+                    if check_replica { fail sql.Error.Busy }
+                } else {
+                    provide { NativePg(reader) } { check_read_tables()? }
+                    if check_replica { std.sys.Stdio.write_out("PostgreSQL standby read checks passed\n")? }
+                }
             }
             if port is .Some(number) {
-                provide { DatabaseWorker(connections, auth, dev) } {
+                provide { DatabaseWorker(connections, auth, dev, replicas) } {
                     serve(number, capacity)?
                 }
             }
@@ -486,12 +578,75 @@ priv const PQ_SERVER: str = r###"priv fn pool_size() -> u64 needs { std.sys.Env,
     if limit < 4 { limit } else { 4u64 }
 }
 
-priv layer DatabaseWorker(connections: ConnectionPool, auth: str, dev: str): http.WorkerHandler needs { Pq, std.sys.Random } {
+priv fn replica_settings(writer: str, required: bool) -> bool needs { std.sys.Env, std.sys.Stdio } fails { sql.Error } {
+    let host = std.sys.Env.var("LEAVES_REPLICA_HOST")
+    let addr = std.sys.Env.var("LEAVES_REPLICA_HOSTADDR")
+    let port = std.sys.Env.var("LEAVES_REPLICA_PORT")
+    let user = std.sys.Env.var("LEAVES_REPLICA_USER")
+    if !required && host.is_none() && addr.is_none() && port.is_none() && user.is_none() { return false }
+    let name = host ?? ""
+    let login = user ?? ""
+    if name.is_empty() || name.contains("/") || name.contains(",") || name.starts_with("@")
+        || login.is_empty() || login == writer || (std.num.parse_u16(port ?? "") ?? 0) == 0
+        || (addr ?? "").contains(",") || ((addr.is_some() || std.sys.Env.var("PGHOSTADDR").is_some()) && (addr ?? "").is_empty())
+        || std.sys.Env.var("PGPASSWORD").is_some() {
+        std.sys.Stdio.eprintln("Set LEAVES_REPLICA_HOST, LEAVES_REPLICA_PORT and a separate LEAVES_REPLICA_USER. If PGHOSTADDR is set, supply LEAVES_REPLICA_HOSTADDR. Unset PGPASSWORD.")
+        fail sql.Error.Usage
+    }
+    true
+}
+
+priv fn check_read_tables() needs { sql.Db } fails { sql.Error } {
+    let tables: Vec<str> = ["leaves_streams", "leaves_revision", "leaves_cache"]
+    let index: u32 = 0
+    for path in paths() {
+        if index >= RESOURCE_COUNT { break }
+        let name = path[1..path.len()]
+        tables.push(name.clone())
+        tables.push("leaves_files_$name")
+        if tracks_records(name) { tables.push("leaves_live_$name") }
+        index += 1
+    }
+    for table in tables {
+        let _ = sql.scalar<i64>("SELECT count(*) FROM \"$table\" WHERE false", [])?
+    }
+}
+
+priv fn replica_get(mut req: http.Request, auth: str, entries: Vec<Endpoint>) -> bool {
+    if req.method() != .Get || req.match_status != 200 { return false }
+    // Local cookie verification must always use the primary. A gateway has
+    // already checked its session before forwarding a request.
+    if !auth.is_empty() {
+        if !auth.starts_with("Gateway ") || req.header("Authorization") != .Some(auth.clone()) { return false }
+        let role = req.header("X-Leaves-Role") ?? ""
+        if role != "editor" && role != "reader" { return false }
+    }
+    if req.route_id >= HOST_BASE {
+        let authority = if auth.is_empty() { req.header("Host") } else { req.header("X-Leaves-Host") }
+        if !select_host(mut req, route_hostname(authority ?? ""), entries) { return false }
+    }
+    for item in entries {
+        if item.id == req.route_id && item.method == .Get && item.path == req.pattern { return item.replica }
+    }
+    false
+}
+
+priv layer DatabaseWorker(connections: ConnectionPool, auth: str, dev: str, replicas: bool): http.WorkerHandler needs { Pq, std.sys.Random } {
     let entries: Vec<Endpoint> = endpoints()
 
     fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         if Pq.checkout(connections) is .Some(db) {
             defer Pq.release(connections, db)
+            if replicas && replica_get(mut req, auth, entries) {
+                let source: i32 = 0
+                let selected = Pq.read(connections, db, false, mut source) ?? return http.Outcome.Reply(http.Response.status_json(503))
+                let result = provide { NativePg(selected) } { respond(mut req, auth, dev, entries) }
+                if auth.starts_with("Gateway ") && req.header("X-Leaves-Measure") == .Some("1") {
+                    let role = match source { 0 => "replica", 1 => "lag", _ => "unavailable" }
+                    return http.Outcome.Reply(result.with_header("X-Leaves-Read-Source", role))
+                }
+                return http.Outcome.Reply(move result)
+            }
             provide { NativePg(db) } {
                 return http.Outcome.Reply(respond(mut req, auth, dev, entries))
             }

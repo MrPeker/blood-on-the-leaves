@@ -353,8 +353,8 @@ Path("app/controllers/review.blood").write_text(
 )
 routes = f"""
         Endpoint {{ method: .Post, path: "/imports/{parent}", id: CUSTOM_BASE + 1 }},
-        Endpoint {{ method: .Get, path: "/review", id: CUSTOM_BASE + 2, rule: HostRule {{ host: "localhost" }} }},
-        Endpoint {{ method: .Get, path: "/review", id: CUSTOM_BASE + 3, rule: HostRule {{ host: "desk.localhost" }} }},"""
+        Endpoint {{ method: .Get, path: "/review", id: CUSTOM_BASE + 2, replica: true, rule: HostRule {{ host: "localhost" }} }},
+        Endpoint {{ method: .Get, path: "/review", id: CUSTOM_BASE + 3, replica: true, rule: HostRule {{ host: "desk.localhost" }} }},"""
 handlers = """    if req.route_id == CUSTOM_BASE + 1 { return import_rows(req)? }
     if req.route_id == CUSTOM_BASE + 2 { return review_index(req, false)? }
     if req.route_id == CUSTOM_BASE + 3 { return review_index(req, true)? }

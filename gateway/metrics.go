@@ -40,7 +40,10 @@ type gatewayMetrics struct {
 	requests  map[requestClass]uint64
 	durations map[string]histogram
 	actions   map[int]uint64
+	reads     [len(readSources)]uint64
 }
+
+var readSources = [...]string{"replica", "lag", "unavailable"}
 
 func newMetrics() *gatewayMetrics {
 	return &gatewayMetrics{requests: make(map[requestClass]uint64), durations: make(map[string]histogram), actions: make(map[int]uint64)}
@@ -59,6 +62,11 @@ func (m *gatewayMetrics) record(e requestEvent) {
 		e.Route = "other"
 	}
 	m.requests[requestClass{e.Method, e.Route, e.Status}]++
+	for i, source := range readSources {
+		if e.ReadSource == source {
+			m.reads[i]++
+		}
+	}
 	h := m.durations[e.Route]
 	h.count++
 	h.sum += e.Duration
@@ -79,6 +87,7 @@ func (m *gatewayMetrics) action(status int) {
 func (m *gatewayMetrics) render(queues map[string]*int64) string {
 	m.mu.Lock()
 	counts, durations, actions := maps.Clone(m.requests), maps.Clone(m.durations), maps.Clone(m.actions)
+	reads := m.reads
 	m.mu.Unlock()
 	var b strings.Builder
 	gauge := func(name string, value int64) {
@@ -92,6 +101,10 @@ func (m *gatewayMetrics) render(queues map[string]*int64) string {
 	counter("http_aborted", m.aborted.Load())
 	counter("http_response_bytes", uint64(m.bytes.Load()))
 	counter("proxy_errors", m.failures.Load())
+	fmt.Fprintln(&b, "# TYPE leaves_database_reads_total counter")
+	for i, source := range readSources {
+		fmt.Fprintf(&b, "leaves_database_reads_total{source=%q} %d\n", source, reads[i])
+	}
 	fmt.Fprintln(&b, "# TYPE leaves_http_requests_total counter")
 	for k, n := range counts {
 		fmt.Fprintf(&b, "leaves_http_requests_total{method=%q,route=%q,status=\"%d\"} %d\n", k.method, k.route, k.status, n)

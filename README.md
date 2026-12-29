@@ -2,7 +2,7 @@
 
 Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite by default. You can generate a PostgreSQL application for development and testing.
 
-[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.36.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.36.0/leaves-0.36.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
+[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.37.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.37.0/leaves-0.37.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
 
 ## Run a blog
 
@@ -313,9 +313,24 @@ Generate a separate project with `leaves new ../blog-native --database=libpq`. I
 
 Follow the [connection instructions](https://leaves.mrpeker.com/docs#postgresql). In production, set `PGSSLMODE=verify-full` and supply a trusted root certificate and a private password file. Set the PostgreSQL environment separately for each app. Leave `LEAVES_DATABASE_URL` unset.
 
-The web server runs up to four requests at a time by default. Set `LEAVES_DB_POOL` to change the limit. Use 1 through 32 within the Blood worker limit. Each request holds one connection through its transaction callbacks. The server clears session state before reuse. A full pool returns HTTP 503. Reserve one more database connection per job process.
+The web server runs up to four requests at a time by default. Set `LEAVES_DB_POOL` to change the limit. Use 1 through 32 within the Blood worker limit. Each request holds a pool slot through its transaction callbacks. The server clears session state before reuse. A full pool returns HTTP 503. Reserve one more database connection per job process.
 
 The adapter does not replay failed queries. Check the database before retrying a write after a lost connection. Test your workload before deployment. Blood remains pre-alpha.
+
+## Route reads to a PostgreSQL standby
+
+Use a libpq build with one primary and a physical hot standby. Give a separate login read access to the model, attachment and live tables. Follow [Read replicas](https://leaves.mrpeker.com/docs#replicas) for the grants, certificate and password file.
+
+```sh
+export LEAVES_REPLICA_HOST=reader.example.org
+export LEAVES_REPLICA_PORT=5432
+export LEAVES_REPLICA_USER=ledger_reader
+leaves db:replica:check
+```
+
+Each eligible GET checks the flushed log position on the primary. If the standby is behind or unavailable at runtime, the primary serves the read. Each handler runs once. Writes, session checks and background work stay on the primary. The primary must remain available.
+
+Keep page and resource GET handlers read-only. Custom handlers use the primary unless you set `replica: true` on a GET endpoint. Each worker can open one connection to each server. Use `leaves_database_reads_total` to measure how often the primary handles these reads.
 
 ## Try the example projects
 
@@ -379,6 +394,7 @@ Run `leaves assets:precompile` to export the files and inspect `public/assets/.m
 - Run `make test-reload` to test the development server, failed builds, startup recovery and shutdown.
 - Run `make test-postgres` with PostgreSQL 15 tools on PATH as a non-root user. It starts a temporary cluster on loopback and runs the HTTP suite and both examples.
 - Run `make test-examples` to generate, build and test both applications over HTTP.
+- Run `make test-replica` with PostgreSQL 15 and `pg_basebackup`. It checks replica routing, replay delays, outages and recovery in both HTTPS examples.
 - Run `make test-libpq` with the PostgreSQL development files, OpenSSL 3 and the gateway build tools. It checks TLS, concurrent requests, overload, session cleanup, both examples, the production launcher and a database restore.
 - `make dist` rebuilds the downloadable source archive from the project. No local databases, executables or credentials are packaged.
 - Run `leaves test` and `leaves build` inside a generated application. The executable is named `app-server`.
@@ -500,7 +516,9 @@ Leaves and the two examples use the [MIT + No Capture License, version 1.1](LICE
 
 ## Upgrading
 
-Install 0.36 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
+Install 0.37 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
+
+Version 0.37 adds optional replica reads for libpq. Update the server, native adapter, routing, launcher and gateway together. Both examples keep the 0.36 schema. Run `leaves db:replica:check` before enabling a standby.
 
 Version 0.36 adds host rules. Update the router, route helpers, generated tests, server and gateway together. Both examples keep the 0.35 schema.
 
@@ -526,9 +544,9 @@ The design draws on the [Rails guides](https://guides.rubyonrails.org/). Leaves 
 
 | Area | Available now | Remaining work |
 | --- | --- | --- |
-| Models | Typed CRUD, optimistic locking, filters, association preloading, read-only association chains, many-to-many links with extra fields and ID lists, optional links with deletion rules, polymorphic references with one or many children, one-to-one and collection writes, optional child replacement, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination and constraints | Adding parent types without a schema change, routing across databases and replicas |
+| Models | Typed CRUD, optimistic locking, filters, association preloading, read-only association chains, many-to-many links with extra fields and ID lists, optional links with deletion rules, polymorphic references with one or many children, one-to-one and collection writes, optional child replacement, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination and constraints | Adding parent types without a schema change, independent databases, sharding and multiple replicas |
 | Controllers and views | Singular, multi-level nested and shallow resource routes, host and subdomain rules, prefixes, action filters, named paths, polymorphic paths and URLs, standalone pages, HTML forms, JSON, PATCH, custom routes, local and shared HTTPS sessions, origin checks, one-time notices, English and Turkish pages, calendar dates, fixed-currency amounts, translation helpers and development page refresh | Mounted engines, time zones, variable decimal scales and code reload within a running process |
-| Operations | SQLite and PostgreSQL migrations, pooled PostgreSQL connections with verified TLS, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery, a service launcher, JSON access logs, health checks and local Prometheus metrics | Multi-node orchestration, distributed tracing, alerts and disaster recovery drills at scale |
+| Operations | SQLite and PostgreSQL migrations, pooled PostgreSQL connections with verified TLS and optional standby reads, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery, a service launcher, JSON access logs, health checks and local Prometheus metrics | Multi-node orchestration, distributed tracing, alerts and disaster recovery drills at scale |
 | Other Rails components | Shared layout, fingerprinted assets, automatic stylesheet updates, CSS and script references, binary attachments, inbound mailboxes, outgoing mail queue, sendmail adapter, cache, inline formatting, named and per-record WebSocket subscriptions, ordered JSON broadcasts, transactional channel actions and reader/editor roles | Provider-specific mail adapters, automatic replies, visual editor, durable event delivery and replay, account recovery, per-record permissions |
 
 This release is experimental. It has no independent security audit, load certification or high-availability guarantee. Only the tested compiler version is supported. The Blood project describes its runtime as pre-alpha. See the [upstream notes](https://github.com/anomalyco/blood/tree/v0.0.26) before using it.

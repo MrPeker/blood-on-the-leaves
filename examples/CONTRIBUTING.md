@@ -30,7 +30,7 @@ The [framework repository](https://github.com/MrPeker/blood-on-the-leaves/tree/m
 - To change how each example saves the recent record ID, edit the callback in `examples/build.sh`.
 - For generated models, controllers or views, change the framework template and add a regression test.
 
-Run `make test-examples` in the framework checkout. Use a new directory for each build. Include the related framework change in your pull request. Keep databases, backups and local credentials out of commits.
+Run `make test-examples` in the framework checkout. For PostgreSQL read routing, run `make test-replica` with PostgreSQL 15 and `pg_basebackup`. Use a new directory for each build. Include the related framework change in your pull request. Keep databases, backups and local credentials out of commits.
 
 ## Report a problem
 

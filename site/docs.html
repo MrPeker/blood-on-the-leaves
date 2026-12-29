@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.36.0/leaves-0.36.0.zip">Leaves 0.36.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.36.0.zip
-cd leaves-0.36.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.37.0/leaves-0.37.0.zip">Leaves 0.37.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.37.0.zip
+cd leaves-0.37.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -136,7 +136,7 @@ for post in posts {
       <h1>Optional references</h1>
       <p>An idea can exist before it belongs to a project. An optional reference stores a database NULL until you assign a project. A foreign key checks every assigned ID.</p>
       <h2>Create an unassigned idea</h2>
-      <p>Use Leaves 0.36 in a new directory. Generate the parent first. This example keeps the idea when a project is deleted.</p>
+      <p>Use Leaves 0.37 in a new directory. Generate the parent first. This example keeps the idea when a project is deleted.</p>
       <pre>leaves new planning
 cd planning
 leaves g scaffold Project name:string
@@ -312,7 +312,7 @@ assert first.len() == topics.len()</pre>
       <p>Use <code>posts_for_topic(id)</code> or <code>preload_posts_for_topic(rows)</code> for the reverse direction. Results use ascending target IDs. The map omits owners with no links.</p>
       <p>Call <code>app.resource_taggings.replace_topics_for_post(1, [1, 2])?</code> to set both links. Inside an existing transaction, use <code>replace_topics_for_post_in(mut tx, 1, [1, 2])?</code>. The writer preserves unchanged links. It runs model callbacks for created and deleted links.</p>
       <h2>Store a value on a link</h2>
-      <p>One topic can be the main subject of a post and a related subject of another post. Store that context on each tagging. Stop the server in the notes project. Back up the database. Run these commands with Leaves 0.36.</p>
+      <p>One topic can be the main subject of a post and a related subject of another post. Store that context on each tagging. Stop the server in the notes project. Back up the database. Run these commands with Leaves 0.37.</p>
       <pre>leaves g join_fields Tagging post:references topic:references context:string:default=Related
 leaves db:migrate
 leaves db:verify
@@ -386,7 +386,7 @@ leaves db:migrate</pre>
       <h1>Nested writes</h1>
       <p>Save a post and its comments in one transaction. If any change fails, the database rolls back the entire request.</p>
       <h2>Enable a collection</h2>
-      <p>Start in a new directory with Leaves 0.36. Generate the parent first. The child needs a reference to the parent.</p>
+      <p>Start in a new directory with Leaves 0.37. Generate the parent first. The child needs a reference to the parent.</p>
       <pre>leaves new notebook
 cd notebook
 leaves g scaffold Post title:string body:text
@@ -471,7 +471,7 @@ curl http://127.0.0.1:3200/projects/1/brief</pre>
       <h1>Optimistic locking</h1>
       <p>Two people open the same invoice. The first person saves a change. The second person still sees the old invoice. Optimistic locking checks the version at save time. It keeps the first change and gives the second person a chance to review it.</p>
       <h2>Try two edits</h2>
-      <p>Use Leaves 0.36 in a new directory. Put <code>--lock</code> last.</p>
+      <p>Use Leaves 0.37 in a new directory. Put <code>--lock</code> last.</p>
       <pre>leaves new billing
 cd billing
 leaves g scaffold Invoice number:integer --lock
@@ -583,6 +583,44 @@ leaves db:migrate:status</pre>
 SELECT 'Hello', 'First post'
 WHERE NOT EXISTS (SELECT 1 FROM posts WHERE title = 'Hello');</pre>
     </article>
+    <article id="replicas">
+      <h1>Read replicas</h1>
+      <p>A read replica is a second database server that applies changes from the primary. A native PostgreSQL app can send page and record queries to one replica. The primary handles all writes.</p>
+      <h2>Prepare the servers</h2>
+      <p>Start with the ledger in the <a href="#postgresql">PostgreSQL guide</a>. Use a physical <a href="https://www.postgresql.org/docs/15/hot-standby.html">hot standby</a> that follows the same primary. Leaves does not set up replication or promote a standby.</p>
+      <p>Keep <a href="https://www.postgresql.org/docs/15/runtime-config-wal.html#GUC-SYNCHRONOUS-COMMIT">synchronous_commit</a> enabled for all writers. Use the same database, schema, search path and row visibility on both servers. Keep the replica on the same replication timeline. A system identifier alone cannot detect a copy that has diverged.</p>
+      <p>Create a separate login with read access. Set its password through your database administration tool. Run the following SQL on the primary after migrating the ledger. Replace the role names and schema as necessary.</p>
+      <pre>GRANT CONNECT ON DATABASE ledger TO ledger_reader;
+GRANT USAGE ON SCHEMA public TO ledger_reader;
+GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_system()
+  TO ledger_app, ledger_reader;
+GRANT SELECT ON entries, leaves_files_entries,
+  leaves_cache, leaves_revision, leaves_streams
+  TO ledger_reader;</pre>
+      <p>For another app, grant access to each model table and its <code>leaves_files_</code> table. Include the <code>leaves_live_</code> tables for record channels. Check any other tables your pages use. Keep the reader account free of write permissions. Repeat the checks when you add a model.</p>
+      <h2>Check the connection</h2>
+      <p>Keep the primary settings in the <code>PG</code> variables. Add a second entry to the same password file for the standby host, port, database and reader. Use a certificate authority that verifies both servers. Leave <code>PGPASSWORD</code> unset.</p>
+      <pre>export LEAVES_REPLICA_HOST=reader.example.org
+export LEAVES_REPLICA_PORT=5432
+export LEAVES_REPLICA_USER=ledger_reader
+./app-server db:replica:check</pre>
+      <p>If you set <code>PGHOSTADDR</code>, also set <code>LEAVES_REPLICA_HOSTADDR</code> to the standby address before the check. Keep the host names for certificate verification. Production uses <code>verify-full</code> for both connections.</p>
+      <p>Run <code>leaves db:replica:check</code> from a source checkout or use the compiled command above. It checks the primary schema, cluster identity, standby mode, replay position and generated read tables. It returns a failure if the replica is behind. Check replication before you retry.</p>
+      <p>Start the <a href="#deployment">service</a> with the same settings. An unreachable or invalid standby stops startup. A connected standby can start behind. The primary handles reads until the standby catches up. Allow up to <code>LEAVES_DB_POOL</code> connections on each server per app process.</p>
+      <h2>Choose routes</h2>
+      <p>GET requests for generated resources, attachments and pages can use the replica. Keep those handlers read-only. Custom routes use the primary by default. Add <code>replica: true</code> to a read-only GET entry in <code>config/custom.blood</code>. Both examples use it for <code>/review</code>.</p>
+      <p>Local Basic authentication keeps requests on the primary. Gateway sessions, sign-out, jobs, migrations, health checks, channel polling and actions also use the primary. A web request keeps one database for all its controller queries.</p>
+      <h2>Check where a read ran</h2>
+      <p>Each eligible request first queries the primary for the flushed <a href="https://www.postgresql.org/docs/15/functions-admin.html">write-ahead log position</a>. The replica must have applied changes through that point. Even an unrelated write can cause a read to use the primary.</p>
+      <p>Open <code>/read</code> in Journal or <code>/board</code> in Board. Save a change and reopen the page. Check <code>read_source</code> in the gateway log or use the <a href="#monitoring">local metrics</a>.</p>
+      <pre>curl -fsS http://127.0.0.1:9394/metrics | grep leaves_database_reads_total</pre>
+      <table><tr><th>Source</th><th>Database used</th></tr>
+      <tr><td>replica</td><td>The standby had applied the sampled position.</td></tr>
+      <tr><td>lag</td><td>The primary served the read because the standby was behind.</td></tr>
+      <tr><td>unavailable</td><td>The primary served the read because the standby check failed.</td></tr></table>
+      <p>These counts cover routing decisions, including requests that later fail. A primary check failure returns HTTP 503. A controller error does not run the request again on another database.</p>
+      <p>To disable replica routing, unset all four <code>LEAVES_REPLICA_</code> variables and restart. After a failover, verify the new replication pair and restart the service. SQLite and the development PostgreSQL adapter require the replica settings to be unset.</p>
+    </article>
     <article id="postgresql">
       <h1>PostgreSQL</h1>
       <p>Leaves supports two PostgreSQL adapters. Both use PostgreSQL migrations. SQLite remains the default. Choose the adapter when you create the app. Editing <code>config/database</code> alone cannot change the compiled adapter.</p>
@@ -613,11 +651,12 @@ export LEAVES_ENV=production
       <p>The adapter uses a five-second connection timeout, a five-second lock timeout and a 30-second statement timeout. It does not replay failed statements. Check the saved data before retrying a write after a connection failure.</p>
       <p>The adapter binds values separately from SQL. It supports the generated field types, null values and binary attachments. Custom <code>sql.Val.Ext</code> parameters are unsupported. Test your workload before deployment.</p>
       <h2>Limit concurrent requests</h2>
-      <p>The native web server uses up to four workers by default. Each request reserves one database connection until its callbacks finish. The server opens extra connections on demand. It clears session settings and temporary tables before reuse. It closes connections that still have an open transaction or fail the reset.</p>
+      <p>The native web server uses up to four workers by default. Each request reserves one pool slot until its callbacks finish. The server opens extra connections on demand. It clears session settings and temporary tables before reuse. It closes connections that still have an open transaction or fail the reset.</p>
       <pre>export LEAVES_DB_POOL=2
 python3 scripts/serve.py --worker-seconds 30</pre>
       <p>Set the <a href="#deployment">gateway variables</a> first. Use a whole number from 1 through 32 within the Blood worker limit. An invalid setting stops startup. The example reserves capacity for two web requests. Allow one more connection for the job process. Add the capacity of all servers when you size the database.</p>
       <p>When all workers are busy, another request can receive HTTP 503. Try a read again after the delay in <code>Retry-After</code> if present. Check saved records before repeating a write. Set the limit to 1 for code that requires serial request handling. SQLite and the development driver keep their existing request handling.</p>
+      <p>Use a <a href="#replicas">read replica</a> to serve pages and records from a PostgreSQL standby.</p>
       <h2>Use the Blood driver for development</h2>
       <p>Create an empty database and an account that can create tables, functions and triggers in its schema. Set <code>LEAVES_DATABASE_URL</code> through your local environment. Use a separate database for each app. The URL below assumes a local server and a user named <code>leaves</code>. If the server requires a password, supply a URL with percent-encoded credentials through your secret manager.</p>
       <pre>export LEAVES_DATABASE_URL='postgres://leaves@127.0.0.1:5432/blog?sslmode=disable'
@@ -931,7 +970,7 @@ leaves server</pre>
       <h1>Dates and currency</h1>
       <p>A visit has a calendar date and a cost. An expense has a date and an amount. Change your browser language to change the display. The saved date, amount and currency stay the same.</p>
       <h2>Save an expense</h2>
-      <p>Start in a new directory with Leaves 0.36. Generate an expense form with a US dollar amount.</p>
+      <p>Start in a new directory with Leaves 0.37. Generate an expense form with a US dollar amount.</p>
       <pre>leaves new ledger
 cd ledger
 leaves g scaffold Expense spent_on:date amount:money:USD description:string
@@ -1146,6 +1185,7 @@ X-Leaves-Envelope-To: tasks+1@inbox.example.invalid</pre>
     </article>
     <article id="examples">
       <h1>Example projects</h1>
+      <p>With the native database builds, open the feed or board and check which server handled the request. See <a href="#replicas">Read replicas</a>.</p>
       <p>Compare the <a href="#hosts">review hosts</a>. Open <a href="http://localhost:3100/review">comments</a> or <a href="http://localhost:3200/review">tasks</a>. Change the host to <code>desk.localhost</code> to edit the same records.</p>
       <p>Open the same visit or expense in two tabs to try <a href="#locking">optimistic locking</a>. When you update an existing item in JSON, include its <code>lock_version</code>.</p>
       <p>Use <strong>Log a visit</strong> on a post or <strong>Add expense</strong> on a project. See <a href="#formats">Dates and currency</a> for form and JSON examples.</p>
@@ -1260,6 +1300,7 @@ curl -fsS http://127.0.0.1:9394/metrics</pre>
       <tr><td>leaves_http_in_flight</td><td>Current requests. Upgraded sockets have a separate count.</td></tr>
       <tr><td>leaves_http_response_bytes_total</td><td>Response body bytes written through the HTTP handler.</td></tr>
       <tr><td>leaves_http_aborted_total</td><td>Requests that ended with a write error or an interrupted handler.</td></tr>
+      <tr><td>leaves_database_reads_total</td><td>Eligible GET requests by <a href="#replicas">read source</a>. The log field is <code>read_source</code>.</td></tr>
       <tr><td>leaves_proxy_errors_total</td><td>Failures in the gateway proxy.</td></tr>
       <tr><td>leaves_websocket_connections</td><td>Open WebSocket connections.</td></tr>
       <tr><td>leaves_channel_actions_total</td><td>Channel action results by status.</td></tr>
@@ -1439,6 +1480,7 @@ leaves build</pre>
       <tr><td>LEAVES_DATABASE</td><td>Override the database path. The default is development.sqlite3 in the working directory.</td></tr>
       <tr><td>LEAVES_DATABASE_URL</td><td>Connection URL for the <a href="#postgresql">Blood PostgreSQL driver</a>. Change it when switching between development and test databases.</td></tr>
       <tr><td>LEAVES_DB_POOL</td><td>Maximum simultaneous requests per native PostgreSQL web server. The default is 4 or the Blood worker limit, whichever is lower. See <a href="#postgresql">PostgreSQL</a>.</td></tr>
+      <tr><td>LEAVES_REPLICA_HOST, LEAVES_REPLICA_PORT, LEAVES_REPLICA_USER</td><td>Optional <a href="#replicas">read replica</a> for libpq. Set LEAVES_REPLICA_HOSTADDR if PGHOSTADDR is set.</td></tr>
       <tr><td>PGHOST, PGUSER, PGDATABASE, PGSSLMODE</td><td>Use the <a href="#postgresql">native client settings</a> for libpq apps. Production also requires PGSSLROOTCERT and PGPASSFILE.</td></tr>
       <tr><td>LEAVES_ACCESS_LOG</td><td>Set to <code>json</code> for gateway request logs. Off by default.</td></tr>
       <tr><td>LEAVES_MONITOR_PORT</td><td>Port for local <a href="#monitoring">health checks and metrics</a>. Off by default.</td></tr>
@@ -1446,6 +1488,7 @@ leaves build</pre>
       <p>Use <code>leaves about</code> to verify the environment. The local HTTP server has no TLS. Use disposable credentials only.</p>
       <h2>Test the framework</h2>
       <p>Run <code>make test</code> in the Leaves source directory. The Python integration test compiles a temporary project and runs it on a local port. Run <code>make test-postgres</code> as a non-root user with PostgreSQL 15 tools on PATH. It creates a temporary server with three databases and checks the blog and both examples.</p>
+      <p>Use <code>make test-replica</code> with <code>pg_basebackup</code> to check both examples with a temporary standby.</p>
       <p>For the native adapter, run <code>make test-libpq</code>. Install libpq, the client headers, OpenSSL 3 and the gateway build tools first. The test uses a temporary certificate. It checks concurrent requests, shared sessions across gateway processes, session cleanup, overload, startup failure and a restore to an empty database.</p>
     </article>
     <article id="api">
@@ -1502,10 +1545,11 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.37.0</h2>
+      <p>Send eligible GET requests to a PostgreSQL <a href="#replicas">read replica</a>. Check the read source in gateway metrics. Update the server, libpq adapter, router, launcher and gateway together. Neither example needs a migration from 0.36.</p>
       <h2>0.36.0</h2>
       <p>Apply <a href="#hosts">host constraints</a> to resource and custom routes. Journal and Board now share a review path across two local hosts. Update the app router, route helpers, server and HTTPS gateway together. Neither example needs a schema change.</p>
       <h2>0.35.0</h2>
-      <p>Use <a href="#hosts">host constraints</a> to select routes by host name or subdomain.</p>
       <p>Use <a href="#nested-routes">nested routes</a> with several parents. Journal keeps the post and comment in label URLs. Board keeps the project and task in note URLs. Upgrade the routing, controller and model templates together. Both examples retain the 0.34 schema.</p>
       <h2>0.34.0</h2>
       <p>Use <a href="#chains">association chains</a> to read, count and preload records through several models. Journal shows comments by topic. Board shows project tasks by member. Both examples use the existing 0.33 schema.</p>

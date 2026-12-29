@@ -1,6 +1,6 @@
 namespace leaves
 
-priv const USAGE: str = r#"Blood on the Leaves 0.36.0
+priv const USAGE: str = r#"Blood on the Leaves 0.37.0
   leaves new DIRECTORY [--database=postgresql|libpq]
   leaves generate scaffold Post title:string body:text published:boolean
   leaves generate scaffold Invoice amount:money:USD --lock
@@ -41,6 +41,7 @@ priv const USAGE: str = r#"Blood on the Leaves 0.36.0
   leaves mail:queue TO SUBJECT BODY | mail:export | mail:deliver | cache:clear
   leaves cache:write KEY VALUE SECONDS | cache:read KEY | cache:delete KEY
   leaves dbconsole | assets:precompile | assets:clean | assets:clobber
+  leaves db:replica:check (libpq)
   leaves db:verify | db:migrate | db:rollback | db:migrate:status | db:seed | db:schema:dump
 Types: string, text, rich_text, integer, boolean, float, date, money:USD, references, polymorphic:Post,Comment.
 Money units: USD, EUR, GBP, TRY. Use integer minor units in JSON.
@@ -65,6 +66,7 @@ priv fn create(dir: str, adapter: str) needs { std.sys.Fs, std.sys.Stdio } fails
         .replace("@pg_dep", if pg { "        Dep { name: \"pg\", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }\n        Dep { name: \"sql.pg\", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }\n" } else { "" })
     std.sys.write_text("$dir/package.blood", manifest)?
     let server = SERVER
+        .replace("@replica_guard", if native { "" } else { REPLICA_GUARD })
         .replace("@adapter", if native { LIBPQ } else if pg { POSTGRES } else { SQLITE })
         .replace("@pg_tools", PG_TOOLS)
         .replace("@register", if native { "b.add_with_plan(method, path, id, .Worker {})?" } else { "b.add(method, path, id)?" })
@@ -155,7 +157,7 @@ priv fn execute(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
     }
     let action = args[0]
     if action == "--version" || action == "-v" {
-        std.sys.Stdio.write_out("Leaves 0.36.0\n")?
+        std.sys.Stdio.write_out("Leaves 0.37.0\n")?
         return 0
     }
     if action == "new" && (args.len() == 2 || args.len() == 3) {
@@ -232,7 +234,7 @@ priv fn execute(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
         "broadcast" => if targeted { ["run", "--", action.clone(), args[1].clone(), args[2].clone()] } else { ["run", "--", action.clone(), args[1].clone()] },
         "mailbox:retry" | "mailbox:source" | "sessions:revoke" | "jobs:cancel" | "cache:read" | "cache:delete" => ["run", "--", action.clone(), args[1].clone()],
         "jobs:every" | "cache:write" | "mail:queue" | "jobs:schedule" => ["run", "--", action.clone(), args[1].clone(), args[2].clone(), args[3].clone()],
-        "mailbox:work" | "mailbox:status" | "mailbox:purge" | "sessions:clear" | "dbconsole" | "mail:deliver" | "mail:export" | "cache:clear" | "jobs:retry" | "jobs:work" | "jobs:status" | "routes" | "about" | "db:verify" | "db:migrate" | "db:migrate:status" | "db:rollback" | "db:seed" | "db:schema:dump" =>
+        "mailbox:work" | "mailbox:status" | "mailbox:purge" | "sessions:clear" | "dbconsole" | "mail:deliver" | "mail:export" | "cache:clear" | "jobs:retry" | "jobs:work" | "jobs:status" | "routes" | "about" | "db:replica:check" | "db:verify" | "db:migrate" | "db:migrate:status" | "db:rollback" | "db:seed" | "db:schema:dump" =>
             ["run", "--", action.clone()],
         _ => {
             std.sys.Stdio.eprintln(USAGE)

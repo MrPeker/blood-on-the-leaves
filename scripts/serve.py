@@ -108,7 +108,13 @@ def main():
             k: v
             for k, v in os.environ.items()
             if not k.startswith(
-                ("PG", "LEAVES_DATABASE", "LEAVES_DB_POOL", "LEAVES_READY_DIR")
+                (
+                    "PG",
+                    "LEAVES_DATABASE",
+                    "LEAVES_DB_POOL",
+                    "LEAVES_REPLICA_",
+                    "LEAVES_READY_DIR",
+                )
             )
         }
         children.append(subprocess.Popen([args.gateway], env=gateway_env))

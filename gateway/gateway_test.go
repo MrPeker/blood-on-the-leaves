@@ -143,6 +143,7 @@ func TestBoard(t *testing.T) {
 		req.Header.Set("X-Request-Id", "untrusted")
 		req.Header.Set("X-Leaves-Measure", "1")
 		req.Header.Set("X-Leaves-Route", "/forged")
+		req.Header.Set("X-Leaves-Read-Source", "replica")
 		req.Header.Set("X-Leaves-Host", "desk.localhost")
 		req.Header.Set("X-Forwarded-Host", "desk.localhost")
 		if path == "/_leaves/metrics" {
@@ -169,7 +170,7 @@ func TestBoard(t *testing.T) {
 		if res.Header.Get("Cache-Control") != "private, no-store" {
 			t.Fatal("cache policy missing")
 		}
-		if id := res.Header.Get("X-Request-Id"); id == "" || id == "untrusted" || res.Header.Get("X-Leaves-Route") != "" {
+		if id := res.Header.Get("X-Request-Id"); id == "" || id == "untrusted" || res.Header.Get("X-Leaves-Route") != "" || res.Header.Get("X-Leaves-Read-Source") != "" {
 			t.Fatal("unexpected request ID or internal response header")
 		}
 		if path == "/session" && status == 303 {
@@ -255,6 +256,7 @@ func TestBoard(t *testing.T) {
 	}
 	report := scrape()
 	for _, field := range []string{
+		"leaves_database_reads_total{source=\"replica\"} 0\n",
 		"leaves_queue_scrape_success 1\n", "leaves_jobs{state=\"ready\"} 1\n",
 		"leaves_channel_actions_total{status=\"403\"} 1\n",
 		"leaves_http_request_duration_seconds_bucket{route=\"/projects/{id}/tasks\",le=\"+Inf\"}",

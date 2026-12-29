@@ -351,6 +351,7 @@ pub fn Links.back(links: Links) -> str {
 
 priv struct Endpoint {
     rule: HostRule = HostRule {},
+    replica: bool = false,
     method: http.Method,
     path: str,
     id: u32,
@@ -400,7 +401,7 @@ priv fn endpoints() -> Vec<Endpoint> {
         let depth = route.ancestors.len()
         let base = route.collection(capture(depth))
         if slot >= RESOURCE_COUNT && slot.to_u64() < count {
-            entries.push(Endpoint { method: .Get, path: base.clone(), id: start })
+            entries.push(Endpoint { method: .Get, path: base.clone(), id: start, replica: true })
             slot += 1
             continue
         }
@@ -432,8 +433,9 @@ priv fn endpoints() -> Vec<Endpoint> {
                 entries.push(Endpoint { method: .Delete, path: "$path/attachment", id: file_id+2 })
             }
         }
-        if route.rule.restricted() {
-            for i in first..entries.len() { entries[i].rule = route.rule.clone() }
+        for i in first..entries.len() {
+            if route.rule.restricted() { entries[i].rule = route.rule.clone() }
+            if entries[i].method == .Get { entries[i].replica = true }
         }
         slot += 1
     }

@@ -1,6 +1,6 @@
 # Project board
 
-An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.36 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
+An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.37 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
 Run these commands from this directory. Seed a new database once.
 
@@ -336,6 +336,12 @@ Install the PostgreSQL client headers and library. Configure the [libpq connecti
 
 The native server handles up to four requests at a time by default. Set `LEAVES_DB_POOL=2` before startup to limit it to two. The server returns HTTP 503 when all workers are busy. Reserve a separate connection for each job process.
 
+### Read from a standby
+
+Use this option with the native build above. The default checkout uses SQLite. Follow [Read replicas](https://leaves.mrpeker.com/docs#replicas) to set up the reader. Include `leaves_live_tasks` in its read permissions.
+
+Run `leaves db:replica:check`. Start the HTTPS service with monitoring enabled. Sign in and open `/board` and `/review`. Edit a project and reload the page. Check `leaves_database_reads_total` on the local metrics port. The primary handles writes and reads that cannot use the standby.
+
 ## Import projects and tasks
 
 Run this command on a new local database. Each array item starts a [savepoint](https://leaves.mrpeker.com/docs#callbacks). A savepoint lets the server undo one group of writes and continue with the next group.
@@ -380,7 +386,7 @@ The first notice appears on the board. The second appears only on the page for t
 
 A notice appears as plain text. It does not reload the page. New subscribers receive future messages only. The database retains up to 256 messages across all channels. Keep sensitive data out of messages and shell arguments. See [live updates](https://leaves.mrpeker.com/docs#access).
 
-Back up the database. Update the application and gateway together to 0.36. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
+Back up the database. Update the application and gateway together to 0.37. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
 
 Open `/board` over HTTPS. Run `./app-server broadcast BoardChannel` in the same database environment to refresh connected pages. Run `./app-server broadcast ReviewChannel` to notify subscribers to the editor-only channel. The board does not subscribe to that channel.
 
