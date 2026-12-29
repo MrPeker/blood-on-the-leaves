@@ -1,0 +1,67 @@
+namespace app
+
+priv fn post(title: str, views: i64) -> resource_posts.Input {
+    resource_posts.Input { title: title.clone(), views, published: false }
+}
+
+priv fn test_savepoints(route: u32) needs { sql.Db } fails { sql.Error } {
+    cache_write("keep", "original", 3600)?
+    cache_write("drop", "original", 3600)?
+    transaction(|mut outer: Transaction| -> () {
+        let parent = resource_posts.create_in(mut outer, post("Outer", 20))?
+        if route == CUSTOM_BASE + 5 {
+            // A failed rollback callback must cancel the parent even when caught.
+            let _ = (try savepoint(mut outer, |mut child: Transaction| -> () {
+                let _ = resource_posts.create_in(mut child, post("Callback", 27))?
+                child.cancel()
+            })).ok()
+            return
+        }
+
+        // The database has already updated the row when the callback rejects 13.
+        let rejected = savepoint(mut outer, |mut child: Transaction| -> bool {
+            child.expire("keep")
+            let _ = resource_posts.patch_in(mut child, parent.id, resource_posts.Patch { views: .Set(13) })?
+            false
+        }) catch {
+            sql.Error.Constraint => true,
+            _ => ?,
+        }
+        if !rejected { fail sql.Error.Internal }
+        // A failed write still cancels the child when its error is caught.
+        let cancelled = savepoint(mut outer, |mut child: Transaction| -> bool {
+            let _ = resource_posts.patch_in(mut child, parent.id, resource_posts.Patch { views: .Set(25) })?
+            let _ = (try resource_posts.destroy_in(mut child, 999999)).ok()
+            false
+        }) catch {
+            sql.Error.Transaction => true,
+            _ => ?,
+        }
+        if !cancelled { fail sql.Error.Internal }
+        let row = provide { sql.InTx(outer.id()) } { resource_posts.find(parent.id)? }
+        if row.views != 20 { fail sql.Error.Internal }
+
+        let other = savepoint(mut outer, |mut child: Transaction| -> i64 {
+            let _ = resource_posts.patch_in(mut child, parent.id, resource_posts.Patch { views: .Set(21) })?
+            let created = resource_posts.create_in(mut child, post("Released", 22))?
+            savepoint(mut child, |mut inner: Transaction| -> () {
+                let _ = resource_posts.patch_in(mut inner, created.id, resource_posts.Patch { views: .Set(23) })?
+                inner.expire("drop")
+            })?
+            let undone = savepoint(mut child, |mut inner: Transaction| -> bool {
+                resource_posts.destroy_in(mut inner, created.id)?
+                inner.cancel()
+                false
+            }) catch {
+                sql.Error.Transaction => true,
+                _ => ?,
+            }
+            if !undone { fail sql.Error.Internal }
+            created.id
+        })?
+        provide { sql.InTx(outer.id()) } {
+            if resource_posts.find(other)?.views != 23 || cache_read("drop")?.is_none() { fail sql.Error.Internal }
+        }
+        if route == CUSTOM_BASE + 4 { outer.cancel() }
+    })?
+}

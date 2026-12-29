@@ -38,11 +38,27 @@ case "$1" in
     ;;
 esac
 # Keep a short-lived shortcut to a record only after its entire request commits.
-python3 - "$model" <<'PYTHON'
+python3 - "$model" "$root/examples/import.in" <<'PYTHON'
 from pathlib import Path
 import sys
 
 name = sys.argv[1]
+parent, fields = ("posts", '"title", "body"') if name == "comments" else ("projects", '"name"')
+template = Path(sys.argv[2]).read_text()
+controller = template.replace("@parent", parent).replace("@child", name).replace("@fields", fields)
+Path("app/controllers/imports.blood").write_text(controller)
+
+config = Path("config/custom.blood")
+custom = config.read_text()
+line = '        Endpoint { method: .Get, path: "/up", id: CUSTOM_BASE },'
+if custom.count(line) != 1 or custom.count("    fail .NotFound") != 1:
+    raise SystemExit("Expected the generated custom route table and handler")
+config.write_text(
+    custom.replace(line, line + '\n        Endpoint { method: .Post, path: "/imports/' + parent + '", id: CUSTOM_BASE + 1 },')
+    .replace("fails { sql.Error }", "fails { sql.Error, http.Answered }")
+    .replace("    fail .NotFound", "    if req.route_id == CUSTOM_BASE + 1 { return import_rows(req)? }\n    fail .NotFound")
+)
+
 path = Path(f"app/models/{name}.blood")
 source = path.read_text()
 signature = "pub fn on_change(phase: Phase, row: Record)"

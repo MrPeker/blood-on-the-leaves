@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.10.0/leaves-0.10.0.zip">Leaves 0.10.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.10.0.zip
-cd leaves-0.10.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.11.0/leaves-0.11.0.zip">Leaves 0.11.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.11.0.zip
+cd leaves-0.11.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -109,7 +109,7 @@ for post in posts {
       <h1>Nested writes</h1>
       <p>Save a post and its comments in one transaction. If any change fails, the database rolls back the entire request.</p>
       <h2>Enable a collection</h2>
-      <p>Start in a new directory with Leaves 0.10. Generate the parent first. The child needs a reference to the parent.</p>
+      <p>Start in a new directory with Leaves 0.11. Generate the parent first. The child needs a reference to the parent.</p>
       <pre>leaves new notebook
 cd notebook
 leaves g scaffold Post title:string body:text
@@ -184,7 +184,25 @@ if phase == .AfterDestroy {
     tx.expire("feed")
 })?</pre>
       <p>This group produces one create callback with the final body. The cache key expires only on commit. If a grouped write fails, catching its error still cancels the transaction. Call <code>tx.cancel()</code> to cancel it explicitly.</p>
-      <p>For direct queries in the group, use <code>provide { sql.InTx(tx.id()) } { … }</code>. Use the ordinary model methods only for independent writes. Keep each Leaves transaction at the top level. Nested SQL savepoints cannot defer these callbacks to a later commit.</p>
+      <p>For direct queries in the group, use <code>provide { sql.InTx(tx.id()) } { … }</code>. Use the ordinary model methods only for independent writes. Start one outer <code>app.transaction</code>. Pass its handle to the nested work.</p>
+      <h2>Roll back one group with a savepoint</h2>
+      <p>A savepoint marks a place inside a transaction. Roll back to that point to undo the latest group of writes. Earlier changes remain in the transaction. Use <code>app.savepoint</code> when one failure should leave other groups intact.</p>
+      <p>Generate a Post scaffold with <code>title:string:unique body:text</code>. Run this code in a POST handler on an empty database. The duplicate title cancels the second insert. The response contains the first post.</p>
+      <pre>let saved = app.transaction(|mut tx: app.Transaction| -&gt; app.resource_posts.Record {
+    let first = app.resource_posts.create_in(mut tx,
+        app.resource_posts.Input { title: "Dawn", body: "Mist" })?
+    app.savepoint(mut tx, |mut part: app.Transaction| -&gt; app.resource_posts.Record {
+        app.resource_posts.create_in(mut part,
+            app.resource_posts.Input { title: "Dawn", body: "Sun" })?
+    }) catch {
+        sql.Error.UniqueViolation =&gt; first,
+        _ =&gt; ?,
+    }
+})?
+return http.Response.json(200, saved)</pre>
+      <p>Pass the child handle to all model writes in the block. Pass that same handle to another <code>app.savepoint</code> to nest groups. Call <code>part.cancel()</code> to reject the group with <code>sql.Error.Transaction</code>. Handle an expected error outside the block. An error that reaches the outer transaction cancels the whole batch.</p>
+      <p>On success the parent receives the pending callbacks and cache keys. The outer commit triggers one callback per record. If the parent rolls back instead, the released records receive rollback callbacks.</p>
+      <p>On failure only the current group rolls back. Its rollback callbacks run in the parent transaction. Database changes from those callbacks also roll back if the parent fails. A failed savepoint cleanup or rollback callback prevents the parent from committing. See the <a href="#examples">batch imports</a> for working examples.</p>
       <h2>Recover from a callback error</h2>
       <p>An outcome callback error stops the remaining callbacks. An error after commit returns HTTP 500. The write remains saved. Read the record before you retry. A rollback callback error preserves the original failure.</p>
       <p>Outcome callbacks run in the application process. A process failure can interrupt delivery. Queue required work in the write transaction. Direct SQL, seed scripts and SQL jobs bypass model callbacks.</p>
@@ -332,13 +350,13 @@ leaves server</pre>
       <p>Edit <code>app/controllers/about_page.blood</code> to change <code>/about</code>. The layout accepts trusted HTML. Use <code>html.escape_text</code> for dynamic text and <code>html.escape_attr</code> for attribute values.</p>
       <p>See <a href="#routing">Resource routes</a> for generated parent paths and action filters.</p>
       <h2>Custom routes</h2>
-      <p>Edit <code>config/custom.blood</code>. The generator preserves this file. Follow the database health check at <code>/up</code>. Add a route in <code>custom_routes</code>. Give each method a distinct ID. Use <code>add_route</code> so the native server can run the handler on a worker.</p>
-      <pre>add_route(mut b, .Get, "/post-count", CUSTOM_BASE + 1)?</pre>
+      <p>Edit <code>config/custom.blood</code>. The generator preserves this file. Follow the database health check at <code>/up</code>. Add a route in <code>custom_routes</code>. Give each method a distinct ID. Add the following entry to the list. The server and <code>leaves routes</code> read the same list.</p>
+      <pre>Endpoint { method: .Get, path: "/post-count", id: CUSTOM_BASE + 1 },</pre>
       <p>Before the final failure in <code>custom_action</code>, add the handler. Restart the server. Request <code>/post-count</code> to read the current count.</p>
       <pre>if req.route_id == CUSTOM_BASE + 1 {
     return http.Response.json(200, resource_posts.count()?)
 }</pre>
-      <p>The route list prints the built-in paths. Add custom paths to <code>list_routes</code> if you need them in that output.</p>
+      <p>Run <code>leaves routes</code> and check for <code>GET /post-count</code>.</p>
       <h2>Submit a form</h2>
       <p>Forms send URL-encoded POST requests. The server checks the origin against the host. Record forms use <code>_method=patch</code> to save all editable fields or <code>_method=delete</code> to delete. Success redirects to the record or list. Invalid forms retain submitted values.</p>
     </article>
@@ -421,6 +439,17 @@ cd leaves-board
 leaves db:seed
 leaves server -p 3200</pre>
       <p>Open <a href="http://127.0.0.1:3200/board">the board</a>. Select New project and use Add task for each new task. Save them together. Select Open recent task to view a task saved in the last hour. Select an existing task to change its status. The project URL identifies which tasks you can edit there. Try the read-only <a href="http://127.0.0.1:3200/api/v1/tasks">task list</a>. The README shows how to close a project with a queued job.</p>
+      <h2>Import several records</h2>
+      <p>Each example accepts a JSON array of new records. Each item has its own <a href="#callbacks">savepoint</a>. The first command imports a post with a comment. The second imports a project and rejects a second project with the same name.</p>
+      <pre>curl http://127.0.0.1:3100/imports/posts \
+  -H 'Content-Type: application/json' \
+  -d '[{"title":"Dawn","body":"Fog","comments_attributes":[{"author":"Ana","body":"Two birds"}]}]'
+
+curl http://127.0.0.1:3200/imports/projects \
+  -H 'Content-Type: application/json' \
+  -d '[{"name":"Archive","tasks_attributes":[{"title":"Pack","done":false}]},{"name":"Archive"}]'</pre>
+      <p>Send 1 to 100 parents and up to 100 children in total. Omit record IDs and <code>_destroy</code>. An empty array or an oversized batch returns HTTP 422 before any writes. Use the editor role with the HTTPS gateway.</p>
+      <p>After commit the server returns HTTP 200. Check each result in request order. Status 201 includes the new parent ID. Status 409 indicates a duplicate. Status 422 indicates invalid input. An invalid child cancels all writes for that parent. Check saved records before retrying after a connection or callback error.</p>
       <p>To rebuild both projects from the <a href="https://github.com/MrPeker/blood-on-the-leaves">framework source</a>, see <code>examples/build.sh</code>.</p>
     </article>
     <article id="deployment">
@@ -562,6 +591,9 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.11.0</h2>
+      <p>Use <a href="#callbacks">nested savepoints</a> to isolate part of a transaction. The <a href="#examples">journal and board</a> use them to import groups of new records. Custom routes now appear in <code>leaves routes</code>.</p>
+      <p>Generate a new app to get the transaction and route changes. Move the entries in <code>config/custom.blood</code> to the <a href="#controllers">endpoint list</a>. Keep the existing handler IDs. Preserve your migrations and test the upgrade on a database copy. These changes require no new tables.</p>
       <h2>0.10.0</h2>
       <p>New <a href="#postgresql">native PostgreSQL</a> apps run concurrent requests with a bounded connection pool. The <a href="#deployment">launcher</a> waits until the application has bound its port.</p>
       <p>Generate a new application. Update the server and <code>scripts/serve.py</code> together. Keep your migration history. Move custom routes to <a href="#controllers"><code>add_route</code></a>. Check custom actions and callbacks for shared state before increasing the worker count. No database migration is required for the pool.</p>

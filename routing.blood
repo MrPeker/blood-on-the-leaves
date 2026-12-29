@@ -175,6 +175,7 @@ priv fn home_paths() -> Vec<str> {
 }
 
 priv fn describe(endpoint: Endpoint) -> str {
+    if endpoint.id >= CUSTOM_BASE { return endpoint.path.clone() }
     let slot = ((endpoint.id - 3)/ACTIONS).to_u64()
     let count = paths().len()
     if endpoint.id < FILE_BASE && slot >= count {
@@ -187,7 +188,7 @@ priv fn describe(endpoint: Endpoint) -> str {
 }
 
 priv fn endpoints() -> Vec<Endpoint> {
-    let entries: Vec<Endpoint> = []
+    let entries = custom_routes()
     let routes: Vec<Mount> = []
     for path in paths() { routes.push(standard(path[1..path.len()].clone())) }
     let count = routes.len()

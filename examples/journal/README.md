@@ -67,13 +67,30 @@ Install the PostgreSQL client headers and library. Configure the [libpq connecti
 
 The native server handles up to four requests at a time by default. Set `LEAVES_DB_POOL=2` before startup to limit it to two. The server returns HTTP 503 when all workers are busy. Reserve a separate connection for each job process.
 
+## Import posts and comments
+
+Run this command on a new local database. Each array item starts a [savepoint](https://leaves.mrpeker.com/docs#callbacks). A savepoint lets the server undo one group of writes and continue with the next group.
+
+```sh
+curl http://127.0.0.1:3000/imports/posts \
+  -H 'Content-Type: application/json' \
+  -d '[
+    {"title":"Dawn","body":"Fog","comments_attributes":[{"author":"Ana","body":"Two birds"}]},
+    {"title":"Rain","body":"Wet","comments_attributes":[{"author":"Ana","body":""}]}
+  ]'
+```
+
+The server returns HTTP 200 with one result per item in request order. The first item has status 201 and a new ID. The second has status 422. The blank child field cancels its parent and all children in that group. A duplicate unique value gives status 409.
+
+Send 1 to 100 parents and up to 100 children in total. Use new records only. Omit IDs and `_destroy`. If the database cannot finish the transaction, check the saved records before retrying. See `app/controllers/imports.blood` for the handler.
+
 ## HTTPS and live updates
 
 Use a SQLite or libpq build. The Blood PostgreSQL driver supports development and tests only.
 
 Write `**bold**` text or enclose inline code in backticks. The feed loads comments for the displayed posts in one query.
 
-The feed refreshes after committed record changes when served through the Leaves 0.10 gateway. Readers can view records. Editors can change all records. Run one gateway instance per application.
+The feed refreshes after committed record changes when served through the Leaves 0.11 gateway. Readers can view records. Editors can change all records. Run one gateway instance per application.
 
 Follow the [deployment guide](https://leaves.mrpeker.com/docs#deployment). Build the gateway from the framework repository. Build this app with `leaves build`. Use the matching `scripts/serve.py` to start the service. It waits for the app to bind its local port before starting the gateway. Use `scripts/database.py` for SQLite backups or `pg_dump` for PostgreSQL backups. Use the [recovery guide](https://leaves.mrpeker.com/docs#recovery) before upgrading.
 

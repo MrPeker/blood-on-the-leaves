@@ -8,6 +8,7 @@ The [framework repository](https://github.com/MrPeker/blood-on-the-leaves/tree/m
 
 - For the journal, edit `examples/journal/read.in`, the stylesheet, seed data or README.
 - For the board, edit `examples/board/board.in`, the stylesheet, seed data or README.
+- Edit `examples/import.in` for the batch import handler. Both examples use this template.
 - To change how each example saves the recent record ID, edit the callback in `examples/build.sh`.
 - For generated models, controllers or views, change the framework template and add a regression test.
 

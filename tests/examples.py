@@ -271,6 +271,61 @@ def nested_tasks(port):
     return project["id"]
 
 
+def check_import(app, options, parent, child, primary, values, detail, page_path):
+    url = f"/imports/{parent}"
+    routes = subprocess.check_output(
+        ["./app-server", "routes"], cwd=app, env={**ENV, **options}, text=True
+    ).splitlines()
+    assert routes.count(f"POST {url}") == 1
+    key = f"{child}_attributes"
+    first = {**values, primary: "Imported A", key: [detail]}
+    second = {**values, primary: "Imported B", key: [detail]}
+    failed = {**values, primary: "Incomplete", key: [detail, {}]}
+    with server(app, **options) as port:
+        start = request(port, "GET", f"/{parent}", 200)
+        children = request(port, "GET", f"/{child}", 200)
+        revision = request(port, "GET", "/_leaves/revision", 200)
+        request(port, "GET", url, 405)
+        request(port, "POST", url, 415, [first], "text/plain")
+        for bad in [[], {}, [first] * 101, [first, {**second, key: [detail] * 100}]]:
+            request(port, "POST", url, 422, bad)
+        invalid = [
+            None,
+            {},
+            {**first, "unknown": True},
+            {**first, key: [{"id": 1}]},
+            {**first, key: [{"_destroy": True}]},
+            failed,
+        ]
+        rejected = request(port, "POST", url, 200, invalid)
+        assert len(rejected) == len(invalid)
+        assert all(row["status"] == 422 and row.get("id") is None for row in rejected)
+        assert request(port, "GET", f"/{parent}", 200) == start
+        assert request(port, "GET", f"/{child}", 200) == children
+        assert request(port, "GET", "/_leaves/revision", 200) == revision
+        results = request(port, "POST", url, 200, [first, first, second, failed])
+        assert [row["status"] for row in results] == [201, 409, 201, 422], results
+        assert results[1].get("id") is None and results[3].get("id") is None
+        ids = [results[i]["id"] for i in [0, 2]]
+        assert ids[0] > 0 and ids[1] > ids[0]
+        assert request(port, "GET", "/_leaves/revision", 200) > revision
+    with server(app, **options) as port:
+        after = request(port, "GET", f"/{parent}", 200)
+        assert after == start + [
+            {**values, primary: "Imported " + label, "id": i}
+            for label, i in zip("AB", ids)
+        ]
+        saved_children = request(port, "GET", f"/{child}", 200)
+        assert len(saved_children) == len(children) + 2
+        for i in ids:
+            (item,) = request(port, "GET", f"/{parent}/{i}/{child}", 200)
+            assert all(item[k] == v for k, v in detail.items())
+        assert f"href='/{parent}/{ids[1]}/{child}/{item['id']}'>Open recent" in page(
+            port, page_path
+        )
+    print(f"{parent} import saved valid rows and rolled back failed groups")
+
+
 def verify(base, databases=None):
     journal_options = databases["journal"] if databases else {}
     options = databases["board"] if databases else {}
@@ -339,6 +394,26 @@ def verify(base, databases=None):
             if row["project_id"] == project_id
         ] == ["Plan", "Print"]
         assert all(row["done"] for row in request(port, "GET", "/tasks", 200))
+    check_import(
+        base / "journal",
+        journal_options,
+        "posts",
+        "comments",
+        "title",
+        {"body": "Notes"},
+        {"body": "Tracks", "author": "Ela"},
+        "/read",
+    )
+    check_import(
+        board,
+        options,
+        "projects",
+        "tasks",
+        "name",
+        {},
+        {"title": "Check map", "done": True},
+        "/board",
+    )
     if "LEAVES_DATABASE_URL" in options or "PGDATABASE" in options:
         print("Both PostgreSQL example applications passed")
         return

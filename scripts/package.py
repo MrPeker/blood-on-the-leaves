@@ -29,10 +29,12 @@ paths = [
     "gateway/go.sum",
     "cloudflare.config.ts",
     "tests/integration.py",
+    "tests/savepoints.in",
     "tests/examples.py",
     "tests/postgres.py",
     "tests/libpq.py",
     "examples/build.sh",
+    "examples/import.in",
     ".gitignore",
 ]
 for pattern in (

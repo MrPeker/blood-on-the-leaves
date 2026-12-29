@@ -293,6 +293,11 @@ def verify_service(base, options):
         assert call("GET", "/projects", 200, reader) == []
         assert call("GET", "/tasks", 200, reader) == []
         saved = verify_concurrency(env, call, reader, editor, project)
+        batch = [project, {"name": "Imported"}]
+        call("POST", "/imports/projects", 403, reader, batch)
+        imported = call("POST", "/imports/projects", 200, editor, batch)
+        assert [item["status"] for item in imported] == [409, 201]
+        imported_id = imported[1]["id"]
         task("jobs:enqueue", "close_project", str(saved["id"]))
         for _ in range(100):
             rows = call("GET", "/tasks", 200, reader)
@@ -326,7 +331,11 @@ def verify_service(base, options):
     task("db:verify")
     with service(app, env, call):
         call("GET", "/tasks", 401, reader)
-        assert call("GET", "/tasks", 200, login("reader")) == rows
+        session = login("reader")
+        assert call("GET", "/tasks", 200, session) == rows
+        assert (
+            call("GET", f"/projects/{imported_id}", 200, session)["name"] == "Imported"
+        )
     print(
         "Production HTTPS login, roles, rollback, concurrent writes and reads, overload, worker and database restore passed"
     )

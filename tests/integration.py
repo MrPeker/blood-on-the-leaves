@@ -309,7 +309,40 @@ def exercise(directory, **options):
         path = f"/posts/{row['id']}"
         assert request(port, "GET", path, 200)["views"] == 14
         request(port, "DELETE", path, 204)
-    assert cached("outcomes") == expected + " commit-destroy-14"
+    expected += " commit-destroy-14"
+    assert cached("outcomes") == expected
+    with server(directory, **options) as port:
+        request(port, "POST", "/savepoints/broken", 500)
+        assert request(port, "GET", "/posts", 200) == []
+        expected += " rollback-create-20"
+        assert cached("outcomes") == expected
+        request(port, "POST", "/savepoints/cancel", 500)
+        assert request(port, "GET", "/posts", 200) == []
+        expected += " rollback-create-21 rollback-create-23"
+        assert cached("outcomes") == expected, cached("outcomes")
+        assert cached("drop") == "original"
+        request(port, "POST", "/savepoints", 204)
+        expected += " rollback-update-13 rollback-update-25 rollback-destroy-23 commit-create-21 commit-create-23"
+        assert cached("outcomes") == expected, cached("outcomes")
+        assert cached("keep") == "original"
+        absent = subprocess.run(
+            ["./app-server", "cache:read", "drop"],
+            check=False,
+            cwd=directory,
+            env={**ENV, **options},
+            capture_output=True,
+        )
+        assert absent.returncode != 0 and not absent.stdout
+    with server(directory, **options) as port:
+        rows = request(port, "GET", "/posts", 200)
+        assert [(row["title"], row["views"]) for row in rows] == [
+            ("Outer", 21),
+            ("Released", 23),
+        ]
+        for row in rows:
+            request(port, "DELETE", f"/posts/{row['id']}", 204)
+        assert request(port, "GET", "/posts", 200) == []
+    print("Savepoint release, rollback, callbacks, cache expiration and restart passed")
 
 
 def check_reply_routes(port):
@@ -388,6 +421,8 @@ def verify_tasks(app):
     with sqlite3.connect(app / "development.sqlite3") as db:
         assert db.execute("SELECT count(*) FROM leaves_mail").fetchone()[0] == 0
     routes = run("routes")
+    assert routes.count("GET /up\n") == 1
+    assert "POST /savepoints/cancel" in routes
     assert "GET /posts" in routes
     assert "GET /posts/:post_id/replies/new" in routes
     assert "GET /posts/:post_id/replies/:id" not in routes
@@ -505,6 +540,7 @@ def build_app(app, *flags):
                 .Create => "create", .Update => "update", .Destroy => "destroy",
             }
             let state = if phase is .AfterCommit { .. } { "commit" } else { "rollback" }
+            if state == "rollback" && row.views == 27 { fail .Constraint }
             if state == "commit" && operation == .Update && row.views == 14 { fail .Constraint }
             let outcomes = app.cache_read("outcomes")? ?? ""
             app.cache_write("outcomes", "$outcomes $state-$action-${row.views}", 3600)?
@@ -542,12 +578,28 @@ def build_app(app, *flags):
         return http.Response.no_content()
     }
 """
+    (app / "app/savepoint_cases.blood").write_text(
+        (CLI.parent / "tests/savepoints.in").read_text()
+    )
+    endpoints = (
+        "batch",
+        "cancel",
+        "savepoints",
+        "savepoints/cancel",
+        "savepoints/broken",
+    )
+    additions = "".join(
+        f'        Endpoint {{ method: .Post, path: "/{path}", id: CUSTOM_BASE + {i} }},\n'
+        for i, path in enumerate(endpoints, 1)
+    )
+    batch += """    if req.route_id >= CUSTOM_BASE + 3 {
+        test_savepoints(req.route_id)?
+        return http.Response.no_content()
+    }
+"""
     custom.write_text(
         custom.read_text()
-        .replace(
-            '    add_route(mut b, .Get, "/up", CUSTOM_BASE)?',
-            '    add_route(mut b, .Get, "/up", CUSTOM_BASE)?\n    add_route(mut b, .Post, "/batch", CUSTOM_BASE + 1)?\n    add_route(mut b, .Post, "/cancel", CUSTOM_BASE + 2)?',
-        )
+        .replace("    ]", additions + "    ]")
         .replace("    fail .NotFound", batch + "    fail .NotFound")
     )
     subprocess.run([CLI, "check"], cwd=app, check=True)

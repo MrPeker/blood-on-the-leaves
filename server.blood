@@ -46,7 +46,6 @@ priv fn register_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } 
     add_route(mut b, .Get, "/_leaves/revision", REVISION)?
     add_route(mut b, .Post, "/session", LOGIN)?
     add_route(mut b, .Delete, "/session", LOGOUT)?
-    custom_routes(mut b)?
     for endpoint in endpoints() {
         add_route(mut b, endpoint.method, endpoint.path, endpoint.id)?
     }
@@ -106,7 +105,7 @@ pub fn error_status(err: sql.Error) -> u16 {
 }
 
 priv fn list_routes() needs { std.sys.Stdio } fails { std.sys.IoError } {
-    std.sys.Stdio.write_out("GET /\nGET /up\nGET $CSS_PATH\nGET /assets/leaves.js\nGET /_leaves/revision\nPOST|DELETE /session\n")?
+    std.sys.Stdio.write_out("GET /\nGET $CSS_PATH\nGET /assets/leaves.js\nGET /_leaves/revision\nPOST|DELETE /session\n")?
     for endpoint in endpoints() {
         let method = match endpoint.method {
             .Get => "GET", .Post => "POST", .Put => "PUT", .Patch => "PATCH", .Delete => "DELETE",
@@ -386,7 +385,7 @@ pub fn index() -> http.Response {
 
 priv const SQLITE: str = r###"        let file = std.sys.Env.var("LEAVES_DATABASE") ?? "$env.sqlite3"
         if action == "about" {
-            std.sys.Stdio.write_out("Leaves 0.10.0\nEnvironment: $env\nDatabase: $file\n")?
+            std.sys.Stdio.write_out("Leaves 0.11.0\nEnvironment: $env\nDatabase: $file\n")?
             return
         }
         if production {
@@ -401,7 +400,7 @@ priv const SQLITE: str = r###"        let file = std.sys.Env.var("LEAVES_DATABAS
 "###
 
 priv const POSTGRES: str = r###"        if action == "about" {
-            std.sys.Stdio.write_out("Leaves 0.10.0\nEnvironment: $env\nDatabase: PostgreSQL\n")?
+            std.sys.Stdio.write_out("Leaves 0.11.0\nEnvironment: $env\nDatabase: PostgreSQL\n")?
             return
         }
         if production {

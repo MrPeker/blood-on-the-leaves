@@ -2,7 +2,7 @@
 
 Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite by default. You can generate a PostgreSQL application for development and testing.
 
-[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.10.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.10.0/leaves-0.10.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
+[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.11.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.11.0/leaves-0.11.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
 
 ## Run a blog
 
@@ -91,11 +91,17 @@ sh examples/build.sh board ../board
 
 Visit [the journal](http://127.0.0.1:3100/read). Start the board in a second terminal with `(cd ../board && leaves db:seed && leaves server -p 3200)`. Open [the board](http://127.0.0.1:3200/board). Seed each new database once. For PostgreSQL, append `--database=libpq` or `--database=postgresql` to the build command. Set the matching database environment before seeding.
 
+## Save part of a batch
+
+Use [savepoints](https://leaves.mrpeker.com/docs#callbacks) to roll back one part of a transaction. Pass the parent handle to `app.savepoint`. Use the child handle for each write in that block. A successful block transfers its pending callbacks to the parent. The outer transaction makes the final commit.
+
+The journal accepts `POST /imports/posts`. The board accepts `POST /imports/projects`. Each endpoint saves a parent and its children as a group. Check the status for each group in the [import response](https://leaves.mrpeker.com/docs#examples).
+
 ## Where to edit
 
 | Path in the generated project | Purpose |
 | --- | --- |
-| app/transactions.blood | Grouped writes and callbacks after a commit or rollback |
+| app/transactions.blood | Grouped writes, nested savepoints and transaction callbacks |
 | app/models | Typed records, query functions, validation, callbacks and association loaders |
 | app/controllers | Request handling and response selection |
 | app/views | Layout, forms and record pages |
@@ -145,7 +151,7 @@ Leaves and the two examples use the [MIT + No Capture License, version 1.1](LICE
 
 ## Upgrading
 
-Install 0.10 in a new directory. Update the generated server and its launcher together. The launcher waits for the server to bind its port. The CLI does not rewrite earlier application templates. Back up the database and port custom changes. Rehearse migrations on a copy. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for queued jobs.
+Install 0.11 in a new directory. Move custom paths into the endpoint list in `config/custom.blood`. Check them with `leaves routes`. Update the generated server and its launcher together. The launcher waits for the server to bind its port. The CLI does not rewrite earlier application templates. Back up the database and port custom changes. Rehearse migrations on a copy. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for queued jobs.
 
 ## Scope and limits
 
@@ -155,7 +161,7 @@ The design draws on the [Rails guides](https://guides.rubyonrails.org/). Leaves 
 
 | Area | Available now | Remaining work |
 | --- | --- | --- |
-| Models | Typed CRUD, filters, association preloading, nested collection writes, save, destroy, commit and rollback callbacks, search, ordering, pagination and constraints | One-to-one and polymorphic associations, nested savepoint callbacks, routing across databases and replicas |
+| Models | Typed CRUD, filters, association preloading, nested collection writes, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination and constraints | One-to-one and polymorphic associations, routing across databases and replicas |
 | Controllers and views | Nested and shallow resource routes, prefixes, action filters, named paths, standalone pages, HTML forms, JSON, PATCH, custom routes, local sessions, origin checks, session notices | Polymorphic URL helpers, host constraints, full localization, hot reload |
 | Operations | SQLite and PostgreSQL migrations, pooled PostgreSQL connections with verified TLS, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery and a service launcher | Multi-node orchestration, monitoring, disaster recovery drills at scale |
 | Other Rails components | Shared layout, fingerprinted CSS, binary attachments, outgoing mail queue, sendmail adapter, cache, inline formatting, WebSocket revisions and reader/editor roles | General asset pipeline, inbound mail, visual editor, subscription channels, account recovery, per-record permissions |

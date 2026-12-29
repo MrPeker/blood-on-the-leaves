@@ -99,8 +99,10 @@ priv fn attachment(req: http.Request) -> http.Response needs { sql.Db } fails { 
 priv const CUSTOM: str = r###"namespace app
 
 // Register routes here with IDs starting at CUSTOM_BASE. The generator preserves this file.
-priv fn custom_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
-    add_route(mut b, .Get, "/up", CUSTOM_BASE)?
+priv fn custom_routes() -> Vec<Endpoint> {
+    [
+        Endpoint { method: .Get, path: "/up", id: CUSTOM_BASE },
+    ]
 }
 
 priv fn custom_action(req: http.Request) -> http.Response needs { sql.Db } fails { sql.Error } {
