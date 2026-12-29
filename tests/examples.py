@@ -2253,6 +2253,8 @@ def check_journal_metrics(app, options):
                 "mail_claimed": 0,
                 "mail_held": 0,
                 "mail_failed": 0,
+                "mail_callback": 0,
+                "mail_suppressed": 0,
             }
 
 

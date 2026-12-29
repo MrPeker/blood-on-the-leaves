@@ -585,6 +585,61 @@ def check_reply_routes(port):
         client.close()
 
 
+def verify_callbacks(app, run):
+    spool = app / "count-sends"
+    spool.write_text("#!/bin/sh\ncat >/dev/null || exit 1\necho sent >> sent.log\n")
+    spool.chmod(0o700)
+    sent = app / "sent.log"
+    options = {"LEAVES_DATABASE": str(app / "callbacks.sqlite3")}
+
+    def call(*args, **kwargs):
+        return run(*args, **options, **kwargs)
+
+    def deliver(mode, success=False):
+        call("cache:write", "callback_test", mode, "600")
+        call("mail:work", LEAVES_SENDMAIL=str(spool), success=success)
+
+    call("mail:queue", "a@example.invalid", "Report", "Hello")
+    for mode in ("before", "skip"):
+        deliver(mode)
+        assert call("mail:status") == "ID State\n1 failed\n"
+        call("mail:retry", "1")
+    deliver("suppress", success=True)
+    assert call("mail:status") == "ID State\n1 suppressed\n"
+    for command in ("mail:confirm", "mail:finish"):
+        call(command, "1", success=False)
+    deliver("ok", success=True)
+    assert not sent.exists()
+    call("mail:retry", "1")
+    deliver("after")
+    assert call("mail:status") == "ID State\n1 callback\n"
+    call("mail:finish", "1", success=False)
+    call("cache:read", "accepted", success=False)
+    for command in ("mail:confirm", "mail:retry", "mail:discard"):
+        call(command, "1", success=False)
+    deliver("ok", success=True)
+    assert sent.read_text() == "sent\n"
+    call("mail:finish", "1")
+    call("mail:finish", "1", success=False)
+    assert call("cache:read", "accepted").strip() == "/direct-1"
+    for mode in ("around", "repeat"):
+        call("mail:queue", "a@example.invalid", "Report", "Hello")
+        deliver(mode)
+        assert call("mail:status") == "ID State\n"
+    assert call("cache:read", "accepted").strip() == "/direct-1/direct-2/direct-3"
+    assert sent.read_text().splitlines() == ["sent"] * 3
+    call("mail:queue", "b@example.invalid", "Report", "Hello")
+    call("mail:discard", "4", success=False)
+    deliver("suppress", success=True)
+    call("mail:discard", "4")
+    call("mail:discard", "4", success=False)
+    assert call("mail:status") == "ID State\n"
+    assert sent.read_text().splitlines() == ["sent"] * 3
+    print(
+        "Delivery callback failures, rollback and recovery without resubmission passed"
+    )
+
+
 def verify_tasks(app, project):
     def run(*args, success=True, **options):
         result = subprocess.run(
@@ -748,6 +803,7 @@ def verify_tasks(app, project):
     print(
         "Upgraded SQLite mail queue, recipient validation, private export and sendmail handoff passed"
     )
+    verify_callbacks(app, run)
     routes = run("routes")
     assert routes.count("GET /up\n") == 1
     assert "POST /savepoints/cancel" in routes
@@ -1207,6 +1263,9 @@ pub fn receive(mut tx: app.Transaction, event: app.ChannelAction) -> str needs {
         return http.Response.no_content()
     }
 """
+    (app / "config/mail_callbacks.blood").write_bytes(
+        Path(__file__).with_name("mail_callbacks.in").read_bytes()
+    )
     (app / "app/savepoint_cases.blood").write_text(
         (CLI.parent / "tests/savepoints.in").read_text()
     )

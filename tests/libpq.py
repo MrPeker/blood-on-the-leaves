@@ -860,6 +860,8 @@ def verify_service(base, options):
         assert 'leaves_jobs{state="delayed"} 1\n' in report
         assert 'leaves_mail{state="pending"} 2\n' in report
         assert 'leaves_mail{state="failed"} 0\n' in report
+        assert 'leaves_mail{state="callback"} 0\n' in report
+        assert 'leaves_mail{state="suppressed"} 0\n' in report
         assert 'leaves_mail{state="held"} 0\n' in report
         assert 'route="/projects/{id}/notes"' in report
         assert 'route="/projects/{id}/tasks/{child_id}/notes/{nested_2}"' in report

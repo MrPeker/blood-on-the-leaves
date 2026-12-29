@@ -1,0 +1,24 @@
+namespace app
+
+priv fn before_deliver(delivery: MailDelivery) -> DeliveryDecision needs { sql.Db } fails { sql.Error } {
+    let mode = cache_read("callback_test")?
+    if mode == .Some("before") { fail .Usage }
+    if mode == .Some("suppress") { return .Suppress }
+    .Send
+}
+
+priv fn around_deliver(mut attempt: MailAttempt) needs { sql.Db, std.sys.Process } fails { sql.Error } {
+    let mode = cache_read("callback_test")?
+    if mode == .Some("skip") { return }
+    attempt.proceed()?
+    if mode == .Some("repeat") { attempt.proceed()? }
+    if mode == .Some("around") { fail .Usage }
+}
+
+priv fn after_deliver(delivery: MailDelivery) needs { sql.Db } fails { sql.Error } {
+    let mode = cache_read("callback_test")?
+    if mode.is_none() { return }
+    let previous = cache_read("accepted")? ?? ""
+    cache_write("accepted", "$previous/${delivery.mailer}-${delivery.id}", 600)?
+    if mode == .Some("after") { fail .Usage }
+}

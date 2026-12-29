@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.50.0/leaves-0.50.0.zip">Leaves 0.50.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.50.0.zip
-cd leaves-0.50.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.51.0/leaves-0.51.0.zip">Leaves 0.51.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.51.0.zip
+cd leaves-0.51.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -1471,7 +1471,7 @@ leaves mail:export</pre>
       <p>Read the exported messages under <code>tmp/mail</code>. Export keeps the messages in the database. Remove old exports when you finish. The queue accepts <a href="#recipients">up to 100 addresses</a>, a subject of 1 to 45 bytes and a plain text body. You can add <a href="#multipart">HTML and attachments</a> or generate a <a href="#mailers">named mailer</a>. Command arguments can appear in shell history. Use test data.</p>
       <pre>app.mail("reader@example.invalid", "New entry", "Open the journal.")?</pre>
       <p>Use <a href="#smtp">SMTP delivery</a> to submit mail directly to a server. To use sendmail instead, follow the instructions below. Choose one adapter for each worker.</p>
-      <p>To deliver all queued messages, set <code>LEAVES_SENDMAIL</code> to the absolute path of a trusted, configured sendmail executable. Run <code>leaves mail:deliver</code>. The adapter writes the message to standard input. It uses <code>-i -t</code> for one To address. For a group or a copy, it uses <code>-i --</code> followed by the delivery addresses. Check that your program accepts these options. Local users may see addresses in process arguments. Exit code zero means the adapter accepted the message. A failed command keeps it in the queue.</p>
+      <p>To deliver pending messages, set <code>LEAVES_SENDMAIL</code> to the absolute path of a trusted, configured sendmail executable. Run <code>leaves mail:deliver</code>. The adapter writes the message to standard input. It uses <code>-i -t</code> for one To address. For a group or a copy, it uses <code>-i --</code> followed by the delivery addresses. Check that your program accepts these options. Local users may see addresses in process arguments. Exit code zero means the adapter accepted the message. A failed command keeps it in the queue.</p>
       <p>If the worker stops while sending, check the delivery log before retrying. Inspect <code>SELECT id FROM leaves_mail WHERE claimed=1</code> with <code>leaves dbconsole</code>. Reset <code>claimed</code> only after you confirm that no worker owns the message and the relay did not accept it. Restore <code>0</code> for an empty envelope or <code>4</code> for a nonempty envelope. An incorrect reset can send duplicates.</p>
       <h2>Cache text by key</h2>
       <pre>app.cache_write("intro", "Welcome", 60)?
@@ -1517,10 +1517,57 @@ leaves mail:export</pre>
       <p>In a handler with database access, call the action and then queue the result.</p>
       <pre>let message = app.user_mailer.welcome("Nora &amp; Li")?
 message.deliver_later("reader@example.invalid")?</pre>
-      <p>To inspect a message in a test, call <code>message.source("reader@example.invalid")?</code>. See <a href="#recipients">To, Cc and Bcc</a> for groups. Configure <a href="#smtp">delivery</a> separately. The preview and enqueue commands do not contact a mail server.</p>
+      <p>To inspect a message in a test, call <code>message.source("reader@example.invalid")?</code>. See <a href="#recipients">To, Cc and Bcc</a> for groups. Configure <a href="#smtp">delivery</a> and <a href="#delivery-callbacks">delivery callbacks</a> separately. The preview and enqueue commands do not contact a mail server.</p>
       <h2>Try the journal and board</h2>
       <p>Run <code>leaves dev</code> in either <a href="#examples">example</a>. Open <code>activity_mailer/report</code>. Enter <code>11,23</code> and download the CSV. The report uses the IDs you enter. It does not query records. Use the example README to build a report from a database.</p>
       <p>Open <code>comments_receipt/saved</code> in the journal or <code>tasks_receipt/saved</code> in the board. Change the record ID to inspect the receipt. Only the <a href="#mailboxes">mailbox handler</a> can queue that receipt. The preview uses a sample sender and message ID.</p>
+    </article>
+    <article id="delivery-callbacks">
+      <h1>Delivery callbacks</h1>
+      <p>A delivery callback is a function that the worker calls when it processes a message. Use it to stop a report or record when the mail server accepts it. Previews, exports and queue insertion do not run callbacks.</p>
+      <h2>Pause a report and release it</h2>
+      <p>Build the SQLite version of <a href="#examples">Journal or Board</a>. Run <code>blood build --dev -o app-server</code> in that application. Use this shell example to save a message locally. It uses a new temporary database and sends no network mail.</p>
+      <pre>(
+  set -e
+  unset LEAVES_SMTP_GATEWAY
+  work=$(mktemp -d)
+  export LEAVES_ENV=development
+  export LEAVES_DATABASE="$work/demo.sqlite3"
+  export LEAVES_SENDMAIL="$work/save"
+  printf '%s\n' '#!/bin/sh' 'cat &gt; "$LEAVES_DATABASE.eml"' &gt; "$work/save"
+  chmod 700 "$work/save"
+  ./app-server db:migrate
+  ./app-server cache:write pause_reports yes 600
+  ./app-server mail:enqueue activity_mailer/report ada@example.invalid 11,23
+  ./app-server mail:work
+  ./app-server mail:status
+  test ! -e "$LEAVES_DATABASE.eml"
+  ./app-server cache:delete pause_reports
+  ./app-server mail:retry 1
+  ./app-server mail:work
+  ./app-server cache:read report_attempt_1
+  ./app-server cache:read last_report
+  ./app-server mail:status
+  echo "$LEAVES_DATABASE.eml"
+)</pre>
+      <p>First, check for <code>1 suppressed</code>. The file does not exist yet. After release, check for <code>accepted</code>, the ID <code>1</code> and an empty queue. Open the file at the printed path to inspect the CSV attachment.</p>
+      <p>The pause affects only new attempts to deliver reports. It expires after ten minutes. Suppressed messages stay in the queue until you release or discard them. The example keeps the attempt result and last confirmed ID in the cache for one day. Clearing the cache also removes the pause.</p>
+      <h2>Set the application rules</h2>
+      <p>Edit <code>config/mail_callbacks.blood</code> and rebuild the application. The worker passes a queue ID and a mailer name. A generated action uses a name such as <code>activity_mailer/report</code>. Direct messages use <code>direct</code>. Replies from <code>reply_in</code> use <code>receipt</code>.</p>
+      <ol>
+        <li><code>before_deliver</code> runs after the worker claims the message. Return <code>.Send</code> or <code>.Suppress</code>. Suppression skips the next two functions. It keeps the message for review.</li>
+        <li><code>around_deliver</code> wraps the adapter call. Call <code>attempt.proceed()?</code> once. Read <code>attempt.delivery</code> for the ID and mailer. Check <code>attempt.accepted()</code> after the call. A second call fails. A missing call or an error before submission leaves the message failed.</li>
+        <li><code>after_deliver</code> runs after acceptance or manual confirmation. The worker commits its database changes and removes the message in one transaction. An error rolls back both operations. Keep external side effects out of this function.</li>
+      </ol>
+      <p>Acceptance means the adapter took responsibility for the message. It does not guarantee arrival in the inbox. If the wrapper fails after submission, the worker reports the error and preserves the adapter result.</p>
+      <h2>Recover a message</h2>
+      <p>Run <code>./app-server mail:status</code>. Replace <code>ID</code> with the queue number. Check the <a href="#smtp">delivery states</a> first.</p>
+      <ul>
+        <li>For <code>suppressed</code>, correct the rule and run <code>./app-server mail:retry ID</code>. The next attempt checks the rule again. To delete the suppressed message permanently, use <code>./app-server mail:discard ID</code>.</li>
+        <li>For <code>callback</code>, correct the final callback and run <code>./app-server mail:finish ID</code>. This runs only the database transaction. It cannot submit the message again.</li>
+        <li>For <code>held</code>, confirm acceptance with the relay before using <code>./app-server mail:confirm ID</code>. A transport failure can leave the result unknown.</li>
+      </ul>
+      <p>A crash between submission and the state update can leave a message claimed. Stop the worker and check the relay log before <a href="#services">changing a claim</a>. Never retry a message that the relay already accepted.</p>
     </article>
     <article id="recipients">
       <h1>To, Cc and Bcc</h1>
@@ -1635,9 +1682,11 @@ export LEAVES_SMTP_PASSWORD_FILE=/run/secrets/smtp-password
         <tr><td>pending</td><td>Check settings and temporary server errors. The next run can try again.</td></tr>
         <tr><td>claimed</td><td>A worker started delivery. If it stopped, check the relay log before <a href="#services">releasing its claim</a>.</td></tr>
         <tr><td>held</td><td>The final response is unknown. Check the relay log. Workers skip this message.</td></tr>
-        <tr><td>failed</td><td>The server refused the envelope or data permanently, or the queued message is invalid. Correct the cause first.</td></tr>
+        <tr><td>failed</td><td>Check for a permanent refusal, an invalid message or a callback error before submission. Correct the cause first.</td></tr>
+        <tr><td>suppressed</td><td>The <a href="#delivery-callbacks">application stopped delivery</a>. Review the message before retrying or discarding it.</td></tr>
+        <tr><td>callback</td><td>The adapter accepted the message. Check the final callback. Run <code>mail:finish ID</code> after you correct the error.</td></tr>
       </table>
-      <p>Replace <code>ID</code> with the number from the status command. If the server accepted a held message, run <code>./app-server mail:confirm ID</code> to remove it. If the server did not accept a held or failed message, use <code>./app-server mail:retry ID</code> to return it to pending. Leave an uncertain message on hold. A retry can send a duplicate.</p>
+      <p>Replace <code>ID</code> with the number from the status command. If the server accepted a held message, run <code>./app-server mail:confirm ID</code> to run the final callback and remove it. If the server did not accept a held or failed message, use <code>./app-server mail:retry ID</code> to return it to pending. Leave an uncertain message on hold. A retry can send a duplicate.</p>
     </article>
     <article id="mailboxes">
       <h1>Inbound mail</h1>
@@ -1839,7 +1888,7 @@ curl -fsS http://127.0.0.1:9394/metrics</pre>
       </table>
       <h2>Check the queues</h2>
       <p>Check <code>leaves_queue_scrape_success</code> first. A value of 1 means the gateway received all counts. A value of 0 means the counts are unavailable. In that case the gateway omits the queue metrics. It keeps the HTTP and WebSocket metrics.</p>
-      <p>Read <code>leaves_jobs</code> by state. A <code>ready</code> job can run now. A <code>delayed</code> job waits for its start time or retry. A <code>failed</code> job has exhausted its retries. Check <code>leaves_job_schedules</code> for recurring schedules and <code>leaves_mail</code> for pending, claimed, held and failed messages.</p>
+      <p>Read <code>leaves_jobs</code> by state. A <code>ready</code> job can run now. A <code>delayed</code> job waits for its start time or retry. A <code>failed</code> job has exhausted its retries. Check <code>leaves_job_schedules</code> for recurring schedules and <code>leaves_mail</code> for pending, claimed, held, failed, suppressed and callback counts. Investigate messages that remain in the <a href="#delivery-callbacks">callback state</a>.</p>
       <p>Gateways that share one database report the same queues. Use a single copy of those counts. If ready jobs accumulate, check the <a href="#jobs">worker</a>. If mail accumulates, check <a href="#services">mail delivery</a>.</p>
     </article>
     <article id="shared-sessions">
@@ -2117,6 +2166,10 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.51.0</h2>
+      <p>Use <a href="#delivery-callbacks">delivery callbacks</a> before, around and after submission. Journal and Board can pause reports. Retry a failed database update without sending a second copy.</p>
+      <p>Stop all mail workers. Back up the database. Generate a new project with the same adapter. Merge <code>main.blood</code>, <code>db/database.blood</code>, <code>app/delivery.blood</code>, <code>app/mailers.blood</code>, <code>app/inbound.blood</code> and <code>app/monitoring.blood</code>. Add <code>config/mail_callbacks.blood</code>. Merge the generated action wrappers under <code>app/mailers</code> to set each message’s mailer name.</p>
+      <p>Rebuild the application and gateway. Run <code>./app-server db:migrate</code> and <code>./app-server db:verify</code> on each writer. Existing messages keep their states and use <code>direct</code>. Review them before restart. Older workers skip callback checks on pending messages. Resolve suppressed messages and unfinished callbacks before a downgrade.</p>
       <h2>0.50.0</h2>
       <p>Queue mail to <a href="#recipients">multiple recipients</a>. Keep blind copies out of messages and exports. Journal and Board include shared CSV reports.</p>
       <p>Stop workers and back up the database. Generate a new project with the same adapter. Merge <code>main.blood</code> and <code>db/database.blood</code>. In <code>app</code>, merge <code>delivery.blood</code>, <code>mail_parts.blood</code>, <code>mailers.blood</code>, <code>inbound.blood</code> and <code>monitoring.blood</code>. Add <code>app/mail_recipients.blood</code>. Rebuild the application and gateway. Run <code>./app-server db:migrate</code> and <code>./app-server db:verify</code> on each writer before restart.</p>

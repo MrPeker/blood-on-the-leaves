@@ -175,7 +175,7 @@ pub struct InboundMail {
 pub fn reply_in(tx: Transaction, message: InboundMail, subject: str, body: str, parts: MailParts = MailParts {}) needs { sql.Db } fails { sql.Error } {
     let .Some(id) = message.reply_id else { return }
     let headers = reply_headers(id)?
-    provide { sql.InTx(tx.id()) } { queue_letter(MailRecipients { to: [message.sender.clone()] }, subject, body, .Some(headers), parts)? }
+    provide { sql.InTx(tx.id()) } { queue_letter(MailRecipients { to: [message.sender.clone()] }, subject, body, .Some(headers), parts, "receipt")? }
 }
 
 priv fn reply_headers(id: str) -> str fails { sql.Error } {

@@ -231,6 +231,37 @@ def verify_blog(app, options):
         and b"archive@example.invalid" not in visible
     )
     assert task("mail:status").splitlines() == ["ID State", "1 pending", "2 pending"]
+    spool = app / "mail-spool"
+    spool.write_text("#!/bin/sh\ncat >/dev/null || exit 1\necho sent >> sent.log\n")
+    spool.chmod(0o700)
+    task("cache:write", "callback_test", "after", "600")
+    task("mail:work", LEAVES_SENDMAIL=str(spool), ok=False)
+    assert task("mail:status").splitlines() == ["ID State", "1 callback", "2 callback"]
+    task("cache:read", "accepted", ok=False)
+    task("cache:write", "callback_test", "ok", "600")
+    task("mail:work", LEAVES_SENDMAIL=str(spool))
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        completions = list(
+            pool.map(
+                lambda _: (
+                    subprocess.run(
+                        ["./app-server", "mail:finish", "1"],
+                        check=False,
+                        cwd=app,
+                        env={**ENV, **options},
+                        capture_output=True,
+                        timeout=20,
+                    ).returncode
+                ),
+                range(4),
+            )
+        )
+    assert completions.count(0) == 1, completions
+    task("mail:finish", "2")
+    assert task("cache:read", "accepted").strip() == "/direct-1/direct-2"
+    assert (app / "sent.log").read_text().splitlines() == ["sent", "sent"]
+    assert task("mail:status").splitlines() == ["ID State"]
+    print("Concurrent delivery callback recovery passed")
     task("jobs:every", "rename_comment", "regular", "3600")
     task("jobs:every", "rename_comment", "updated", "60")
     assert "Recurring: 1" in task("jobs:status")

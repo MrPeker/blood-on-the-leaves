@@ -236,7 +236,7 @@ def verify_parts(run, status, app, folder, config):
         f"--html={html}",
         f"--attach={empty}",
     )
-    status("2 held", "3 failed", "5 pending")
+    status("2 held", "3 failed", "6 pending")
     file.write_bytes(b"changed")
     image.unlink()
     html.unlink()
@@ -283,12 +283,12 @@ def verify_parts(run, status, app, folder, config):
     run("mail:export")
     check(
         BytesParser(policy=policy.default).parsebytes(
-            (app / "tmp/mail/5.eml").read_bytes()
+            (app / "tmp/mail/6.eml").read_bytes()
         )
     )
     with relay(config, result="later") as (env, letters):
         run("mail:work", env=env, ok=False)
-    status("2 held", "3 failed", "5 pending")
+    status("2 held", "3 failed", "6 pending")
     check(letters[0])
     with relay(config, mode="implicit") as (env, letters):
         run("mail:deliver", env=env)
@@ -434,6 +434,8 @@ def verify(app, folder):
             },
         )
         assert result.strip() == expected
+    run("cache:write", "pause_reports", "yes", "600")
+    run("mail:enqueue", "activity_mailer/report", TO, "11,23")
     cmd = [
         sys.executable,
         "scripts/serve.py",
@@ -462,6 +464,7 @@ def verify(app, folder):
                 if letters and run("mail:status").splitlines()[1:] == [
                     b"2 held",
                     b"3 failed",
+                    b"4 suppressed",
                 ]:
                     break
                 time.sleep(0.1)
@@ -478,6 +481,8 @@ def verify(app, folder):
                     "claimed": 0,
                     "held": 1,
                     "failed": 1,
+                    "suppressed": 1,
+                    "callback": 0,
                 }.items():
                     assert f'leaves_mail{{state="{state}"}} {n}\n' in report
                 assert TO not in report and password not in report
@@ -501,6 +506,9 @@ def verify(app, folder):
         assert db.execute(
             "SELECT state FROM leaves_inbound ORDER BY id"
         ).fetchall() == [("delivered",), ("delivered",), ("rejected",)]
+    status("2 held", "3 failed", "4 suppressed")
+    run("mail:discard", "4")
+    run("cache:delete", "pause_reports")
     status("2 held", "3 failed")
     verify_parts(run, status, app, folder, config)
     run("mail:confirm", "2")
@@ -528,6 +536,8 @@ def verify(app, folder):
     assert (app / "tmp/mail/1.eml").read_bytes() == rendered
     with relay(isolated, recipient="reader@example.invalid") as (env, letters):
         run("mail:work", env=env)
+    assert run("cache:read", "report_attempt_1", env=isolated) == b"accepted\n"
+    assert run("cache:read", "last_report", env=isolated) == b"1\n"
     (report,) = letters
     assert report["To"] == "reader@example.invalid"
     expected = BytesParser(policy=policy.default).parsebytes(rendered)
@@ -563,10 +573,20 @@ def verify(app, folder):
         ).fetchone()
         assert raw.encode() == saved and state == 4
         assert all(address in envelope for address in team)
+    run("cache:write", "pause_reports", "yes", "600", env=isolated)
+    run("mail:work", env=isolated)
+    assert run("mail:status", env=isolated) == b"ID State\n2 suppressed\n"
+    run("cache:read", "report_attempt_2", env=isolated, ok=False)
+    run("cache:delete", "pause_reports", env=isolated)
+    run("mail:work", env=isolated)
+    assert run("mail:status", env=isolated) == b"ID State\n2 suppressed\n"
+    run("mail:retry", "2", env=isolated)
     for result, state in (("second-later", "pending"), ("second-refused", "failed")):
         with relay(isolated, result=result, recipient=team) as (env, letters):
             run("mail:work", env=env, ok=False)
         assert not letters
+        assert run("cache:read", "report_attempt_2", env=isolated) == b"unconfirmed\n"
+        assert run("cache:read", "last_report", env=isolated) == b"1\n"
         assert run("mail:status", env=isolated) == f"ID State\n2 {state}\n".encode()
     run("mail:work", env=isolated)
     run("mail:retry", "2", env=isolated)
@@ -581,6 +601,8 @@ def verify(app, folder):
         ThreadPoolExecutor(2) as pool,
     ):
         list(pool.map(lambda _: run("mail:work", env=env), range(2)))
+    assert run("cache:read", "report_attempt_2", env=isolated) == b"accepted\n"
+    assert run("cache:read", "last_report", env=isolated) == b"2\n"
     (sent,) = letters
     assert [a.addr_spec for a in sent["To"].addresses] == team[:2]
     assert [a.addr_spec for a in sent["Cc"].addresses] == team[2:3]
@@ -609,6 +631,37 @@ def verify(app, folder):
     )
     assert all(address.encode() not in hidden.as_bytes() for address in team[-2:])
     assert run("mail:status", env=isolated) == b"ID State\n"
+    assert run("cache:read", "last_report", env=isolated) == b"2\n"
+    run(*group, env=isolated)
+    with relay(isolated, recipient=team, result="lost") as (env, letters):
+        run("mail:work", env=env, ok=False)
+    assert len(letters) == 1
+    assert run("cache:read", "last_report", env=isolated) == b"2\n"
+    run("mail:confirm", "4", env=isolated)
+    assert run("cache:read", "last_report", env=isolated) == b"4\n"
+    assert run("cache:read", "report_attempt_4", env=isolated) == b"unconfirmed\n"
+    assert run("mail:status", env=isolated) == b"ID State\n"
+    # The relay accepts the report, but the database rejects the final callback.
+    with sqlite3.connect(isolated["LEAVES_DATABASE"]) as db:
+        db.execute(
+            "CREATE TRIGGER stop_report BEFORE INSERT ON leaves_cache "
+            "WHEN NEW.key='last_report' BEGIN SELECT RAISE(ABORT, 'pause'); END"
+        )
+    run(*group, env=isolated)
+    with relay(isolated, recipient=team) as (env, letters):
+        run("mail:work", env=env, ok=False)
+    assert len(letters) == 1
+    assert run("mail:status", env=isolated) == b"ID State\n5 callback\n"
+    assert run("cache:read", "report_attempt_5", env=isolated) == b"accepted\n"
+    assert run("cache:read", "last_report", env=isolated) == b"4\n"
+    run("mail:retry", "5", env=isolated, ok=False)
+    run("mail:work", env=isolated)
+    with sqlite3.connect(isolated["LEAVES_DATABASE"]) as db:
+        db.execute("DROP TRIGGER stop_report")
+    run("mail:finish", "5", env=isolated)
+    assert run("cache:read", "last_report", env=isolated) == b"5\n"
+    assert run("mail:status", env=isolated) == b"ID State\n"
+    print("Report suppression, attempt results and confirmed delivery callbacks passed")
     print(
         "SMTP group delivery, privacy, refusal before DATA, recovery and concurrent claim passed"
     )

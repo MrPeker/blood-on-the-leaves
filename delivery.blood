@@ -1,24 +1,48 @@
 namespace leaves
 
+priv const MAIL_CALLBACKS: str = r###"namespace app
+
+// Return .Suppress to keep a message for review without submitting it.
+priv fn before_deliver(delivery: MailDelivery) -> DeliveryDecision needs { sql.Db } fails { sql.Error } {
+    .Send
+}
+
+// Call proceed once. Use accepted() after the call to inspect the outcome.
+priv fn around_deliver(mut attempt: MailAttempt) needs { sql.Db, std.sys.Process } fails { sql.Error } {
+    attempt.proceed()?
+}
+
+// The worker commits these database changes with removal from the queue.
+priv fn after_deliver(delivery: MailDelivery) needs { sql.Db } fails { sql.Error } {
+}
+"###
+
 priv const DELIVERY: str = r###"namespace app
 
-priv fn has_mail_envelope() -> bool needs { sql.Db } fails { sql.Error } {
+priv fn has_mail_column(name: str) -> bool needs { sql.Db } fails { sql.Error } {
     if postgres() {
-        let query = "SELECT count(*) FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='leaves_mail' AND column_name='envelope' AND data_type='text' AND is_nullable='NO'"
-        return sql.scalar<i64>(query, [])? == 1
+        let query = "SELECT count(*) FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='leaves_mail' AND column_name=? AND data_type='text' AND is_nullable='NO'"
+        return sql.scalar<i64>(query, [sql.text(name)])? == 1
     }
     for field in sql.query_as<ColumnInfo>("PRAGMA table_info('leaves_mail')", [])? {
-        if field.name == "envelope" { return field.r#type == "TEXT" && field.notnull == 1 }
+        if field.name == name { return field.r#type == "TEXT" && field.notnull == 1 }
     }
     false
+}
+
+priv fn has_mail_schema() -> bool needs { sql.Db } fails { sql.Error } {
+    has_mail_column("envelope")? && has_mail_column("mailer")?
 }
 
 priv fn prepare_services() needs { sql.Db } fails { sql.Error } {
     let primary = if postgres() { "BIGSERIAL PRIMARY KEY" } else { "INTEGER PRIMARY KEY AUTOINCREMENT" }
     let _ = sql.exec("CREATE TABLE IF NOT EXISTS leaves_cache (key TEXT PRIMARY KEY, value TEXT NOT NULL, expires BIGINT NOT NULL)", [])?
-    let _ = sql.exec("CREATE TABLE IF NOT EXISTS leaves_mail (id $primary, message TEXT NOT NULL, claimed INTEGER NOT NULL DEFAULT 0, envelope TEXT NOT NULL DEFAULT '')", [])?
-    if !has_mail_envelope()? {
+    let _ = sql.exec("CREATE TABLE IF NOT EXISTS leaves_mail (id $primary, message TEXT NOT NULL, claimed INTEGER NOT NULL DEFAULT 0, envelope TEXT NOT NULL DEFAULT '', mailer TEXT NOT NULL DEFAULT 'direct')", [])?
+    if !has_mail_column("envelope")? {
         let _ = sql.exec("ALTER TABLE leaves_mail ADD COLUMN envelope TEXT NOT NULL DEFAULT ''", [])?
+    }
+    if !has_mail_column("mailer")? {
+        let _ = sql.exec("ALTER TABLE leaves_mail ADD COLUMN mailer TEXT NOT NULL DEFAULT 'direct'", [])?
     }
 }
 
@@ -48,12 +72,13 @@ pub fn mail(to: str, subject: str, body: str, parts: MailParts = MailParts {}, c
     queue_letter(recipients(to, cc, bcc)?, subject, body, .None, parts)?
 }
 
-priv fn queue_letter(target: MailRecipients, subject: str, body: str, extra: Option<str>, parts: MailParts) needs { sql.Db } fails { sql.Error } {
+priv fn queue_letter(target: MailRecipients, subject: str, body: str, extra: Option<str>, parts: MailParts, mailer: str = "direct") needs { sql.Db } fails { sql.Error } {
+    if mailer.is_empty() || mailer.len() > 94 || mailer.contains("\0") { fail .Usage }
     let envelope = envelope_for(target)?
     let message = letter_source(envelope, subject, body, extra, parts)?
     // Version 0.49 workers only claim state 0 and cannot deliver a private envelope.
     let pending: i64 = if envelope.stored.is_empty() { 0 } else { 4 }
-    let _ = sql.exec("INSERT INTO leaves_mail(message, envelope, claimed) VALUES (?, ?, ?)", [sql.text(message), sql.text(envelope.stored), sql.int(pending)])?
+    let _ = sql.exec("INSERT INTO leaves_mail(message, envelope, claimed, mailer) VALUES (?, ?, ?, ?)", [sql.text(message), sql.text(envelope.stored), sql.int(pending), sql.text(mailer)])?
 }
 
 priv fn letter_source(envelope: MailEnvelope, subject: str, body: str, extra: Option<str>, parts: MailParts) -> str fails { sql.Error } {
@@ -68,7 +93,7 @@ priv fn letter_source(envelope: MailEnvelope, subject: str, body: str, extra: Op
 }
 
 @derive(sql.Row)
-priv struct Letter { id: i64, message: str, envelope: str, claimed: i64 }
+priv struct Letter { id: i64, message: str, envelope: str, claimed: i64, mailer: str }
 
 @derive(sql.Row)
 priv struct ExportedLetter { message: str }
@@ -82,6 +107,8 @@ priv fn letter_label(state: i64) -> str fails { sql.Error } {
         1 => "claimed",
         2 => "held",
         3 => "failed",
+        5 => "suppressed",
+        6 => "callback",
         _ => fail .Usage,
     }
 }
@@ -119,6 +146,71 @@ priv fn send(program: str, row: Letter, smtp: bool) -> u8 needs { std.sys.Proces
     if code == 0 { 0 } else { 1 }
 }
 
+@derive(sql.Row)
+pub struct MailDelivery { pub id: i64, pub mailer: str }
+
+@derive(Copy, Eq)
+pub enum DeliveryDecision { Send, Suppress }
+
+pub struct MailAttempt {
+    pub delivery: MailDelivery,
+    priv row: Letter,
+    priv program: str,
+    priv smtp: bool,
+    priv started: bool = false,
+    priv code: u8 = 3,
+}
+
+pub fn MailAttempt.proceed(mut attempt: MailAttempt) needs { std.sys.Process } fails { sql.Error } {
+    if attempt.started { fail .Usage }
+    attempt.started = true
+    attempt.code = send(attempt.program, attempt.row, attempt.smtp) ?? (if attempt.smtp { 2 } else { 1 })
+}
+
+pub fn MailAttempt.accepted(attempt: MailAttempt) -> bool {
+    attempt.started && attempt.code == 0
+}
+
+// A failed hook rolls the delete back. State 6 can only run this transaction.
+priv fn finish_delivery(id: i64) needs { sql.Db } fails { sql.Error } {
+    sql.tx_write(|mut tx: sql.Tx| -> () {
+        provide { sql.InTx(tx.id()) } {
+            let delivery = sql.query_one<MailDelivery>("SELECT id, mailer FROM leaves_mail WHERE id=? AND claimed=6", [sql.int(id)])?
+            if sql.exec("DELETE FROM leaves_mail WHERE id=? AND claimed=6", [sql.int(id)])? != 1 { fail .NotFound }
+            after_deliver(delivery)?
+        }
+    })?
+}
+
+priv fn deliver_one(mut attempt: MailAttempt) -> bool needs { sql.Db, std.sys.Stdio, std.sys.Process } fails { sql.Error } {
+    let id = attempt.row.id
+    let decision: Option<DeliveryDecision> = try before_deliver(attempt.delivery)
+    let suppressed = false
+    let hook_failed = decision.is_none()
+    if decision is .Some(value) {
+        suppressed = value == .Suppress
+        if !suppressed {
+            hook_failed = (try around_deliver(mut attempt)).is_err() || !attempt.started
+        }
+    }
+    // Preserve the transport outcome even if the wrapper fails after submission.
+    let state: i64 = if suppressed { 5 } else if attempt.accepted() { 6 }
+        else if attempt.code == 3 { 3 } else if !attempt.smtp || attempt.code == 1 { attempt.row.claimed } else { 2 }
+    if sql.exec("UPDATE leaves_mail SET claimed=? WHERE id=? AND claimed=1", [sql.int(state), sql.int(id)])? != 1 { fail .Usage }
+    if hook_failed { std.sys.Stdio.eprintln("Message $id delivery callback failed.") }
+    if state == 6 {
+        if (try finish_delivery(id)).is_err() {
+            std.sys.Stdio.eprintln("Message $id accepted. Check mail:status before mail:finish $id.")
+            return false
+        }
+        return !hook_failed
+    }
+    if state == 5 { return true }
+    let label = letter_label(state)?
+    std.sys.Stdio.eprintln("Message $id $label. Check the delivery service.")
+    false
+}
+
 priv fn deliver_letters(worker: bool) needs { sql.Db, std.sys.Env, std.sys.Stdio, std.sys.Process } fails { sql.Error, std.Malformed } {
     let gateway = std.sys.Env.var("LEAVES_SMTP_GATEWAY")
     let sendmail = std.sys.Env.var("LEAVES_SENDMAIL")
@@ -131,20 +223,13 @@ priv fn deliver_letters(worker: bool) needs { sql.Db, std.sys.Env, std.sys.Stdio
     let errors = false
     loop {
         if worker && count >= 100 { break }
-        let .Some(row) = sql.query_opt<Letter>("SELECT id, message, envelope, claimed FROM leaves_mail WHERE claimed IN (0,4) AND id>? ORDER BY id LIMIT 1", [sql.int(last)])? else { break }
+        let .Some(row) = sql.query_opt<Letter>("SELECT id, message, envelope, claimed, mailer FROM leaves_mail WHERE claimed IN (0,4) AND id>? ORDER BY id LIMIT 1", [sql.int(last)])? else { break }
         last = row.id
         if sql.exec("UPDATE leaves_mail SET claimed=1 WHERE id=? AND claimed=?", [sql.int(row.id), sql.int(row.claimed)])? != 1 { continue }
         count += 1
-        let code = send(program, row, smtp) ?? (if smtp { 2 } else { 1 })
-        if code == 0 {
-            if sql.exec("DELETE FROM leaves_mail WHERE id=? AND claimed=1", [sql.int(row.id)])? != 1 { fail .Usage }
-            continue
-        }
-        // Never automatically retry an uncertain SMTP submission.
-        let state: i64 = if code == 3 { 3 } else if !smtp || code == 1 { row.claimed } else { 2 }
-        if sql.exec("UPDATE leaves_mail SET claimed=? WHERE id=? AND claimed=1", [sql.int(state),sql.int(row.id)])? != 1 { fail .Usage }
-        let label = letter_label(state)?
-        std.sys.Stdio.eprintln("Message ${row.id} $label. Check the delivery service.")
+        let delivery = MailDelivery { id: row.id, mailer: row.mailer.clone() }
+        let attempt = MailAttempt { delivery, row, program: program.clone(), smtp }
+        if deliver_one(mut attempt)? { continue }
         if !worker { fail .Usage }
         errors = true
     }
@@ -204,15 +289,19 @@ priv fn service_task(action: str) needs { sql.Db, std.sys.Env, std.sys.Stdio, st
                 std.sys.Stdio.write_out("${row.id} $state\n")?
             }
         },
-        "mail:retry" | "mail:confirm" => {
+        "mail:retry" | "mail:confirm" | "mail:discard" | "mail:finish" => {
             let id = std.num.parse_i64(std.sys.Env.arg(1) ?? "") ?? fail sql.Error.Usage
             if id <= 0 || std.sys.Env.arg(2).is_some() { fail .Usage }
+            if action == "mail:finish" { return finish_delivery(id)? }
             let query = if action == "mail:retry" {
-                "UPDATE leaves_mail SET claimed=CASE WHEN envelope='' THEN 0 ELSE 4 END WHERE id=? AND claimed IN (2,3)"
+                "UPDATE leaves_mail SET claimed=CASE WHEN envelope='' THEN 0 ELSE 4 END WHERE id=? AND claimed IN (2,3,5)"
+            } else if action == "mail:discard" {
+                "DELETE FROM leaves_mail WHERE id=? AND claimed=5"
             } else {
-                "DELETE FROM leaves_mail WHERE id=? AND claimed=2"
+                "UPDATE leaves_mail SET claimed=6 WHERE id=? AND claimed=2"
             }
             if sql.exec(query, [sql.int(id)])? != 1 { fail .NotFound }
+            if action == "mail:confirm" { finish_delivery(id)? }
         },
         "mail:deliver" | "mail:work" => deliver_letters(action == "mail:work")?,
         _ => fail .Usage,

@@ -132,7 +132,7 @@ func (m *gatewayMetrics) render(queues map[string]*int64) string {
 		}
 		gauge("job_schedules", *queues["schedules"])
 		fmt.Fprintln(&b, "# TYPE leaves_mail gauge")
-		for _, state := range []string{"pending", "claimed", "held", "failed"} {
+		for _, state := range []string{"pending", "claimed", "held", "failed", "suppressed", "callback"} {
 			if count := queues["mail_"+state]; count != nil {
 				fmt.Fprintf(&b, "leaves_mail{state=%q} %d\n", state, *count)
 			}
@@ -183,14 +183,16 @@ func (g *gateway) probe(ctx context.Context, queues bool) (map[string]*int64, bo
 			return nil, false
 		}
 	}
-	// Older apps report only pending and claimed. Never present missing
-	// measurements as zeros during a rolling upgrade.
-	_, held := values["mail_held"]
-	_, failed := values["mail_failed"]
-	if held || failed {
-		for _, name := range []string{"mail_held", "mail_failed"} {
-			if n := values[name]; n == nil || *n < 0 {
-				return nil, false
+	// Optional pairs were added in successive queue versions. Never report
+	// a missing measurement as zero when reading an older application.
+	for _, pair := range [][2]string{{"mail_held", "mail_failed"}, {"mail_suppressed", "mail_callback"}} {
+		_, first := values[pair[0]]
+		_, second := values[pair[1]]
+		if first || second {
+			for _, name := range pair {
+				if n := values[name]; n == nil || *n < 0 {
+					return nil, false
+				}
 			}
 		}
 	}

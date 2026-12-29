@@ -152,6 +152,9 @@ func TestDeliveryCounters(t *testing.T) {
 	}{
 		{"", true},
 		{`,"mail_failed":1,"mail_held":2`, true},
+		{`,"mail_failed":1,"mail_held":2,"mail_callback":4,"mail_suppressed":5`, true},
+		{`,"mail_failed":1,"mail_held":2,"mail_callback":4`, false},
+		{`,"mail_suppressed":-1,"mail_callback":0`, false},
 		{`,"mail_failed":1`, false},
 		{`,"mail_failed":-1,"mail_held":2`, false},
 		{`,"mail_failed":null,"mail_held":2`, false},
@@ -168,6 +171,9 @@ func TestDeliveryCounters(t *testing.T) {
 		body := newMetrics().render(values)
 		if strings.Contains(body, `leaves_mail{state="held"} 2`) != (test.valid && test.extra != "") {
 			t.Fatal("unexpected held count", test)
+		}
+		if strings.Contains(body, `leaves_mail{state="callback"} 4`) != (test.valid && strings.Contains(test.extra, "mail_callback")) {
+			t.Fatal("unexpected callback count", test)
 		}
 		if !test.valid && strings.Contains(body, "leaves_mail{") {
 			t.Fatal("partial data published")

@@ -45,12 +45,15 @@ priv fn add_mailer(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fai
     }
     let updated = std.sys.Fs.read_text(config)?
     let files: Vec<(str, str)> = []
+    let callbacks = std.sys.Fs.exists("config/mail_callbacks.blood")?
     let methods = "namespace app.$name\n"
     let tests = "namespace app\n"
     for action in args[3..args.len()] {
         if !identifier(action) || action.len() > 45 { fail std.Malformed { at: 0 } }
         updated = register_mailer(updated, "$name/$action", "$name.r#$action(value)?", false)?
-        methods.push("\npub fn r#$action(value: str) -> app.MailMessage fails { sql.Error } {\n    app.view_$name.r#$action(value)?\n}\n")
+        let render = "app.view_$name.r#$action(value)?"
+        let code = if callbacks { "let message = $render\n    message.mailer = \"$name/$action\"\n    message" } else { render }
+        methods.push("\npub fn r#$action(value: str) -> app.MailMessage fails { sql.Error } {\n    $code\n}\n")
         let subject = action.replace("_", " ")
         let title = "${std.text.ascii_upper_str(subject[0..1].clone())}${subject[1..subject.len()]}"
         let view = MAILER_VIEW.replace("@name", name).replace("@action", action).replace("@subject", title)
@@ -69,6 +72,7 @@ priv fn add_mailer(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fai
 priv const MAILERS: str = r###"namespace app
 
 pub struct MailMessage {
+    pub mailer: str = "direct",
     pub subject: str,
     pub body: str,
     pub parts: MailParts = MailParts {},
@@ -79,7 +83,7 @@ pub fn MailMessage.deliver_later(message: MailMessage, to: str, cc: str = "", bc
 }
 
 pub fn MailMessage.deliver_to(message: MailMessage, target: MailRecipients) needs { sql.Db } fails { sql.Error } {
-    queue_letter(target, message.subject, message.body, .None, message.parts)?
+    queue_letter(target, message.subject, message.body, .None, message.parts, message.mailer)?
 }
 
 pub fn MailMessage.source(message: MailMessage, to: str, cc: str = "", bcc: str = "") -> str fails { sql.Error } {

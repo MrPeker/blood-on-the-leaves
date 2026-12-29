@@ -1,0 +1,24 @@
+namespace app
+
+priv fn before_deliver(delivery: MailDelivery) -> DeliveryDecision needs { sql.Db } fails { sql.Error } {
+    if delivery.mailer == "activity_mailer/report" && cache_read("pause_reports")? == .Some("yes") {
+        return .Suppress
+    }
+    .Send
+}
+
+priv fn around_deliver(mut attempt: MailAttempt) needs { sql.Db, std.sys.Process } fails { sql.Error } {
+    let report = attempt.delivery.mailer == "activity_mailer/report"
+    if report { cache_write("report_attempt_${attempt.delivery.id}", "started", 86400)? }
+    attempt.proceed()?
+    if report {
+        let result = if attempt.accepted() { "accepted" } else { "unconfirmed" }
+        cache_write("report_attempt_${attempt.delivery.id}", result, 86400)?
+    }
+}
+
+priv fn after_deliver(delivery: MailDelivery) needs { sql.Db } fails { sql.Error } {
+    if delivery.mailer == "activity_mailer/report" {
+        cache_write("last_report", "${delivery.id}", 86400)?
+    }
+}
