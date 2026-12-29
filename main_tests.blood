@@ -116,6 +116,31 @@ test "single nested associations require a unique reference and support explicit
     }
 }
 
+test "replacement is opt-in on unique references and needs transactional writers" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null } {
+        for dir in ["app/controllers", "app/models", "app/views", "app/jobs", "config", "db/migrate", "test"] {
+            std.sys.Fs.make_dir_all(dir)?
+        }
+        std.sys.write_text("app/nested.blood", "$NESTED$NESTED_FORMS")?
+        std.sys.write_text("app/transactions.blood", TRANSACTIONS)?
+        std.sys.write_text("app/routing.blood", "")?
+        std.sys.write_text("config/nested.blood", NESTED_CONFIG)?
+        std.sys.write_text("config/routes.blood", callback_registry(routes([], [], [], []), [], true))?
+        assert scaffold(["g", "scaffold", "Post", "title:string"])? == 0
+        assert scaffold(["g", "scaffold", "Note", "post:references", "text:string"])? == 0
+        assert scaffold(["g", "scaffold", "Cover", "post:references:unique", "title:string"])? == 0
+        assert nested(["g", "nested", "Post", "Note", "--replace=auto"])? == 1
+        assert nested(["g", "nested", "Post", "Cover", "--replace=auto", "--update-only"])? == 1
+        let both: Option<u8> = try nested(["g", "nested", "Post", "Cover", "--replace=auto", "--replace=explicit"])
+        assert both.is_none()
+        assert std.sys.Fs.read_text("config/nested.blood")? == NESTED_CONFIG
+        assert nested(["g", "nested", "Post", "Cover", "--replace=auto"])? == 0
+        let config = std.sys.Fs.read_text("config/nested.blood")?
+        assert config.contains("replacement: .Automatic")
+        assert config.contains("single: true, destroy: false, replace: true")
+    }
+}
+
 test "register model callbacks without adding routes and preserve the index on failure" {
     provide { std.sys.MemFs, std.sys.Stdio.Null } {
         for dir in ["app/controllers", "app/models", "app/views", "app/jobs", "config", "db/migrate", "test"] {

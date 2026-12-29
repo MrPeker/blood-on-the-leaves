@@ -43,13 +43,21 @@ for (const section of document.querySelectorAll('[data-collection]')) {
     add.hidden = section.hasAttribute('data-single') && !!section.querySelector('fieldset');
   };
   const destroy = section.querySelector('[data-destroy]');
+  const replace = section.querySelector('[data-replace]');
   if (destroy) {
     const toggle = () => {
-      for (const field of destroy.closest('fieldset').querySelectorAll('input:not([type=hidden]),textarea,select')) {
-        if (field !== destroy) field.required = !destroy.checked && field.tagName !== 'SELECT';
+      for (const field of destroy.closest('fieldset').querySelectorAll('input:not([type=hidden],[type=checkbox]),textarea,select')) {
+        field.required = !destroy.checked && field.tagName !== 'SELECT';
       }
     };
-    destroy.addEventListener('change', toggle);
+    destroy.addEventListener('change', () => {
+      if (destroy.checked && replace) replace.checked = false;
+      toggle();
+    });
+    if (replace) replace.addEventListener('change', () => {
+      if (replace.checked) destroy.checked = false;
+      toggle();
+    });
     toggle();
   }
   refresh();

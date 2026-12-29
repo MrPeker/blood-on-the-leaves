@@ -30,6 +30,7 @@ priv const NESTED_LOOP: str = r###"    errdefer { tx.cancel() }
 priv fn nested(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
     let destroy = false
     let update_only = false
+    let replacement = ""
     let via = ""
     for option in args[4..args.len()] {
         if option == "--allow-destroy" && !destroy { destroy = true }
@@ -38,6 +39,8 @@ priv fn nested(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails {
             if !identifier(via) { fail std.Malformed { at: 0 } }
         }
         else if option == "--update-only" && !update_only { update_only = true }
+        else if option == "--replace=auto" && replacement.is_empty() { replacement = "Automatic" }
+        else if option == "--replace=explicit" && replacement.is_empty() { replacement = "Explicit" }
         else { fail std.Malformed { at: 0 } }
     }
     let base = snake(args[2])
@@ -58,6 +61,16 @@ priv fn nested(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails {
     if update_only && !single {
         std.sys.Stdio.eprintln("--update-only requires a unique reference.")
         return 1
+    }
+    if !replacement.is_empty() {
+        if !single || update_only {
+            std.sys.Stdio.eprintln("--replace requires a unique reference and cannot be combined with --update-only.")
+            return 1
+        }
+        if !model.contains("policy.replacement") || !std.sys.Fs.read_text("app/nested.blood")?.contains("pub enum Replacement") {
+            std.sys.Stdio.eprintln("Generate a fresh application and child scaffold with replacement support.")
+            return 1
+        }
     }
     let field = if single { child_base.clone() } else { child.clone() }
     let label = "$parent.${field}_attributes"
@@ -85,7 +98,12 @@ priv fn nested(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails {
             return 1
         }
         options.push(", single: true, destroy: $destroy")
-        policy = "SinglePolicy { allow_destroy: $destroy, update_only: $update_only }"
+        let mode = ""
+        if !replacement.is_empty() {
+            options.push(", replace: true")
+            mode = ", replacement: .$replacement"
+        }
+        policy = "SinglePolicy { allow_destroy: $destroy, update_only: $update_only$mode }"
         let prefill = PREFILL.replace("@parent", parent).replace("@child", child).replace("@ref", key).replace("@field", field)
         config = config.replace("-> Vec<(str, str)> fails { sql.Error }", "-> Vec<(str, str)> needs { sql.Db } fails { sql.Error }")
             .replace("    return values", "${prefill}    return values")
@@ -117,6 +135,7 @@ priv const NESTED: str = r###"namespace app
 pub struct Collection {
     pub name: str,
     pub items: Vec<std.json.Value>,
+    pub from_form: bool = false,
 }
 
 pub fn collections(req: http.Request, parent: str, fields: Vec<str>) -> Vec<Collection> fails { http.Answered } {
@@ -158,22 +177,28 @@ pub fn nested_groups(root: std.json.Value, parent: str, fields: Vec<str>) -> Vec
     groups
 }
 
+@derive(Copy, Eq)
+pub enum Replacement { Disabled, Explicit, Automatic }
+
 @derive(Copy)
 pub struct SinglePolicy {
     pub allow_destroy: bool,
     pub update_only: bool,
+    pub replacement: Replacement = .Disabled,
 }
 
 pub struct Child {
     pub id: i64,
     pub destroy: bool,
+    pub replace_id: i64,
     pub data: str,
 }
 
-pub fn child(item: std.json.Value, fields: Vec<str>, owner: str, parent: i64, allow_destroy: bool, current: i64 = 0, type_key: str = "", target: str = "") -> Child fails { http.Answered } {
+pub fn child(item: std.json.Value, fields: Vec<str>, owner: str, parent: i64, allow_destroy: bool, current: i64 = 0, type_key: str = "", target: str = "", replacement: Replacement = .Disabled) -> Child fails { http.Answered } {
     let .Object { keys, values } = item.clone() else { fail reject(422) }
     let id: i64 = 0
     let destroy = false
+    let replace = false
     let seen: Vec<str> = []
     for i in 0..keys.len() {
         let key = keys.get(i)
@@ -189,10 +214,21 @@ pub fn child(item: std.json.Value, fields: Vec<str>, owner: str, parent: i64, al
                 destroy = value
                 if destroy && !allow_destroy { fail reject(422) }
             },
+            "_replace" => {
+                if replacement == .Disabled { fail reject(422) }
+                let .Bool { value } = values.get(i) else { fail reject(422) }
+                replace = value
+            },
             _ => if !fields.contains(key) { fail reject(422) },
         }
     }
-    if id == 0 && !destroy { id = current }
+    let replace_id: i64 = 0
+    if id == 0 && seen.contains("_replace") { fail reject(422) }
+    if replace {
+        if destroy { fail reject(422) }
+        replace_id = id
+        id = 0
+    } else if id == 0 && !destroy { id = current }
     if id == 0 {
         keys.push(owner.clone())
         values.push(.Number { value: std.json.Number { text: "$parent" } })
@@ -202,7 +238,7 @@ pub fn child(item: std.json.Value, fields: Vec<str>, owner: str, parent: i64, al
         }
     }
     let data: std.json.Value = .Object { keys: move keys, values: move values }
-    Child { id, destroy, data: std.json.encode(data) }
+    Child { id, destroy, replace_id, data: std.json.encode(data) }
 }
 "###
 
@@ -214,6 +250,17 @@ priv const SINGLE_LOOKUP: str = r###"    if group.items.len() != 1 { fail app.re
     }
 "###
 
+priv const REPLACE_CHILD: str = r###"            let previous = edit.replace_id
+            // A form for a missing child must not overwrite a concurrent insert.
+            if previous == 0 && policy.replacement == .Automatic && !group.from_form {
+                if one_for_@ref(parent)? is .Some(row) { previous = row.id }
+            }
+            if previous > 0 {
+                if locked(previous)?.r#@ref != parent { fail .NotFound }
+                destroy_in(mut tx, previous)?
+            }
+"###
+
 priv const CHILD_WRITER: str = r###"pub fn write_@writer(@tx_paramparent: i64, group: app.Collection, @policy) needs { sql.Db } fails { sql.Error, http.Answered } {
 @lookup    let seen: Vec<i64> = []
     for item in group.items {
@@ -222,7 +269,7 @@ priv const CHILD_WRITER: str = r###"pub fn write_@writer(@tx_paramparent: i64, g
             if edit.destroy { @skip }
             let input = std.json.decode<Input>(edit.data) ?? fail app.reject(422)
             if !valid(input) { fail app.reject(422) }
-            let _ = create@in_tx(@tx_arginput)?
+@replace_child            let _ = create@in_tx(@tx_arginput)?
         } else {
             if seen.contains(edit.id) { fail app.reject(422) }
             seen.push(edit.id)
@@ -264,6 +311,7 @@ priv struct Relation {
     fields: Vec<(str, str)>,
     single: bool = false,
     destroy: bool = false,
+    replace: bool = false,
 }
 
 priv struct FormRow {
@@ -285,7 +333,7 @@ priv fn form_rows(rel: Relation, pairs: [(str, str)]) -> Vec<FormRow> fails { ht
             if c < '0' || c > '9' { fail reject(422) }
         }
         let key = parts[last][0..parts[last].len()-1]
-        let known = key == "_new" || (rel.single && (key == "id" || (rel.destroy && key == "_destroy")))
+        let known = key == "_new" || (rel.single && (key == "id" || (rel.destroy && key == "_destroy") || (rel.replace && key == "_replace")))
         for field in rel.fields {
             if field.0 == key && key != rel.owner && key != rel.type_key { known = true }
         }
@@ -326,6 +374,9 @@ pub fn form_collections(parent: str, pairs: [(str, str)]) -> Vec<Collection> fai
             }
             let destroy = rel.single && http.Form.get_cloned(row.pairs, "_destroy").is_some() && read_bool(row.pairs, "_destroy")?
             if destroy { fields.push("\"_destroy\":true") }
+            if rel.replace && http.Form.get_cloned(row.pairs, "_replace").is_some() && read_bool(row.pairs, "_replace")? {
+                fields.push("\"_replace\":true")
+            }
             for field in rel.fields {
                 if destroy { break }
                 let key = field.0
@@ -341,7 +392,7 @@ pub fn form_collections(parent: str, pairs: [(str, str)]) -> Vec<Collection> fai
             let data = "{${std.text.join(fields, ",")}}"
             items.push(std.json.decode<std.json.Value>(data) ?? fail reject(422))
         }
-        if !items.is_empty() { groups.push(Collection { name: rel.name.clone(), items: move items }) }
+        if !items.is_empty() { groups.push(Collection { name: rel.name.clone(), items: move items, from_form: true }) }
     }
     groups
 }
@@ -361,7 +412,11 @@ priv fn child_fields(rel: Relation, index: str, pairs: [(str, str)]) -> str {
     }
     if id.is_empty() {
         out.push("<button type='button' class='danger' data-remove>Remove</button>")
-    } else if rel.destroy {
+    } else if rel.replace {
+        let checked = if (http.Form.get_cloned(pairs, "_replace") ?? "") == "true" { " checked" } else { "" }
+        out.push("<label><input data-replace type='checkbox' name='${prefix}[_replace]' value='true'$checked> Replace $label and delete the old record</label>")
+    }
+    if !id.is_empty() && rel.destroy {
         let checked = if (http.Form.get_cloned(pairs, "_destroy") ?? "") == "true" { " checked" } else { "" }
         out.push("<label><input data-destroy type='checkbox' name='${prefix}[_destroy]' value='true'$checked> Delete $label</label>")
     }

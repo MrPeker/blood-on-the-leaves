@@ -2,7 +2,7 @@
 
 Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite by default. You can generate a PostgreSQL application for development and testing.
 
-[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.23.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.23.0/leaves-0.23.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
+[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.24.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.24.0/leaves-0.24.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
 
 ## Run a blog
 
@@ -75,7 +75,17 @@ Send `{"location_attributes":{"place":"Reed pond"}}` with a JSON PATCH request t
 
 To edit the location separately, open `/posts/1/location/edit`. Replace 1 with your post ID. Use `/posts/1/location/new` to add a missing location. A second POST to the same location returns 409 for JSON.
 
-See [Nested writes](https://leaves.mrpeker.com/docs#nested) for updates, deletion controls and limits.
+### Replace a related record
+
+Choose a policy when registering a unique reference. The [board](https://github.com/MrPeker/leaves-board#replace-a-brief) uses explicit replacement.
+
+```sh
+leaves g nested Project Brief --replace=explicit --allow-destroy
+```
+
+Send `{"brief_attributes":{"id":1,"_replace":true,"summary":"Second edition"}}` to the project with PATCH. Use the current brief ID. This deletes the previous brief and its attachment. The new record gets a different ID. An old ID returns 404.
+
+Use `--replace=auto` only if a JSON object without an ID should also replace the existing record. Omit the object to keep the record. A failed insert rolls back the deletion and the parent changes. See [Nested writes](https://leaves.mrpeker.com/docs#nested) for forms, callbacks and policy choices.
 
 ## Add labels to posts and comments
 
@@ -313,9 +323,9 @@ Leaves and the two examples use the [MIT + No Capture License, version 1.1](LICE
 
 ## Upgrading
 
-Install 0.23 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. For monitoring, include the new `app/monitoring.blood` file and update `main.blood`. Rebuild both the application and the gateway.
+Install 0.24 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. For replacement, update `app/nested.blood`, `config/nested.blood`, the generated child model and the browser assets together. Rebuild both the application and the gateway.
 
-Back up the database. Rehearse the upgrade on a copy. Move custom scripts to `app/assets/javascripts`. Run `leaves assets:precompile` and rebuild. This release adds no database tables to 0.22. Apply any pending migrations. Run `leaves db:verify` before starting the new server. Skip the seed script. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for earlier releases.
+Back up the database. Rehearse the upgrade on a copy. Move custom scripts to `app/assets/javascripts`. Run `leaves assets:precompile` and rebuild. This release adds no database tables to 0.23. Apply any pending migrations. Run `leaves db:verify` before starting the new server. Skip the seed script. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for earlier releases.
 
 ## Scope and limits
 
@@ -325,7 +335,7 @@ The design draws on the [Rails guides](https://guides.rubyonrails.org/). Leaves 
 
 | Area | Available now | Remaining work |
 | --- | --- | --- |
-| Models | Typed CRUD, filters, association preloading, polymorphic references with explicit parent types, one-to-one and collection writes, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination and constraints | Adding parent types without a schema change, automatic replacement of a single child, routing across databases and replicas |
+| Models | Typed CRUD, filters, association preloading, polymorphic references with explicit parent types, one-to-one and collection writes, optional child replacement, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination and constraints | Adding parent types without a schema change, nullable references, routing across databases and replicas |
 | Controllers and views | Singular, nested and shallow resource routes, prefixes, action filters, named paths, polymorphic paths and URLs, standalone pages, HTML forms, JSON, PATCH, custom routes, local and shared HTTPS sessions, origin checks, one-time notices and development page refresh | Deeper nesting, mounted engines, host constraints, full localization and code reload within a running process |
 | Operations | SQLite and PostgreSQL migrations, pooled PostgreSQL connections with verified TLS, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery, a service launcher, JSON access logs, health checks and local Prometheus metrics | Multi-node orchestration, distributed tracing, alerts and disaster recovery drills at scale |
 | Other Rails components | Shared layout, fingerprinted assets, automatic stylesheet updates, CSS and script references, binary attachments, outgoing mail queue, sendmail adapter, cache, inline formatting, named and per-record WebSocket subscriptions, ordered JSON broadcasts, transactional channel actions and reader/editor roles | Inbound mail, visual editor, durable event delivery and replay, account recovery, per-record permissions |

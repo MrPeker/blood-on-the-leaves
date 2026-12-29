@@ -294,6 +294,7 @@ priv struct Features {
     routing: bool = false,
     callbacks: bool = false,
     singles: bool = false,
+    replacement: bool = false,
     singular_routes: bool = false,
     singleton: bool = false,
 }
@@ -381,6 +382,7 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
                 associations.push(POLY_TARGET.replace("@guard", guard).replace("@parent", parent).replace("@tag", tag).replace("@ref", key).replace("@target", target))
                 if nested_writes {
                     associations.push(CHILD_WRITER.replace("@policy", "allow_destroy: bool")
+                        .replace("@replace_child", "")
                         .replace("@lookup", "").replace("@current", ", 0, \"$tag\", type_$guard()")
                         .replace("@skip", "continue").replace("@ownership", "!owns_$guard(locked(edit.id)?, parent)")
                         .replace("@writer", guard).replace("@ref", key))
@@ -407,9 +409,12 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
             }
             if nested_writes {
                 let single = field.unique && singles
+                let replacement = single && features.replacement
+                let current = if replacement { ", current, \"\", \"\", policy.replacement" } else if single { ", current" } else { "" }
                 associations.push(CHILD_WRITER.replace("@policy", if single { "policy: app.SinglePolicy" } else { "allow_destroy: bool" })
                     .replace("@lookup", if single { SINGLE_LOOKUP } else { "" })
-                    .replace("@current", if single { ", current" } else { "" })
+                    .replace("@current", current)
+                    .replace("@replace_child", if replacement { REPLACE_CHILD } else { "" })
                     .replace("@skip", if single { "fail app.reject(422)" } else { "continue" })
                     .replace("@ownership", "locked(edit.id)?.r#@ref != parent")
                     .replace("@writer", key).replace("@ref", key))

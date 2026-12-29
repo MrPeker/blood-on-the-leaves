@@ -1,6 +1,6 @@
 # Project board
 
-An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.23 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
+An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.24 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
 Run these commands from this directory. Seed a new database once.
 
@@ -89,6 +89,22 @@ curl -X PATCH http://127.0.0.1:3000/projects/1 \
 
 Omit the ID to create a brief. A second brief for the same project returns 409. Omit the entire object to keep the brief unchanged.
 
+### Replace a brief
+
+The board uses [explicit replacement](https://leaves.mrpeker.com/docs#nested). Open the project edit form. Enter the new summary. Select **Replace brief and delete the old record**, then save. This deletes the old brief and its attachments. The new brief gets a different ID. The project URL stays the same.
+
+For JSON, get the current brief ID first. Use that ID in place of 1 below. This request deletes the previous brief.
+
+```sh
+curl http://127.0.0.1:3000/projects/1/brief
+curl -X PATCH http://127.0.0.1:3000/projects/1 \
+  -H 'Content-Type: application/json' \
+  -d '{"brief_attributes":{"id":1,"_replace":true,"summary":"Second edition"}}'
+curl http://127.0.0.1:3000/projects/1/brief
+```
+
+If another editor already replaced the brief, the old ID returns 404. Reload the project before editing again. A validation failure cancels the entire request, including changes to the project and its tasks.
+
 ## Work with one project
 
 Open [tasks for project 1](http://127.0.0.1:3000/projects/1/tasks). New tasks use the project ID in the URL. The board builds edit links with `app.route_project_tasks(project.id).edit_path(task.id)`.
@@ -175,7 +191,7 @@ The first notice appears on the board. The second appears only on the page for t
 
 A notice appears as plain text. It does not reload the page. New subscribers receive future messages only. The database retains up to 256 messages across all channels. Keep sensitive data out of messages and shell arguments. See [live updates](https://leaves.mrpeker.com/docs#access).
 
-Back up the database. Update the application and gateway together to 0.23. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
+Back up the database. Update the application and gateway together to 0.24. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
 
 Open `/board` over HTTPS. Run `./app-server broadcast BoardChannel` in the same database environment to refresh connected pages. Run `./app-server broadcast ReviewChannel` to notify subscribers to the editor-only channel. The board does not subscribe to that channel.
 

@@ -302,9 +302,12 @@ def verify_service(base, options):
             )
             reply = client.getresponse()
             raw = reply.read()
-            assert reply.status == status, (method, path, reply.status)
+            expected = status if isinstance(status, tuple) else (status,)
+            assert reply.status in expected, (method, path, reply.status)
             assert reply.getheader("X-Request-Id") not in (None, "", "forged")
             assert reply.getheader("X-Leaves-Route") is None
+            if isinstance(status, tuple):
+                return reply.status
             if login and status == 303:
                 return reply.getheader("Set-Cookie").split(";")[0]
             return json.loads(raw) if raw and status in (200, 201) else None
@@ -404,6 +407,26 @@ def verify_service(base, options):
         call("PATCH", "/api/v1" + singular, 405, editor, patch)
         assert call("PATCH", singular, 200, editor, patch) == {**brief, **patch}
         assert call("GET", "/api/v1" + singular, 200, reader) == {**brief, **patch}
+        replacement = {
+            "brief_attributes": {"id": brief["id"], "_replace": True, **patch}
+        }
+        call("PATCH", path, 403, reader, replacement)
+        assert call("GET", singular, 200, reader) == {**brief, **patch}
+        # Competing editor submissions both name the original brief.
+        with ThreadPoolExecutor(2) as clients:
+            results = list(
+                clients.map(
+                    lambda _: call("PATCH", path, (200, 404), editor, replacement),
+                    range(2),
+                )
+            )
+        assert sorted(results) == [200, 404]
+        call("PATCH", path, 404, editor, replacement)
+        call("GET", f"/briefs/{brief['id']}", 404, reader)
+        new_brief = call("GET", singular, 200, reader)
+        assert new_brief["id"] != brief["id"]
+        assert new_brief == {**brief, **patch, "id": new_brief["id"]}
+        brief = new_brief
         notes = path + "/notes"
         note = {"body": "Check binding"}
         call("POST", notes, 403, reader, note)

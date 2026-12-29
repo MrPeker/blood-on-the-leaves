@@ -20,7 +20,7 @@ priv fn import_one(mut tx: Transaction, value: std.json.Value) -> i64 needs { sq
         for item in group.items {
             let .Object { keys: fields, .. } = item.clone() else { fail reject(422) }
             for k in 0..fields.len() {
-                if fields.get(k) == "id" || fields.get(k) == "_destroy" { fail reject(422) }
+                if fields.get(k) == "id" || fields.get(k) == "_destroy" || fields.get(k) == "_replace" { fail reject(422) }
             }
         }
     }

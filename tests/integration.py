@@ -114,12 +114,14 @@ def check_forms(port):
         client.close()
 
 
-def file_request(port, method, expected, data=None, **headers):
+def file_request(
+    port, method, expected, data=None, *, path="/posts/1/attachment", **headers
+):
     client = HTTPConnection("127.0.0.1", port, timeout=5)
     try:
         client.request(
             method,
-            "/posts/1/attachment",
+            path,
             data,
             {"Content-Type": "application/octet-stream", **headers},
         )
@@ -728,6 +730,115 @@ def verify_tasks(app):
         assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
 
 
+def check_automatic_replacement(app):
+    subprocess.run([CLI, "new", app], check=True)
+    for spec in (
+        "scaffold Book title:string",
+        "scaffold Cover book:references:unique color:string:unique",
+        "scaffold Note cover:references body:text",
+        "nested Book Cover --replace=auto",
+    ):
+        subprocess.run([CLI, "g", *spec.split()], cwd=app, check=True)
+    model = app / "app/models/covers.blood"
+    signature = "pub fn on_change(phase: Phase, row: Record)"
+    callback = """    if phase == .AfterCreate && row.color == "reject" { fail .Constraint }
+    match phase {
+        .AfterCommit { operation } | .AfterRollback { operation } => {
+            let outcome = if phase is .AfterCommit { .. } { "commit" } else { "rollback" }
+            let name = match operation { .Create => "create", .Update => "update", .Destroy => "destroy" }
+            let events = app.cache_read("changes")? ?? ""
+            app.cache_write("changes", "$events $outcome-$name-${row.color}", 3600)?
+        },
+        _ => {},
+    }"""
+    start = signature + " fails { sql.Error } {"
+    source = model.read_text()
+    assert source.count(start) == 1
+    model.write_text(
+        source.replace(
+            start, signature + " needs { sql.Db } fails { sql.Error } {\n" + callback
+        )
+    )
+    subprocess.run([CLI, "check"], cwd=app, check=True)
+    subprocess.run(["blood", "build", "--dev", "-o", "app-server"], cwd=app, check=True)
+
+    def events():
+        return subprocess.check_output(
+            ["./app-server", "cache:read", "changes"], cwd=app, text=True
+        ).strip()
+
+    parent = "/books/1"
+    key = "cover_attributes"
+    file = "/covers/1/attachment"
+    with server(app) as port:
+        for color in ("red", "blue"):
+            request(
+                port, "POST", "/books", 201, {"title": color, key: {"color": color}}
+            )
+        file_request(port, "PUT", 204, b"Cover art", path=file)
+        before = request(port, "GET", "/covers", 200)
+        revision = request(port, "GET", "/_leaves/revision", 200)
+        # A new-child form opened before another editor added a cover.
+        client = HTTPConnection("127.0.0.1", port, timeout=5)
+        try:
+            data = {
+                "_method": "patch",
+                "title": "Stale",
+                f"{key}[_new]": "1",
+                f"{key}[color]": "stale",
+            }
+            client.request(
+                "POST",
+                parent,
+                urlencode(data),
+                {
+                    "Origin": f"http://127.0.0.1:{port}",
+                    "Content-Type": "application/x-www-form-urlencoded",
+                },
+            )
+            reply = client.getresponse()
+            assert reply.status == 422 and b"role='alert'" in reply.read()
+        finally:
+            client.close()
+        for invalid in (
+            {"_replace": False, "color": "missing ID"},
+            {"id": 1, "_destroy": True},
+        ):
+            request(port, "PATCH", parent, 422, {key: invalid})
+        request(
+            port, "PATCH", parent, 409, {"title": "Duplicate", key: {"color": "blue"}}
+        )
+        assert events().endswith("rollback-destroy-red")
+        request(
+            port, "PATCH", parent, 409, {"title": "Callback", key: {"color": "reject"}}
+        )
+        assert events().endswith("rollback-destroy-red rollback-create-reject")
+        assert request(port, "GET", "/_leaves/revision", 200) == revision
+        assert request(port, "GET", "/covers", 200) == before
+        assert request(port, "GET", parent, 200)["title"] == "red"
+        assert file_request(port, "GET", 200, path=file)[0] == b"Cover art"
+        note = request(port, "POST", "/notes", 201, {"cover_id": 1, "body": "Keep"})
+        request(port, "PATCH", parent, 409, {key: {"color": "blocked"}})
+        assert request(port, "GET", "/covers", 200) == before
+        request(port, "DELETE", f"/notes/{note['id']}", 204)
+        request(port, "PATCH", parent, 200, {key: {"id": 1, "color": "amber"}})
+        assert events().endswith("commit-update-amber")
+        assert file_request(port, "GET", 200, path=file)[0] == b"Cover art"
+        request(port, "PUT", parent, 200, {"title": "New", key: {"color": "green"}})
+        assert events().endswith("commit-destroy-amber commit-create-green")
+    with server(app) as port:
+        assert request(port, "GET", parent, 200)["title"] == "New"
+        request(port, "GET", "/covers/1", 404)
+        file_request(port, "GET", 404, path=file)
+        other, saved = request(port, "GET", "/covers", 200)
+        assert other == before[1]
+        assert saved["book_id"] == 1 and saved["color"] == "green" and saved["id"] > 2
+        file_request(port, "GET", 404, path=f"/covers/{saved['id']}/attachment")
+    print(
+        "Automatic replacement, stale forms, callbacks, attachment cleanup and rollback passed"
+    )
+
+
 def build_app(app, *flags):
     subprocess.run([CLI, "new", app, *flags], check=True)
     notice = app / "LICENSE.leaves"
@@ -908,6 +1019,7 @@ if __name__ == "__main__":
             assert result.returncode != 0
         exercise(app)
         session_checks(app)
+        check_automatic_replacement(Path(tmp) / "books")
         with tempfile.TemporaryDirectory() as task_dir:
             tasks = Path(task_dir)
             (tasks / "db").mkdir()

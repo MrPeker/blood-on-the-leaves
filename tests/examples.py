@@ -372,6 +372,7 @@ def locations(port):
     assert "name='location_attributes[id]' value='1'" in edit
     assert "name='location_attributes[place]' value='Reed pond'" in edit
     assert "location_attributes[post_id]" not in edit
+    assert "location_attributes[_replace]" not in edit
     request(port, "POST", "/locations", 409, {"post_id": 1, "place": "Duplicate"})
     before = request(port, "GET", "/posts/1", 200)
     revision = request(port, "GET", "/_leaves/revision", 200)
@@ -384,6 +385,7 @@ def locations(port):
         {"place": " "},
         {"id": 0},
         {"_destroy": True},
+        {"id": first["id"], "_replace": True, "place": "Rejected"},
         {"unknown": 2},
     ):
         request(port, "PATCH", "/posts/1", 422, {"title": "Rejected", key: invalid})
@@ -438,6 +440,70 @@ def briefs(port):
     )
     assert "Print &lt;proofs&gt;" in page(port, "/board")
     assert "Print &lt;proofs&gt;" in page(port, "/projects/1/edit")
+    return replace_brief(port)
+
+
+def replace_brief(port):
+    parent = "/projects/1"
+    path = parent + "/brief"
+    key = "brief_attributes"
+    before = request(port, "GET", path, 200)
+    old = before["id"]
+    assert "name='brief_attributes[_replace]'" in page(port, parent + "/edit")
+    revision = request(port, "GET", "/_leaves/revision", 200)
+    channels = channel_revisions(port)
+    change = {"id": old, "_replace": True, "summary": "Second edition"}
+    for invalid in (
+        {"_replace": True, "summary": "No ID"},
+        {**change, "_destroy": True},
+        {**change, "_replace": "true"},
+        {**change, "project_id": 1},
+        {**change, "summary": " "},
+        {"id": old, "_replace": True},
+    ):
+        request(port, "PATCH", parent, 422, {"name": "Rejected", key: invalid})
+    request(
+        port,
+        "PATCH",
+        parent,
+        422,
+        {"name": "Rejected", key: change, "tasks_attributes": [{"done": True}]},
+    )
+    assert request(port, "GET", parent, 200)["name"] == "Field guide"
+    assert request(port, "GET", path, 200) == before
+    assert channel_revisions(port) == channels
+    assert request(port, "GET", "/_leaves/revision", 200) == revision
+    other = request(port, "POST", "/projects", 201, {"name": "Other"})
+    other_path = f"/projects/{other['id']}"
+    request(port, "PATCH", other_path, 404, {key: change})
+    request(port, "DELETE", other_path, 204)
+    request(port, "PATCH", parent, 200, {key: change})
+    assert channel_revisions(port)["BoardChannel"] > channels["BoardChannel"]
+    saved = request(port, "GET", path, 200)
+    assert saved["id"] != old and saved["project_id"] == 1
+    assert saved["summary"] == change["summary"]
+    request(port, "GET", f"/briefs/{old}", 404)
+    request(port, "PATCH", parent, 404, {key: change})
+    form = {
+        "_method": "patch",
+        "name": "Field guide",
+        f"{key}[id]": str(saved["id"]),
+        f"{key}[_replace]": "true",
+        f"{key}[summary]": "Revised <brief>",
+    }
+    rejected = post_form(port, parent, {**form, "name": ""}, 422)
+    assert "Revised &lt;brief&gt;" in rejected
+    assert "name='brief_attributes[_replace]' value='true' checked" in rejected
+    post_form(port, parent, {**form, f"{key}[_destroy]": "true"}, 422)
+    assert request(port, "GET", path, 200) == saved
+    post_form(port, parent, form, 303, parent)
+    updated = request(port, "GET", path, 200)
+    assert updated["id"] != saved["id"] and updated["summary"] == "Revised <brief>"
+    post_form(port, parent, {**form, "name": "Stale"}, 404)
+    assert request(port, "GET", parent, 200)["name"] == "Field guide"
+    assert request(port, "GET", "/briefs", 200) == [updated]
+    assert "Revised &lt;brief&gt;" in page(port, "/board")
+    return updated
 
 
 def nested_tasks(port):
@@ -669,6 +735,7 @@ def check_import(app, options, parent, child, primary, values, detail, page_path
             {**first, key: [{"id": 1}]},
             {**first, single: {"id": 1}},
             {**first, single: {"_destroy": True}},
+            {**first, single: {"_replace": True, column: "Invalid replacement"}},
             {**first, single: []},
             {**first, single: {column: ""}},
             {**first, key: [{"_destroy": True}]},
@@ -874,10 +941,11 @@ def verify(base, databases=None):
         assert "Empty" in sections[0] and "Proofread" not in sections[0]
         assert "Open (0)" in sections[0] and "Proofread" in sections[1]
         request(port, "DELETE", f"/projects/{empty['id']}", 204)
-        briefs(port)
+        replaced = briefs(port)
         project_id = nested_tasks(port)
         task_routes(port, project_id)
     with server(board, **options) as port:
+        assert request(port, "GET", "/projects/1/brief", 200) == replaced
         assert request(port, "GET", f"/projects/{project_id}", 200)["name"] == "Final"
         assert [
             row["title"]
@@ -935,7 +1003,8 @@ def verify(base, databases=None):
         )
         with server(board, LEAVES_DATABASE=str(restored)) as port:
             assert "Check the margins" in page(port, "/board")
-            assert "Print &lt;proofs&gt;" in page(port, "/board")
+            assert request(port, "GET", "/projects/1/brief", 200) == replaced
+            assert "Revised &lt;brief&gt;" in page(port, "/board")
             assert all(row["done"] for row in request(port, "GET", "/tasks", 200))
     print("Both example applications passed")
 

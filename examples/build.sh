@@ -46,7 +46,7 @@ case "$1" in
     leaves g scaffold Brief project:references:unique summary:text
     leaves g routes Project Brief --singular
     leaves g routes Project Brief --singular --prefix=/api/v1 --only=show
-    leaves g nested Project Brief --allow-destroy
+    leaves g nested Project Brief --allow-destroy --replace=explicit
     leaves g routes Project Task
     leaves g routes Task --prefix=/api/v1 --only=index,show
     leaves g nested Project Task --allow-destroy

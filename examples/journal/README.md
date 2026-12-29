@@ -1,6 +1,6 @@
 # Field journal
 
-An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.23 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
+An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.24 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
 Run these commands from this directory. Seed a new database once.
 
@@ -97,6 +97,8 @@ curl -X PATCH http://127.0.0.1:3000/posts/1/location \
 
 The journal enables `--update-only`. A request without a location ID updates the existing location or creates one. To remove it, select **Delete location** on the edit form and save. This keeps the post and its comments.
 
+An update keeps the location ID and its attachments. The journal rejects `_replace` with status 422. See the [board example](https://github.com/MrPeker/leaves-board#replace-a-brief) for a form that can replace a related record.
+
 ## Comments for one post
 
 Open [comments on the second post](http://127.0.0.1:3000/posts/2/comments). Select **New record**. The post ID comes from the URL. Submit only the author and body.
@@ -192,7 +194,7 @@ To send a notice to everyone on the feed, run this command with the same databas
 
 A notice appears as plain text. It does not reload the page. New subscribers receive future messages only. The database retains up to 256 messages across all channels. Keep sensitive data out of messages and shell arguments. See [live updates](https://leaves.mrpeker.com/docs#access).
 
-Back up the database. Update the application and gateway together to 0.23. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
+Back up the database. Update the application and gateway together to 0.24. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
 
 Open `/read` over HTTPS. Run `./app-server broadcast JournalChannel` in the same database environment to refresh connected pages. Run `./app-server broadcast ReviewChannel` to notify subscribers to the editor-only channel. The feed does not subscribe to that channel.
 

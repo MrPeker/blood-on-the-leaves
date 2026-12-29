@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.23.0/leaves-0.23.0.zip">Leaves 0.23.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.23.0.zip
-cd leaves-0.23.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.24.0/leaves-0.24.0.zip">Leaves 0.24.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.24.0.zip
+cd leaves-0.24.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -134,7 +134,7 @@ for post in posts {
       <h1>Nested writes</h1>
       <p>Save a post and its comments in one transaction. If any change fails, the database rolls back the entire request.</p>
       <h2>Enable a collection</h2>
-      <p>Start in a new directory with Leaves 0.23. Generate the parent first. The child needs a reference to the parent.</p>
+      <p>Start in a new directory with Leaves 0.24. Generate the parent first. The child needs a reference to the parent.</p>
       <pre>leaves new notebook
 cd notebook
 leaves g scaffold Post title:string body:text
@@ -177,8 +177,28 @@ leaves server</pre>
   -H 'Content-Type: application/json' \
   -d '{"location_attributes":{"place":"Reed pond"}}'
 curl http://127.0.0.1:3000/locations</pre>
-      <p>Without an ID the default action is to insert a row. An existing row causes a 409 conflict. Use <code>--update-only</code> to update the existing row without its ID. Both modes create a row if none exists and you omit the ID.</p>
+      <p>Without an ID, the default action is to insert a row. An existing row causes a 409 conflict. The journal uses <code>--update-only</code> to keep the existing location ID and its attachment.</p>
       <p>To identify a row explicitly, send its positive integer <code>id</code> inside the object. A different parent or missing row returns 404. Deletion requires this ID, <code>_destroy: true</code> and <code>--allow-destroy</code>. Omit the object to leave the row unchanged. A list, null or an explicit <code>post_id</code> returns 422.</p>
+      <h2>Replace one related record</h2>
+      <p>Choose a policy when you register a unique reference. The table shows how Leaves handles a nested JSON object when the parent already has a child. Omit the object to keep the current record.</p>
+      <table><tr><th>Policy</th><th>No ID</th><th>Current ID</th></tr>
+      <tr><td>Default</td><td>409 conflict</td><td>Update</td></tr>
+      <tr><td>Update only</td><td>Update</td><td>Update</td></tr>
+      <tr><td>Explicit</td><td>409 conflict</td><td>Update or replace</td></tr>
+      <tr><td>Automatic</td><td>Replace</td><td>Update or replace</td></tr></table>
+      <p>If there is no child, all four policies create one from attributes without an ID. Supply all required fields. Leaves sets the parent reference.</p>
+      <p><strong>Replacement deletes the old child and its attachment.</strong> It creates a new child with a new ID. Use <code>--replace=explicit</code> to require the current ID and <code>"_replace":true</code>. Use <code>--replace=auto</code> only when every client understands the effect of omitting the ID. With either option, the current ID alone selects an update.</p>
+      <p>The <a href="#examples">board</a> registers its project brief with this command.</p>
+      <pre>leaves g nested Project Brief --replace=explicit --allow-destroy</pre>
+      <p>Start the board on port 3200. Open the project edit form. Enter the new summary, select <strong>Replace brief and delete the old record</strong>, then save. The form sends the old ID. A stale form cannot replace a newer brief. A new-child form can only insert a record, even in automatic mode.</p>
+      <p>For JSON, read the current brief first. Use its ID in the PATCH request. Run this example on disposable data.</p>
+      <pre>curl http://127.0.0.1:3200/projects/1/brief
+curl -X PATCH http://127.0.0.1:3200/projects/1 \
+  -H 'Content-Type: application/json' \
+  -d '{"brief_attributes":{"id":1,"_replace":true,"summary":"Second edition"}}'
+curl http://127.0.0.1:3200/projects/1/brief</pre>
+      <p>An old ID or an ID from another parent returns 404. Reload the project before editing again. Sending <code>_replace</code> without an ID or requesting both replacement and deletion returns 422. The separate <code>--allow-destroy</code> option controls deletion without a new record.</p>
+      <p>Leaves runs destroy and create <a href="#callbacks">callbacks</a> in one transaction. Invalid attributes, database constraints or a later nested write can cancel the change. A rollback restores the original child, its attachment and the parent. After commit, read the singular URL to get the new ID.</p>
       <h2>Allow deletion</h2>
       <p>Nested deletion is disabled by default. To enable it, include <code>--allow-destroy</code> when you first register the collection. The <a href="#examples">board</a> uses this setting.</p>
       <pre>leaves g nested Project Task --allow-destroy</pre>
@@ -951,6 +971,9 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.24.0</h2>
+      <p>Choose explicit or automatic <a href="#nested">replacement</a> for a single related record. The board checks the old brief ID before replacement. The journal keeps the location ID during updates. Existing associations keep their original behavior.</p>
+      <p>Back up the database. Generate a fresh application and port your changes. Update <code>app/nested.blood</code>, the child model, <code>config/nested.blood</code> and the browser assets together. Run <code>leaves assets:precompile</code> and rebuild. No schema change is necessary for an upgrade from 0.23.</p>
       <h2>0.23.0</h2>
       <p>Use <a href="#monitoring">monitoring</a> for JSON access logs, local health checks and Prometheus metrics. The journal and board include the new queue queries.</p>
       <p>Back up the database. Generate a fresh app and port your changes. Include <code>app/monitoring.blood</code> and update <code>main.blood</code>. Rebuild the application and gateway together. The upgrade from 0.22 requires no schema changes.</p>
