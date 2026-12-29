@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.42.0/leaves-0.42.0.zip">Leaves 0.42.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.42.0.zip
-cd leaves-0.42.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.43.0/leaves-0.43.0.zip">Leaves 0.43.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.43.0.zip
+cd leaves-0.43.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -82,6 +82,7 @@ let matches = app.resource_posts.where(
       <p>Use <code>count()</code>, <code>all(limit, offset)</code>, <code>update(id, input)</code>, <code>patch(id, changes)</code> and <code>destroy(id)</code> for other operations. Queries bind values as parameters.</p>
       <h2>Search and sort</h2>
       <pre>curl 'http://127.0.0.1:3000/posts?q=rain&amp;sort=title&amp;direction=desc&amp;limit=10'</pre>
+      <p>For models with decimal fields, use <a href="#calculations"><code>stats</code></a> to summarize the selected page.</p>
       <p>The search field on the collection page uses the same query. A search tests each declared field for a literal substring. SQLite folds ASCII case. Percent signs and underscores match themselves. Sort by a field name or <code>id</code>. Use <code>asc</code> or <code>desc</code>. Invalid sort fields and directions return 400.</p>
       <pre>let rows = app.resource_posts.search("rain", "title", true, 10, 0)?
 let found = app.resource_posts.exists(1)?</pre>
@@ -138,7 +139,7 @@ for post in posts {
       <h1>Optional references</h1>
       <p>An idea can exist before it belongs to a project. An optional reference stores a database NULL until you assign a project. A foreign key checks every assigned ID.</p>
       <h2>Create an unassigned idea</h2>
-      <p>Use Leaves 0.42 in a new directory. Generate the parent first. This example keeps the idea when a project is deleted.</p>
+      <p>Use Leaves 0.43 in a new directory. Generate the parent first. This example keeps the idea when a project is deleted.</p>
       <pre>leaves new planning
 cd planning
 leaves g scaffold Project name:string
@@ -314,7 +315,7 @@ assert first.len() == topics.len()</pre>
       <p>Use <code>posts_for_topic(id)</code> or <code>preload_posts_for_topic(rows)</code> for the reverse direction. Results use ascending target IDs. The map omits owners with no links.</p>
       <p>Call <code>app.resource_taggings.replace_topics_for_post(1, [1, 2])?</code> to set both links. Inside an existing transaction, use <code>replace_topics_for_post_in(mut tx, 1, [1, 2])?</code>. The writer preserves unchanged links. It runs model callbacks for created and deleted links.</p>
       <h2>Store a value on a link</h2>
-      <p>One topic can be the main subject of a post and a related subject of another post. Store that context on each tagging. Stop the server in the notes project. Back up the database. Run these commands with Leaves 0.42.</p>
+      <p>One topic can be the main subject of a post and a related subject of another post. Store that context on each tagging. Stop the server in the notes project. Back up the database. Run these commands with Leaves 0.43.</p>
       <pre>leaves g join_fields Tagging post:references topic:references context:string:default=Related
 leaves db:migrate
 leaves db:verify
@@ -388,7 +389,7 @@ leaves db:migrate</pre>
       <h1>Nested writes</h1>
       <p>Save a post and its comments in one transaction. If any change fails, the database rolls back the entire request.</p>
       <h2>Enable a collection</h2>
-      <p>Start in a new directory with Leaves 0.42. Generate the parent first. The child needs a reference to the parent.</p>
+      <p>Start in a new directory with Leaves 0.43. Generate the parent first. The child needs a reference to the parent.</p>
       <pre>leaves new notebook
 cd notebook
 leaves g scaffold Post title:string body:text
@@ -473,7 +474,7 @@ curl http://127.0.0.1:3200/projects/1/brief</pre>
       <h1>Optimistic locking</h1>
       <p>Two people open the same invoice. The first person saves a change. The second person still sees the old invoice. Optimistic locking checks the version at save time. It keeps the first change and gives the second person a chance to review it.</p>
       <h2>Try two edits</h2>
-      <p>Use Leaves 0.42 in a new directory. Put <code>--lock</code> last.</p>
+      <p>Use Leaves 0.43 in a new directory. Put <code>--lock</code> last.</p>
       <pre>leaves new billing
 cd billing
 leaves g scaffold Invoice number:integer --lock
@@ -813,6 +814,7 @@ curl -i http://127.0.0.1:3000/posts/1/comments \
   -H 'Content-Type: application/json' \
   -d '{"body":"The shore is quiet"}'
 curl 'http://127.0.0.1:3000/posts/1/comments?q=shore&amp;limit=10'</pre>
+      <p>For models with decimal fields, use <a href="#calculations"><code>stats</code></a> to summarize the selected page.</p>
       <p>Open <a href="http://127.0.0.1:3000/posts/1/comments/new">the comment form</a>. The URL supplies the post ID. Do not send <code>post_id</code> in the body. The server rejects an explicit parent field with 422.</p>
       <table><tr><th>Path</th><th>Methods</th></tr>
       <tr><td>/posts/:post_id/comments</td><td>GET lists the post’s comments. POST creates one.</td></tr>
@@ -1083,7 +1085,7 @@ leaves server</pre>
       <h1>Dates and currency</h1>
       <p>A visit has a calendar date and a cost. An expense has a date and an amount. Change your browser language to change the display. The saved date, amount and currency stay the same.</p>
       <h2>Save an expense</h2>
-      <p>Start in a new directory with Leaves 0.42. Generate an expense form with a US dollar amount.</p>
+      <p>Start in a new directory with Leaves 0.43. Generate an expense form with a US dollar amount.</p>
       <pre>leaves new ledger
 cd ledger
 leaves g scaffold Expense spent_on:date amount:money:USD description:string
@@ -1147,15 +1149,59 @@ for row in lowest {
     let height = html.escape_text(locale.decimal(row.elevation))
     body.push("&lt;p&gt;$height m&lt;/p&gt;")
 }</pre>
-      <p>Use <code>sql.text</code> for equality filters. Generated queries sort by numeric value before pagination. The model uses a Blood string. SQLite and PostgreSQL store fixed-scale text with a database constraint. Raw text ordering and floating-point calculations can give incorrect results. Use exact decimal arithmetic for calculations. This field supplies storage, validation, formatting and queries.</p>
+      <p>Use <code>sql.text</code> for equality filters. Generated queries sort by numeric value before pagination. The model uses a Blood string. SQLite and PostgreSQL store fixed-scale text with a database constraint. Raw text ordering and floating-point calculations can give incorrect results. Use <a href="#calculations">decimal calculations</a> for sums, averages and rounding.</p>
       <h2>Try the examples</h2>
       <p>In <a href="#examples">Journal</a>, select <strong>Add a reading</strong> on a post. In Board, select <strong>Add an estimate</strong> on a project. The parent forms also accept these records. Use <a href="#formats">currency fields</a> for the existing two-place amount format.</p>
+    </article>
+    <article id="calculations">
+      <h1>Decimal calculations</h1>
+      <p>Use a summary to compare elevations or add time estimates. The calculation keeps the decimal places of the field. A total or difference can have more digits than one record.</p>
+      <h2>Request a summary</h2>
+      <p>Start the server from <a href="#decimals">Exact decimals</a>. Add a ridge reading. Request the two lowest elevations.</p>
+      <pre>curl -H 'Content-Type: application/json' \
+  -d '{"site":"Ridge","elevation":"1.5"}' \
+  http://127.0.0.1:3000/readings
+curl 'http://127.0.0.1:3000/readings?stats=elevation&amp;sort=elevation&amp;limit=2'</pre>
+      <p>With readings of −0.082500 and 1.500000 metres, the server returns this JSON object.</p>
+      <pre>{
+  "count": 2,
+  "sum": "1.417500",
+  "minimum": "-0.082500",
+  "maximum": "1.500000",
+  "average": "0.708750",
+  "span": "1.582500"
+}</pre>
+      <p>The span is the maximum minus the minimum. The average rounds to the nearest value at the field scale. For an exact tie, it keeps an even final digit. For example, 2.000 and 2.001 average to 2.000 at three places.</p>
+      <p>An empty result has a count of zero and a sum of zero at the field scale. The other four values are <code>null</code>.</p>
+      <h2>Choose the records</h2>
+      <p>Use <code>stats</code> once on the collection of a model with decimal fields. An empty, unknown or nondecimal field returns HTTP 400. Omit <code>stats</code> to get the usual list.</p>
+      <p>The server applies the parent, search, sort, direction, limit and offset before it calculates the summary. The gateway defaults to 100 records. Check the page size before you use a sum as a total.</p>
+      <pre>curl 'http://127.0.0.1:3000/posts/1/readings?stats=elevation'
+curl 'http://127.0.0.1:3000/projects/1/estimates?stats=hours'</pre>
+      <p>Run the first request in Journal and the second in Board. Add a second reading to see the mean and difference on the post. Add a second estimate to see the project total in hours and minutes.</p>
+      <h2>Calculate in a model</h2>
+      <p>Use one query for all six values. The scope selects only the requested column. Leaves loads the selected values into memory and calculates in Blood. Limit the scope for large collections.</p>
+      <pre>let stats = app.resource_readings.scope().order("elevation")?.page(10)?.decimal_stats("elevation")?
+let ridge = app.resource_readings.scope().filter("site", sql.text("Ridge"))?.sum("elevation")?</pre>
+      <p>Use <code>sum</code>, <code>average</code>, <code>minimum</code> or <code>maximum</code> for a single value. Each call consumes its scope. If you already have the rows, reuse them without a second query.</p>
+      <pre>let stats = app.resource_readings.decimal_stats(rows.view_of(), "elevation")?</pre>
+      <h2>Calculate with individual values</h2>
+      <p>Parse decimal text with a period and an optional minus sign. Use <code>integer</code> for a whole number. This example converts hours to minutes and checks that the result fits a field.</p>
+      <pre>let hours = app.Decimal.parse("12.375") ?? fail sql.Error.Decode
+let minutes = hours.multiply(app.Decimal.integer(60)) ?? fail sql.Error.Decode
+let value = minutes.to_field("decimal:8:2") ?? fail sql.Error.Decode</pre>
+      <p>The result is <code>"742.50"</code>. Use <code>to_str()</code> to keep the full scale. Use <code>compare</code>, <code>add</code> and <code>subtract</code> with different scales.</p>
+      <p>Division and rounding require a target scale from 0 to 1,000. They use <code>.Exact</code> by default. An inexact result, division by zero or invalid scale returns a <code>DecimalError</code>. A field conversion returns <code>.None</code> if rounding fails or the result exceeds the field precision.</p>
+      <pre>let third = app.Decimal.integer(1).divide(app.Decimal.integer(3), 6, .HalfEven)?
+let rounded = third.round(2, .Ceiling)?</pre>
+      <p>Use <code>.HalfEven</code>, <code>.HalfAwayFromZero</code> or <code>.HalfTowardZero</code> for the nearest value. Use <code>.Floor</code>, <code>.Ceiling</code>, <code>.TowardZero</code> or <code>.AwayFromZero</code> for a fixed direction.</p>
+      <p>Parsing accepts up to 1,024 bytes and 1,000 decimal places. Products can have up to 2,000 decimal places. Round once at the required scale before you store a result.</p>
     </article>
     <article id="time-zones">
       <h1>Time zones</h1>
       <p>Use <code>datetime</code> to record an instant, such as a deadline. Forms show the time in the application zone. JSON and the database use Coordinated Universal Time (UTC). Use <a href="#formats">date</a> for a calendar day that stays the same in every zone.</p>
       <h2>Set the application time zone</h2>
-      <p>Install the host time zone data for named zones. For example, use the <code>tzdata</code> package on Linux. Start in a new directory with Leaves 0.42.</p>
+      <p>Install the host time zone data for named zones. For example, use the <code>tzdata</code> package on Linux. Start in a new directory with Leaves 0.43.</p>
       <pre>leaves new agenda
 cd agenda
 leaves g scaffold Event starts_at:datetime title:string --lock
@@ -1179,7 +1225,7 @@ curl http://127.0.0.1:3000/events</pre>
 let text = html.escape_text(stamp)
 let instant = zone.to_utc("2024-11-03T01:30", "later")</pre>
       <p>Use <code>.Short</code>, <code>.Long</code> or <code>.Default</code> for a local date and time with its offset. Use <code>.Iso</code> to keep the UTC string. For local input, <code>to_utc</code> returns <code>.None</code> for a skipped time or invalid input. For a repeated time, supply <code>"earlier"</code> or <code>"later"</code>.</p>
-      <p>Use <strong>Add a reading</strong> in Journal or <strong>Add an estimate</strong> in Board to record <a href="#decimals">exact decimals</a>.</p>
+      <p>Use <strong>Add a reading</strong> in Journal or <strong>Add an estimate</strong> in Board to record <a href="#decimals">exact decimals</a>. Add a second record to see the <a href="#calculations">summary</a>.</p>
       <p>Try <strong>Log an observation</strong> in Journal or <strong>Add milestone</strong> in Board. Both <a href="#examples">examples</a> show the saved time under the parent record. Edit the parent to add another record in the same transaction.</p>
     </article>
     <article id="personal-zones">
@@ -1406,7 +1452,7 @@ X-Leaves-Envelope-To: tasks+1@inbox.example.invalid</pre>
       <p>Compare the <a href="#hosts">review hosts</a>. Open <a href="http://localhost:3100/review">comments</a> or <a href="http://localhost:3200/review">tasks</a>. Change the host to <code>desk.localhost</code> to edit the same records.</p>
       <p>Open the same visit or expense in two tabs to try <a href="#locking">optimistic locking</a>. When you update an existing item in JSON, include its <code>lock_version</code>.</p>
       <p>Use separate reader and editor accounts to compare <a href="#personal-zones">personal time zones</a>.</p>
-      <p>Use <strong>Add a reading</strong> in Journal or <strong>Add an estimate</strong> in Board to record <a href="#decimals">exact decimals</a>.</p>
+      <p>Use <strong>Add a reading</strong> in Journal or <strong>Add an estimate</strong> in Board to record <a href="#decimals">exact decimals</a>. Add a second record to see the <a href="#calculations">summary</a>.</p>
       <p>Try <strong>Log an observation</strong> or <strong>Add milestone</strong> with a named <a href="#time-zones">time zone</a>. The JSON fields are <code>observed_at</code> and <code>due_at</code>.</p>
       <p>Use <strong>Log a visit</strong> on a post or <strong>Add expense</strong> on a project. See <a href="#formats">Dates and currency</a> for form and JSON examples.</p>
       <p>Install the CLI from <a href="#start">Getting started</a>. Each example has its own database. Load the seed data once.</p>
@@ -1769,6 +1815,8 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.43.0</h2>
+      <p>Use <a href="#calculations">decimal calculations</a> on individual values, filtered records and preloaded collections. Journal shows mean elevation and elevation difference. Board adds estimates in hours and minutes. Copy <code>app/decimal_math.blood</code> from a new project. Merge the generated model and controller changes for decimal fields. Version 0.42 databases need no new migrations.</p>
       <h2>0.42.0</h2>
       <p>Generate <a href="#decimals">exact decimal fields</a> with a precision and scale. Journal adds elevation readings. Board adds work estimates. Update the model, form, translation and nested write helpers together. Each example adds two migrations. Back up each database. Run <code>leaves db:migrate</code> and <code>leaves db:verify</code>. Keep existing records and skip the seed script.</p>
       <h2>0.41.0</h2>

@@ -251,6 +251,7 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
             selectors: singles && std.sys.Fs.read_text("config/nested.blood")?.contains("pub fn selection_forms("),
             replacement: singles && callbacks && std.sys.Fs.read_text("app/nested.blood")?.contains("pub enum Replacement"),
             routable: std.sys.Fs.exists("app/route_helpers.blood")?,
+            calculations: std.sys.Fs.exists("app/decimal_math.blood")?,
             deep_routes: routing && std.sys.Fs.read_text("app/routing.blood")?.contains("pub fn Links.check_ancestors("),
         }
         let code = render(name, fields, features)

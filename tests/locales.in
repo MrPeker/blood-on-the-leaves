@@ -122,5 +122,71 @@ test "decimal values filter and sort at the declared scale" {
         let found = resource_readings.scope().order("value", true)?.page(2, 1)?.load()?
         assert found.len() == 2 && found[0].id == matches[0].id && found[1].value.starts_with("-1.1")
         assert (try resource_readings.where("value", sql.text("1e2"))).is_err()
+        let stats = resource_readings.scope().filter("count", sql.text("02"))?.decimal_stats("value")?
+        assert stats.count == 5 && stats.sum == "-3.600000000000"
+        assert stats.average == .Some("-0.720000000000") && stats.span == .Some("22.000000000000")
+        assert resource_readings.scope().sum("ratio")? == "2.500"
+        assert resource_readings.scope().average("count")? == .Some("2")
+        assert resource_readings.scope().minimum("value")? == .Some("-12.000000000000")
+        assert resource_readings.scope().maximum("value")? == .Some("10.000000000000")
+        let window = resource_readings.scope().order("value", true)?.page(2, 1)?.decimal_stats("value")?
+        assert window.count == 2 && window.sum == "1.400000000000"
+        assert resource_readings.decimal_stats(found.view_of(), "value")?.average == window.average
+        let empty = resource_readings.scope().page(0)?.decimal_stats("ratio")?
+        assert empty.sum == "0.000" && empty.count == 0 && empty.minimum.is_none() && empty.average.is_none()
+        assert (try resource_readings.scope().sum("id")).is_err()
+        assert (try resource_readings.decimal_stats(found.view_of(), "unknown")).is_err()
     }
+}
+
+test "decimal arithmetic keeps large coefficients and mixed scales exact" {
+    let digits = ""
+    let power = "1"
+    for _ in 0..1000 {
+        digits.push("9")
+        power.push("0")
+    }
+    let big = Decimal.parse(digits) ?? fail std.Malformed { at: 0 }
+    let one = Decimal.integer(1)
+    assert big.add(one).to_str() == power
+    let n = Decimal.parse("-0012.50") ?? fail std.Malformed { at: 0 }
+    let p = Decimal.parse("0.025") ?? fail std.Malformed { at: 0 }
+    assert n.add(p).to_str() == "-12.475"
+    assert n.subtract(p).to_str() == "-12.525"
+    assert p.multiply(n)?.to_str() == "-0.31250"
+    assert n.divide(p, 1)?.to_str() == "-500.0"
+    assert p.divide(n, 3)?.to_str() == "-0.002"
+    assert Decimal.integer(-13).compare(n) is .Less
+    assert n.compare(n.round(1)?) is .Equal
+    let fraction = Decimal.parse("0.$digits") ?? fail std.Malformed { at: 0 }
+    let squared = fraction.multiply(fraction)?
+    assert squared.round(0, .HalfEven)?.to_str() == "1"
+    assert (try squared.multiply(fraction)).is_err()
+    for bad in ["", "1.", "+4", ".55", "1,2", "1.2.3", " 1", "1e2", "0.0$digits"] {
+        assert Decimal.parse(bad).is_none()
+    }
+}
+
+test "rounding is explicit and happens once before checking field limits" {
+    let one = Decimal.integer(1)
+    let two = Decimal.integer(2)
+    let three = Decimal.integer(3)
+    let minus = Decimal.integer(-1)
+    assert (try one.divide(Decimal.integer(0), 1)).is_err()
+    assert (try one.divide(three, 9)).is_err()
+    assert (try one.round(1001)).is_err()
+    assert one.divide(two, 0, .HalfEven)?.to_str() == "0"
+    assert three.divide(two, 0, .HalfEven)?.to_str() == "2"
+    assert three.divide(Decimal.integer(-2), 0, .HalfEven)?.to_str() == "-2"
+    assert minus.divide(two, 0, .HalfAwayFromZero)?.to_str() == "-1"
+    assert minus.divide(two, 0, .HalfTowardZero)?.to_str() == "0"
+    assert minus.divide(three, 2, .Floor)?.to_str() == "-0.34"
+    assert minus.divide(three, 2, .Ceiling)?.to_str() == "-0.33"
+    assert one.divide(three, 2, .AwayFromZero)?.to_str() == "0.34"
+    assert two.divide(three, 2, .TowardZero)?.to_str() == "0.66"
+    let limit = Decimal.parse("9.995") ?? fail std.Malformed { at: 0 }
+    assert limit.to_field("decimal:3:2").is_none()
+    assert limit.to_field("decimal:3:2", .HalfEven).is_none()
+    assert limit.to_field("decimal:3:2", .TowardZero) == .Some("9.99")
+    assert limit.to_field("decimal:4:2", .HalfEven) == .Some("10.00")
 }

@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
+from decimal import ROUND_HALF_EVEN, Decimal
 from http.client import HTTPConnection
 from pathlib import Path
 from urllib.parse import urlencode
@@ -346,10 +347,73 @@ def check_decimals(app, options):
     fraction = "0." + "0" * scale + "1"
     tiny = "0." + "0" * (scale - 1) + "1"
     zero = "0." + "0" * scale
+
+    def stats(query="", status=200):
+        return request(port, "GET", f"{path}?stats={key}{query}", status)
+
+    def expected_stats(rows):
+        numbers = [Decimal(row[key]) for row in rows]
+        total = sum(numbers, Decimal(zero))
+        result = {
+            "count": len(rows),
+            "sum": str(total),
+            "minimum": None,
+            "maximum": None,
+            "average": None,
+            "span": None,
+        }
+        if numbers:
+            average = (total / len(rows)).quantize(
+                Decimal(tiny), rounding=ROUND_HALF_EVEN
+            )
+            result.update(
+                minimum=str(min(numbers)),
+                maximum=str(max(numbers)),
+                average=str(average if average else abs(average)),
+                span=str(max(numbers) - min(numbers)),
+            )
+        return result
+
+    def check_summary(rows):
+        summary = expected_stats(rows)
+        if journal:
+            mean = Decimal(summary["average"])
+            span = Decimal(summary["span"])
+            en = f"Mean elevation {mean:,.6f} m · Elevation difference {span:,.6f} m"
+            tr = f"Ortalama yükseklik {mean:,.6f} m · Yükseklik farkı {span:,.6f} m"
+        else:
+            hours = Decimal(summary["sum"])
+            en = f"Total estimate {hours:,.3f} h ({hours * 60:,.3f} min)"
+            tr = f"Toplam tahmin {hours:,.3f} sa ({hours * 60:,.3f} dk)"
+        assert en in page(port, feed), en
+        assert tr.translate(str.maketrans(",.", ".,")) in page(port, feed, "tr"), tr
+        assert stats() == summary
+
     with server(app, **options) as port:
         (seed,) = request(port, "GET", path, 200)
         assert english in page(port, feed)
         assert turkish in page(port, feed, "tr")
+        assert stats() == expected_stats([seed])
+        for invalid in ("", "id", label, "unknown", key + "&stats=" + key):
+            request(port, "GET", f"{path}?stats={invalid}", 400)
+        assert stats("&limit=0") == stats("&q=NoResults") == expected_stats([])
+        stats("&sort=unknown", 400)
+        stats("&direction=invalid", 400)
+        stats("&offset=-1", 400)
+        if journal:
+            other = "/posts/2"
+        else:
+            created = request(port, "POST", "/projects", 201, {"name": "Separate"})
+            other = f"/projects/{created['id']}"
+        other_path = f"{other}/{child}"
+        separate = request(port, "POST", other_path, 201, {label: "Other", key: "20"})
+        assert request(port, "GET", f"{other_path}?stats={key}", 200) == expected_stats(
+            [separate]
+        )
+        assert stats() == expected_stats([seed])
+        request(port, "DELETE", f"{other_path}/{separate['id']}?lock_version=0", 204)
+        if not journal:
+            request(port, "DELETE", other, 204)
         form = page(port, path + "/1/edit")
         assert "inputmode='decimal'" in form and f"value='{seed[key]}'" in form
         parent = request(port, "GET", owner, 200)
@@ -414,6 +478,8 @@ def check_decimals(app, options):
         assert made[0][key] == maximum and made[4][key] == zero
         assert made[7][key] == "10.5" + "0" * (scale - 1)
         assert made[2][key] == made[-1][key]
+        check_summary([seed, *made])
+        assert stats("&q=Sample") == expected_stats(made)
         order = [3, 1, 9, 5, 4, 6, 2, 10, 7, 8, 0]
         for direction, positions in [
             ("asc", order),
@@ -423,6 +489,11 @@ def check_decimals(app, options):
             expected = [made[i] for i in positions]
             assert request(port, "GET", url, 200) == expected
             assert request(port, "GET", url + "&limit=3&offset=1", 200) == expected[1:4]
+            # Both signs of a halfway result, with sums wider than the field.
+            for offset in (0, 1, 4, 9):
+                assert stats(
+                    f"&q=Sample&sort={key}&direction={direction}&limit=2&offset={offset}"
+                ) == expected_stats(expected[offset : offset + 2])
         member = path + "/" + str(made[0]["id"])
         assert maximum in page(port, member + "/edit")
         updated = request(
@@ -462,6 +533,7 @@ def check_decimals(app, options):
         assert request(port, "GET", member, 200) == final
         edited = request(port, "GET", path + "/" + str(row["id"]), 200)
         assert edited[key] == maximum and edited["lock_version"] == 1
+        check_summary([seed, final, *made[1:], edited])
         for item in [final, *made[1:], edited]:
             request(
                 port,
@@ -470,9 +542,13 @@ def check_decimals(app, options):
                 204,
             )
         assert request(port, "GET", path, 200) == [seed]
+        assert stats() == expected_stats([seed])
+        assert ("Mean elevation" if journal else "Total estimate") not in page(
+            port, feed
+        )
     print(
         app.name,
-        "decimal precision, signed sorting, nested rollback, edit and restart passed",
+        "decimal precision, scoped calculations, signed sorting, nested rollback, edit and restart passed",
     )
 
 

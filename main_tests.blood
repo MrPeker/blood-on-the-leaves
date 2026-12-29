@@ -88,6 +88,11 @@ test "decimal declarations require an exact precision and scale" {
     assert code.controller.contains("app.read_decimal(pairs, \"ratio\", \"decimal:5:5\")")
     assert code.view.contains("locale.decimal(row.r#value)")
     assert code.model.contains("sort_clause(order, descending)")
+    assert !code.model.contains("DecimalStats") && !code.controller.contains("decimal_stats")
+    let modern = render("readings", fields, Features { routing: true, localized: true, calculations: true })
+    assert modern.model.contains("fn Scope.decimal_stats(")
+    assert modern.model.contains("series.push(row.r#value)?")
+    assert modern.controller.contains("decimal_stats(rows.view_of(), field)?")
     provide { std.sys.MemFs, std.sys.Stdio.Null } {
         for dir in ["app/controllers", "app/models", "app/views", "app/jobs", "config", "db/migrate", "test"] {
             std.sys.Fs.make_dir_all(dir)?

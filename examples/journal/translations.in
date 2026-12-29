@@ -16,6 +16,7 @@ priv fn application_message(locale: Locale, key: str) -> Option<str> {
         "fields.elevation" => ("Elevation in metres", "Yükseklik (metre)"),
         "fields.site" => ("Site", "Konum"),
         "readings.unit" => ("m", "m"),
+        "readings.summary" => ("Mean elevation %{average} m · Elevation difference %{span} m", "Ortalama yükseklik %{average} m · Yükseklik farkı %{span} m"),
         "models.observations" => ("Observations", "Gözlemler"),
         "models.observation" => ("observation", "gözlem"),
         "observations.add" => ("Log an observation", "Gözlem ekle"),

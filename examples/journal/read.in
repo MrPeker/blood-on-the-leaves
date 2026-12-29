@@ -50,7 +50,14 @@ priv fn render(locale: app.Locale, zone: app.Zone) -> http.Response needs { sql.
             body.push("<p><a href='${app.polymorphic_path(trip, parent)?}'><time datetime='${html.escape_attr(trip.visited_on)}'>$date</time> · $cost</a></p>")
         }
         body.push("<p><a href='${app.route_post_visits(post.id).new_path()}'>${locale.text("visits.add")}</a></p>")
-        for row in readings.remove(post.id) ?? [] {
+        let samples = readings.remove(post.id) ?? []
+        if samples.len() > 1 {
+            let stats = app.resource_readings.decimal_stats(samples.view_of(), "elevation")?
+            let average = locale.decimal(stats.average ?? fail sql.Error.Decode)
+            let span = locale.decimal(stats.span ?? fail sql.Error.Decode)
+            body.push("<p>${locale.text("readings.summary", [("average", average), ("span", span)])}</p>")
+        }
+        for row in samples {
             let number = html.escape_text(locale.decimal(row.elevation))
             body.push("<p><a href='${app.polymorphic_path(row, parent)?}'>${html.escape_text(row.site)} · $number ${locale.text("readings.unit")}</a></p>")
         }

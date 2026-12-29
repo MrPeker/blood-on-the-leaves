@@ -1,0 +1,224 @@
+namespace leaves
+
+priv const DECIMAL_MATH: str = r###"namespace app
+
+// Sign and coefficient live in a single arbitrary-size integer. Scale counts decimal places.
+pub struct Decimal {
+    priv coefficient: std.bigint.BigInt,
+    priv scale: u64,
+}
+
+@derive(Copy, Eq)
+pub enum Rounding { Exact, HalfEven, HalfAwayFromZero, HalfTowardZero, TowardZero, AwayFromZero, Ceiling, Floor }
+
+@derive(Copy, Eq)
+pub enum DecimalError { InvalidScale, DivisionByZero, Inexact }
+
+pub fn Decimal.parse(text: str) -> Option<Decimal> {
+    if text.is_empty() || text.len() > 1024 { return .None }
+    let sign = if text.starts_with("-") { 1u64 } else { 0u64 }
+    let parts = text[sign..text.len()].clone().split(".")
+    if parts.len() > 2 || !digits_only(parts[0]) { return .None }
+    let scale: u64 = 0
+    if parts.len() == 2 {
+        scale = parts[1].len()
+        if scale > 1000 || !digits_only(parts[1]) { return .None }
+    }
+    let coefficient = std.bigint.BigInt.parse_radix(text.replace(".", ""), 10) ?? return .None
+    .Some(Decimal { coefficient, scale })
+}
+
+pub fn Decimal.integer(n: i64) -> Decimal {
+    Decimal { coefficient: std.bigint.BigInt.from_i64(n), scale: 0 }
+}
+
+pub fn Decimal.to_str(value: Decimal) -> str {
+    if value.scale == 0 { return value.coefficient.to_str() }
+    let digits = value.coefficient.abs().to_str()
+    let result = if value.coefficient.is_neg() { "-" } else { "" }
+    if digits.len() <= value.scale {
+        result.push("0.")
+        for _ in digits.len()..value.scale { result.push("0") }
+        result.push(digits)
+    } else {
+        let split = digits.len() - value.scale
+        result.push(digits[0..split])
+        result.push(".")
+        result.push(digits[split..digits.len()])
+    }
+    move result
+}
+
+priv fn decimal_shift(n: std.bigint.BigInt, places: u64) -> std.bigint.BigInt {
+    if places == 0 || n.is_zero() { return n.clone() }
+    n.mul(std.bigint.BigInt.from_u64(10).pow(places.to_u32()))
+}
+
+priv fn common_scale(left: Decimal, right: Decimal) -> (std.bigint.BigInt, std.bigint.BigInt, u64) {
+    let scale = if left.scale < right.scale { right.scale } else { left.scale }
+    (decimal_shift(left.coefficient, scale - left.scale), decimal_shift(right.coefficient, scale - right.scale), scale)
+}
+
+pub fn Decimal.compare(left: Decimal, right: Decimal) -> Ordering {
+    let (a, b, _) = common_scale(left, right)
+    a.cmp(b)
+}
+
+pub fn Decimal.add(left: Decimal, right: Decimal) -> Decimal {
+    let (a, b, scale) = common_scale(left, right)
+    Decimal { coefficient: a.add(b), scale }
+}
+
+pub fn Decimal.subtract(left: Decimal, right: Decimal) -> Decimal {
+    let (a, b, scale) = common_scale(left, right)
+    Decimal { coefficient: a.sub(b), scale }
+}
+
+pub fn Decimal.multiply(left: Decimal, right: Decimal) -> Decimal fails { DecimalError } {
+    let scale = left.scale + right.scale
+    if scale > 2000 { fail .InvalidScale }
+    Decimal { coefficient: left.coefficient.mul(right.coefficient), scale }
+}
+
+// Divide once at the requested scale, including when the original operands have different scales.
+pub fn Decimal.divide(left: Decimal, right: Decimal, scale: u64, rounding: Rounding = .Exact) -> Decimal fails { DecimalError } {
+    if scale > 1000 { fail .InvalidScale }
+    if right.coefficient.is_zero() { fail .DivisionByZero }
+    let negative = left.coefficient.is_neg() != right.coefficient.is_neg()
+    let shift = right.scale + scale
+    let numerator = decimal_shift(left.coefficient.abs(), if shift > left.scale { shift - left.scale } else { 0 })
+    let divisor = decimal_shift(right.coefficient.abs(), if left.scale > shift { left.scale - shift } else { 0 })
+    let (units, remainder) = numerator.div_rem(divisor) ?? fail DecimalError.DivisionByZero
+    if !remainder.is_zero() {
+        let halfway = remainder.add(remainder).cmp(divisor)
+        let increment = match rounding {
+            .Exact => fail DecimalError.Inexact,
+            .TowardZero => false,
+            .AwayFromZero => true,
+            .Floor => negative,
+            .Ceiling => !negative,
+            .HalfEven => halfway is .Greater || (halfway is .Equal && units.to_u64_wrapping() % 2 == 1),
+            .HalfAwayFromZero => !(halfway is .Less),
+            .HalfTowardZero => halfway is .Greater,
+        }
+        if increment { units = units.add(std.bigint.BigInt.one()) }
+    }
+    Decimal { coefficient: if negative { units.neg() } else { move units }, scale }
+}
+
+pub fn Decimal.round(value: Decimal, scale: u64, rounding: Rounding = .Exact) -> Decimal fails { DecimalError } {
+    value.divide(Decimal.integer(1), scale, rounding)?
+}
+
+pub fn Decimal.to_field(value: Decimal, kind: str, rounding: Rounding = .Exact) -> Option<str> {
+    let (_, scale) = decimal_size(kind) ?? return .None
+    let resized = value.round(scale, rounding) ?? return .None
+    parse_decimal(resized.to_str(), kind)
+}
+
+@derive(std.Json)
+pub struct DecimalStats {
+    pub count: u64,
+    pub sum: str,
+    pub minimum: Option<str>,
+    pub maximum: Option<str>,
+    pub average: Option<str>,
+    pub span: Option<str>,
+}
+
+@derive(sql.Row)
+pub struct DecimalCell { pub _amount: str }
+
+pub struct DecimalSeries {
+    priv kind: str,
+    priv total: Decimal,
+    priv count: u64 = 0,
+    priv low: Option<Decimal> = .None,
+    priv high: Option<Decimal> = .None,
+}
+
+pub fn DecimalSeries.new(kind: str) -> DecimalSeries fails { sql.Error } {
+    let (_, scale) = decimal_size(kind) ?? fail sql.Error.Usage
+    DecimalSeries { kind: kind.clone(), total: Decimal { coefficient: std.bigint.BigInt.zero(), scale } }
+}
+
+pub fn DecimalSeries.push(mut series: DecimalSeries, raw: str) fails { sql.Error } {
+    let canonical = parse_decimal(raw, series.kind) ?? fail sql.Error.Decode
+    let amount = Decimal.parse(canonical) ?? fail sql.Error.Decode
+    if series.low is .Some(low) {
+        if amount.compare(low) is .Less { series.low = .Some(amount.clone()) }
+    } else { series.low = .Some(amount.clone()) }
+    if series.high is .Some(high) {
+        if amount.compare(high) is .Greater { series.high = .Some(amount.clone()) }
+    } else { series.high = .Some(amount.clone()) }
+    series.total = series.total.add(amount)
+    series.count += 1
+}
+
+pub fn DecimalSeries.finish(series: DecimalSeries) -> DecimalStats fails { sql.Error } {
+    let sum = series.total.to_str()
+    if series.count == 0 {
+        return DecimalStats { count: 0, sum, minimum: .None, maximum: .None, average: .None, span: .None }
+    }
+    let low = series.low ?? fail sql.Error.Decode
+    let high = series.high ?? fail sql.Error.Decode
+    let divisor = Decimal { coefficient: std.bigint.BigInt.from_u64(series.count), scale: 0 }
+    let mean = series.total.divide(divisor, series.total.scale, .HalfEven) ?? fail sql.Error.Decode
+    DecimalStats {
+        count: series.count, sum, minimum: .Some(low.to_str()), maximum: .Some(high.to_str()),
+        average: .Some(mean.to_str()), span: .Some(high.subtract(low).to_str()),
+    }
+}
+"###
+
+priv const DECIMAL_CALCULATIONS: str = r###"pub fn decimal_stats(rows: [Record], column: str) -> app.DecimalStats fails { sql.Error } {
+    let kind = decimal_column(column) ?? fail sql.Error.Usage
+    let series = app.DecimalSeries.new(kind)?
+    match column {
+@decimal_members        _ => fail sql.Error.Usage,
+    }
+    series.finish()?
+}
+
+// Project just the requested column. Keep all filters, sort order and pagination.
+pub fn Scope.decimal_stats(move q: Scope, column: str) -> app.DecimalStats needs { sql.Db } fails { sql.Error } {
+    let kind = decimal_column(column) ?? fail sql.Error.Usage
+    let series = app.DecimalSeries.new(kind)?
+    let clause = if q.filters.is_empty() { "" } else { "WHERE ${std.text.join(q.filters, " AND ")}" }
+    q.params.push(sql.int(bound(q.size)))
+    q.params.push(sql.int(q.skip))
+    let values = sql.query_as<app.DecimalCell>("SELECT \"$column\" AS _amount FROM \"@name\" $clause ORDER BY ${q.sort} LIMIT ? OFFSET ?", q.params)?
+    for item in values { series.push(item._amount)? }
+    series.finish()?
+}
+
+pub fn Scope.sum(move q: Scope, column: str) -> str needs { sql.Db } fails { sql.Error } {
+    q.decimal_stats(column)?.sum
+}
+
+pub fn Scope.average(move q: Scope, column: str) -> Option<str> needs { sql.Db } fails { sql.Error } {
+    q.decimal_stats(column)?.average
+}
+
+pub fn Scope.maximum(move q: Scope, column: str) -> Option<str> needs { sql.Db } fails { sql.Error } {
+    q.decimal_stats(column)?.maximum
+}
+
+pub fn Scope.minimum(move q: Scope, column: str) -> Option<str> needs { sql.Db } fails { sql.Error } {
+    q.decimal_stats(column)?.minimum
+}
+
+"###
+
+priv const DECIMAL_REQUEST: str = r###"    let summary: Option<str> = .None
+    for pair in query {
+        if pair.0 != "stats" { continue }
+        if summary.is_some() || decimal_column(pair.1).is_none() { fail app.reject(400) }
+        summary = .Some(pair.1.clone())
+    }
+"###
+
+priv const DECIMAL_RESPONSE: str = r###"    if summary is .Some(field) {
+        return http.Response.json(200, decimal_stats(rows.view_of(), field)?)
+    }
+"###

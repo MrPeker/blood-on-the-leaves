@@ -1,6 +1,6 @@
 # Project board
 
-An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.42 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
+An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.43 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
 Run these commands from this directory. Seed a new database once.
 
@@ -53,6 +53,14 @@ curl 'http://127.0.0.1:3000/projects/1/estimates?sort=hours&direction=asc'
 ```
 
 The server returns `"2.750"`. Send `"0.1234"` to check that excess decimal places return HTTP 422. The parent form also accepts records through `estimates_attributes`. Include `lock_version` when you change or delete an existing record. See [Exact decimals](https://leaves.mrpeker.com/docs#decimals).
+
+Open the board. With the original estimate and the value above, **Field guide** shows 15.125 h (907.500 min). The summary appears when the same parent has at least two records.
+
+```sh
+curl 'http://127.0.0.1:3000/projects/1/estimates?stats=hours'
+```
+
+The [summary](https://leaves.mrpeker.com/docs#calculations) uses the same search and page limits as the list. The average rounds ties to even.
 
 ## Use a personal time zone
 
@@ -466,7 +474,7 @@ The first notice appears on the board. The second appears only on the page for t
 
 A notice appears as plain text. It does not reload the page. New subscribers receive future messages only. The database retains up to 256 messages across all channels. Keep sensitive data out of messages and shell arguments. See [live updates](https://leaves.mrpeker.com/docs#access).
 
-Back up the database. Update the application, launcher and gateway together to 0.42. Keep existing migrations. Version 0.42 adds two migrations for `estimates`. Version 0.41 adds an account settings table during migration. Version 0.40 adds two migrations for `milestones`. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
+Back up the database. Update the application, launcher and gateway together to 0.43. Keep existing migrations. Version 0.43 adds decimal calculations and uses the 0.42 schema. Version 0.42 adds two migrations for `estimates`. Version 0.41 adds an account settings table during migration. Version 0.40 adds two migrations for `milestones`. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
 
 Open `/board` over HTTPS. Run `./app-server broadcast BoardChannel` in the same database environment to refresh connected pages. Run `./app-server broadcast ReviewChannel` to notify subscribers to the editor-only channel. The board does not subscribe to that channel.
 

@@ -360,6 +360,7 @@ priv struct Features {
     localized: bool = false,
     zoned: bool = false,
     personal: bool = false,
+    calculations: bool = false,
     versioned: bool = false,
 }
 
@@ -388,6 +389,7 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
     let controls = ""
     let widgets: Vec<str> = []
     let decimal_fields = ""
+    let decimal_members = ""
     let formatted = false
     let timed = false
     let pairs = ""
@@ -546,6 +548,7 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
         let money = field.widget.starts_with("money:")
         if date || datetime || money || decimal { formatted = true }
         if decimal {
+            decimal_members.push("        \"$key\" => for row in rows { series.push(row.$member)? },\n")
             decimal_fields.push("        \"$key\" => .Some(\"${field.widget}\"),\n")
             validate.push("    if app.parse_decimal(input.$member, \"${field.widget}\").is_none() { return false }\n")
             check_patch.push("    if input.$member is .Set(value) && app.parse_decimal(value, \"${field.widget}\").is_none() { return false }\n")
@@ -646,8 +649,11 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
     let scoped_view = if features.localized { SCOPED_VIEW } else { LEGACY_SCOPED_VIEW }
     let mutations = if versioned { LOCKED_WRITES } else { MODEL_WRITES }
     let decimals = !decimal_fields.is_empty()
+    let calculations = features.calculations && decimals
+    let decimal_queries = if decimals { DECIMAL_QUERIES.replace("@decimal_fields", decimal_fields) } else { "" }
+    if calculations { decimal_queries.push(DECIMAL_CALCULATIONS.replace("@decimal_members", decimal_members)) }
     let model = transaction_code(source.replace("@mutations", mutations).replace("@associations", associations), callbacks)
-        .replace("@decimal_queries", if decimals { DECIMAL_QUERIES.replace("@decimal_fields", decimal_fields) } else { "" })
+        .replace("@decimal_queries", decimal_queries)
         .replace("@where_value", if decimals { "filter_value(field, value)?" } else { "value.clone()" })
         .replace("@filter_value", if decimals { "filter_value(column, value)?" } else { "value.clone()" })
         .replace("@query_order", if decimals { "    q.sort = sort_clause(column, descending)" } else { "    let direction = if descending { \"DESC\" } else { \"ASC\" }\n    q.sort = \"\\\"$$column\\\" $$direction, id\"" })
@@ -689,6 +695,8 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
             let new_form = if defaults.is_empty() { " return editor(0, app.query(req)?, \"\", links) " }
                 else { "\n        let pairs = app.query(req)?\n${defaults}        return editor(0, pairs, \"\", links)\n    " }
             transaction_code(version_controller(versioned), callbacks)
+                .replace("@stats_request", if calculations { DECIMAL_REQUEST } else { "" })
+                .replace("@stats_response", if calculations { DECIMAL_RESPONSE } else { "" })
                 .replace("@zone_check", if features.personal { "    if app.zone_conflict(pairs, links) is .Some(answer) { return answer }\n" } else { "" })
                 .replace("@time_param", if timed { ", zone: app.Zone" } else { "" })
                 .replace("@time_arg", if timed { ", links.zone" } else { "" })

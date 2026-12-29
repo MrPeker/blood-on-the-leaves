@@ -62,7 +62,14 @@ priv fn render(locale: app.Locale, zone: app.Zone) -> http.Response needs { sql.
             body.push("<p><a href='${app.polymorphic_path(entry, parent)?}'>${html.escape_text(entry.description)} · <time datetime='${html.escape_attr(entry.spent_on)}'>$date</time> · $amount</a></p>")
         }
         body.push("<p><a href='${app.route_project_expenses(project.id).new_path()}'>${locale.text("expenses.add")}</a></p>")
-        for row in estimates.remove(project.id) ?? [] {
+        let plans = estimates.remove(project.id) ?? []
+        if plans.len() > 1 {
+            let stats = app.resource_estimates.decimal_stats(plans.view_of(), "hours")?
+            let hours = app.Decimal.parse(stats.sum) ?? fail sql.Error.Decode
+            let minutes = hours.multiply(app.Decimal.integer(60)) ?? fail sql.Error.Decode
+            body.push("<p>${locale.text("estimates.summary", [("hours", locale.decimal(stats.sum)), ("minutes", locale.decimal(minutes.to_str()))])}</p>")
+        }
+        for row in plans {
             let number = html.escape_text(locale.decimal(row.hours))
             body.push("<p><a href='${app.polymorphic_path(row, parent)?}'>${html.escape_text(row.activity)} · $number ${locale.text("estimates.unit")}</a></p>")
         }

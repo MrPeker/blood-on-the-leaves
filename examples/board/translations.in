@@ -15,6 +15,7 @@ priv fn application_message(locale: Locale, key: str) -> Option<str> {
         "fields.hours" => ("Hours", "Saat"),
         "fields.activity" => ("Activity", "Çalışma"),
         "estimates.unit" => ("h", "sa"),
+        "estimates.summary" => ("Total estimate %{hours} h (%{minutes} min)", "Toplam tahmin %{hours} sa (%{minutes} dk)"),
         "models.milestones" => ("Milestones", "Aşamalar"),
         "models.milestone" => ("milestone", "aşama"),
         "milestones.add" => ("Add milestone", "Aşama ekle"),

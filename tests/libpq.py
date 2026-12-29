@@ -138,6 +138,37 @@ def verify_concurrency(env, call, reader, editor, project):
     return saved
 
 
+def verify_estimate_totals(env, call, reader, editor, project_id):
+    path = f"/projects/{project_id}/estimates"
+    stats = path + "?stats=hours"
+    call("GET", stats, 401)
+    call("GET", stats + "&stats=hours", 400, reader)
+    sample = {"activity": "Proofread", "hours": "0.125"}
+    call("POST", path, 403, reader, sample)
+    assert call("GET", stats, 200, reader)["count"] == 0
+    saved = call("POST", path, 201, editor, sample)
+    psql(
+        env,
+        "INSERT INTO estimates (project_id, activity, hours) "
+        f"SELECT {project_id}, 'Review', '1.000' FROM generate_series(1, 100)",
+    )
+    first = call("GET", stats, 200, reader)
+    assert first["count"] == 100 and first["sum"] == "99.125"
+    assert call("GET", stats + "&offset=100", 200, reader)["sum"] == "1.000"
+    assert call("GET", stats + "&limit=101", 200, reader)["sum"] == "100.125"
+    assert call("GET", stats + "&q=Proofread", 200, reader)["sum"] == "0.125"
+    url = f"{path}/{saved['id']}?lock_version=0"
+    call("DELETE", url, 403, reader)
+    call("DELETE", url, 204, editor)
+    assert call("GET", stats, 200, reader)["sum"] == "100.000"
+    psql(
+        env,
+        f"DELETE FROM estimates WHERE project_id={project_id} AND activity='Review'",
+    )
+    assert call("GET", stats, 200, reader)["sum"] == "0.000"
+    print("HTTPS decimal summaries respected sessions, roles and page boundaries")
+
+
 def verify_parent_move(env, call, reader, editor, project_id):
     """Commit a reassignment after dispatch, while the write waits on the task."""
     (task,) = call("GET", "/tasks", 200, reader)
@@ -564,6 +595,7 @@ def verify_service(base, options):
         assert call("GET", "/tasks", 200, reader) == []
         assert call("GET", "/briefs", 200, reader) == []
         saved = verify_concurrency(monitored, call, reader, editor, project)
+        verify_estimate_totals(monitored, call, reader, editor, saved["id"])
         verify_parent_move(monitored, call, reader, editor, saved["id"])
         review = f"/review/projects/{saved['id']}/tasks"
         assert call("GET", review, 200, reader) == call("GET", "/tasks", 200, reader)
