@@ -77,7 +77,7 @@ priv fn nested(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails {
     let config = std.sys.Fs.read_text(path)?.replace("    if groups.len > 0 { fail reject(422) }", NESTED_LOOP)
     let indent = if config.contains("provide { sql.InTx(tx.id()) }") { "                " } else { "            " }
     let marker = "${indent}_ => fail reject(422),"
-    let linked = if via.is_empty() { model.contains("app.resource_$parent.find(row.r#$key)") } else { poly_target(model, key, parent) }
+    let linked = if via.is_empty() { reference_target(model, key, parent) } else { poly_target(model, key, parent) }
     if !model.contains("pub fn write_$key(") || !linked {
         if via.is_empty() { std.sys.Stdio.eprintln("The child scaffold needs a ${base}:references field.") }
         else { std.sys.Stdio.eprintln("The $via association does not accept this parent.") }
@@ -256,7 +256,7 @@ priv const REPLACE_CHILD: str = r###"            let previous = edit.replace_id
                 if one_for_@ref(parent)? is .Some(row) { previous = row.id }
             }
             if previous > 0 {
-                if locked(previous)?.r#@ref != parent { fail .NotFound }
+                if locked(previous)?.r#@ref != @expected_parent { fail .NotFound }
                 destroy_in(mut tx, previous)?
             }
 "###
@@ -384,6 +384,7 @@ pub fn form_collections(parent: str, pairs: [(str, str)]) -> Vec<Collection> fai
                 let value = match field.1 {
                     "boolean" => std.json.encode(read_bool(row.pairs, key)?),
                     "integer" | "references" => std.json.encode(read_i64(row.pairs, key)?),
+                    "optional_reference" => std.json.encode(read_optional_reference(row.pairs, key)?),
                     "float" => std.json.encode(read_f64(row.pairs, key)?),
                     _ => std.json.encode(read_str(row.pairs, key)?),
                 }

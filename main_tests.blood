@@ -44,6 +44,22 @@ test "model names, references and editable views" {
     assert (try parse_fields([])).is_err()
 }
 
+test "optional references keep the foreign key and use an explicit deletion policy" {
+    let fields = parse_fields(["project:references:optional:nullify", "task:references:unique:optional"])?
+    let code = render("ideas", fields)
+    assert code.schema.contains("[project_id] INTEGER REFERENCES [projects](id) ON DELETE SET NULL")
+    assert code.schema.contains("[task_id] INTEGER UNIQUE REFERENCES [tasks](id) CHECK")
+    assert code.pg_schema.contains("\"project_id\" BIGINT REFERENCES \"projects\"(id) ON DELETE SET NULL")
+    assert code.model.contains("pub r#project_id: Option<i64>")
+    assert code.model.contains("pub r#project_id: std.FieldPatch<i64>")
+    assert reference_target(code.model, "project_id", "projects")
+    assert !reference_target(code.model, "project_id", "tasks")
+    assert !reference_target(code.model, "task_id", "projects")
+    for value in ["title:string:optional", "name:integer:nullify", "post:references:nullify", "post:references:optional:optional", "post:references:optional:unique:unique", "post:references:optional:nullify:nullify", "post:references:optional:delete"] {
+        assert (try parse_fields([value.clone()])).is_err()
+    }
+}
+
 test "a file collision preserves the existing project" {
     provide { std.sys.MemFs, std.sys.Stdio.Null } {
         std.sys.Fs.make_dir_all("app/views")?

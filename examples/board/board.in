@@ -16,6 +16,7 @@ priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
     let briefs = app.resource_briefs.preload_one_project_id(projects.view_of())?
     let notes = app.resource_notes.preload_via_subject_project_id(projects.view_of())?
     let by_project = app.resource_tasks.preload_project_id(projects.view_of())?
+    let ideas = app.resource_ideas.preload_project_id(projects.view_of())?
     if projects.is_empty() { body.push("<p>Create a project to start.</p>") }
     for project in projects {
         let parent = app.under(project)
@@ -46,6 +47,9 @@ priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
             body.push("<p><a href='${app.polymorphic_path(note, parent)?}'>${html.escape_text(note.body)}</a></p>")
         }
         body.push("<a href='${app.new_polymorphic_path(app.resource_notes.collection(), parent)?}'>Add note</a> ")
+        for idea in ideas.remove(project.id) ?? [] {
+            body.push("<p><a href='${app.polymorphic_path(idea)?}'>${html.escape_text(idea.title)}</a></p>")
+        }
         if briefs.remove(project.id) is .Some(brief) {
             body.push("<p><a href='${app.polymorphic_path(brief, parent)?}'>${html.escape_text(brief.summary)}</a></p>")
         } else {
@@ -53,5 +57,12 @@ priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
         }
         body.push("<div class='board'><div><h3>Open ($remaining)</h3>$open</div><div><h3>Done</h3>$closed</div></div></section>")
     }
+    body.push("<section><header><h2>Unassigned ideas</h2><a href='/ideas/new'>New idea</a></header>")
+    let loose = app.resource_ideas.where("project_id", sql.null())?
+    for item in loose {
+        body.push("<p><a href='${app.polymorphic_path(item)?}'>${html.escape_text(item.title)}</a></p>")
+    }
+    if loose.is_empty() { body.push("<p>No unassigned ideas.</p>") }
+    body.push("<a href='/ideas'>All ideas</a></section>")
     app.layout(200, "Project board", "$header$shortcut$body")
 }

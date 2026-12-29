@@ -1,5 +1,11 @@
 namespace leaves
 
+priv fn reference_target(model: str, key: str, parent: str) -> bool {
+    let signature = "pub fn parent_$key(row: Record) -> "
+    let target = "app.resource_$parent.Record"
+    model.contains("$signature$target needs") || model.contains("${signature}Option<$target> needs")
+}
+
 priv const RESOURCE_ROUTES: str = r###"namespace app
 
 // Edit the default action set for a resource here.
@@ -94,7 +100,7 @@ priv fn mount_resource(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio }
             return 1
         }
         binding = "via: \"$via\", target: resource_$resource.type_$owner(), param: \"${first}_id\", "
-    } else if nested_route && (!model.contains("pub fn parent_$owner(") || !model.contains("app.resource_$parent.find(row.r#$owner)")) {
+    } else if nested_route && !reference_target(model, owner, parent) {
         std.sys.Stdio.eprintln("The child scaffold needs a ${first}:references field.")
         return 1
     }

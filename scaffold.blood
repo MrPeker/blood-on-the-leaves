@@ -158,6 +158,14 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
             std.sys.Stdio.eprintln("Generate a new application to use polymorphic scaffolds.")
             return 1
         }
+        for field in fields {
+            if !field.optional { continue }
+            if mode != "model" && (!std.sys.Fs.exists("app/controllers/application.blood")? || !std.sys.Fs.read_text("app/controllers/application.blood")?.contains("pub fn read_optional_reference(") || !std.sys.Fs.read_text("app/views/layout.blood")?.contains("optional_reference") || (nested_writes && !std.sys.Fs.read_text("app/nested.blood")?.contains("optional_reference"))) {
+                std.sys.Stdio.eprintln("Generate a fresh application with optional reference support.")
+                return 1
+            }
+            if !field.unique { indexes.push(field.key.clone()) }
+        }
         if singleton && !singular_routes {
             std.sys.Stdio.eprintln("Generate a new application to use --singleton.")
             return 1

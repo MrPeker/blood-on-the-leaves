@@ -1,0 +1,15 @@
+priv fn assignment(pairs: [(str, str)]) -> str needs { sql.Db } fails { sql.Error } {
+    let value = http.Form.get_cloned(pairs, "@key") ?? ""
+    let select = "<label>@label<select name='@key'><option value=''>Unassigned</option>"
+    let found = value.is_empty()
+    for item in app.resource_@parent.scope().order("@field")?.load()? {
+        let selected = if value == "${item.id}" { " selected" } else { "" }
+        if !selected.is_empty() { found = true }
+        select.push("<option value='${item.id}'$selected>${html.escape_text(item.@field)} (#${item.id})</option>")
+    }
+    if !found {
+        select.push("<option selected value='${html.escape_attr(value)}'>Unavailable</option>")
+    }
+    select.push("</select></label>")
+    select
+}

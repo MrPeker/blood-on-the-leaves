@@ -32,7 +32,10 @@ case "$1" in
     leaves g routes Comment Label --via=subject
     leaves g nested Post Label --via=subject --allow-destroy
     leaves g nested Comment Label --via=subject
-    leaves g channel JournalChannel Post Location Masthead Label
+    leaves g scaffold Clipping body:text post:references:optional:nullify
+    leaves g routes Post Clipping
+    leaves g nested Post Clipping
+    leaves g channel JournalChannel Post Location Masthead Label Clipping
     leaves g channel CommentsChannel Comment --record
     cp "$src/actions.in" app/channels/comments_channel.blood
     leaves g action CommentsChannel reply post_id body
@@ -58,7 +61,10 @@ case "$1" in
     leaves g nested Project Note --via=subject --allow-destroy
     leaves g nested Task Note --via=subject
     leaves g job CloseProject 'UPDATE tasks SET done=TRUE WHERE project_id=CAST(? AS BIGINT)'
-    leaves g channel BoardChannel Project Brief Note
+    leaves g scaffold Idea title:string project:references:optional:nullify
+    leaves g routes Project Idea
+    leaves g nested Project Idea
+    leaves g channel BoardChannel Project Brief Note Idea
     leaves g channel TasksChannel Task --record
     cp "$src/actions.in" app/channels/tasks_channel.blood
     leaves g action TasksChannel move_task task_id done
@@ -78,7 +84,8 @@ name = sys.argv[1]
 parent, fields = ("posts", '"title", "body"') if name == "comments" else ("projects", '"name"')
 one = "location" if name == "comments" else "brief"
 poly = "labels" if name == "comments" else "notes"
-template = Path(sys.argv[2]).read_text().replace("@one", one).replace("@poly", poly)
+optional, key, label = ("clippings", "post_id", "Post") if name == "comments" else ("ideas", "project_id", "Project")
+template = Path(sys.argv[2]).read_text().replace("@one", one).replace("@poly", poly).replace("@optional", optional)
 controller = template.replace("@parent", parent).replace("@child", name).replace("@fields", fields)
 Path("app/controllers/imports.blood").write_text(controller)
 
@@ -104,6 +111,39 @@ link = """
 link = link.replace("@main_field", main_field).replace("@child_field", child_field)
 view.write_text(source.replace(signature, signature + " needs { sql.Db } fails { sql.Error }")
                 .replace(footer, footer + link.replace("@parent", parent).replace("@child", name)))
+handler.write_text(actions.replace(show, show + "?"))
+
+# Choose a parent by name in the standalone editor. Nested routes supply it.
+view = Path(f"app/views/{optional}.blood")
+handler = Path(f"app/controllers/{optional}_controller.blood")
+source = view.read_text()
+actions = handler.read_text()
+editor = "priv fn editor(id: i64, pairs: [(str, str)], message: str, links: app.Links) -> http.Response"
+control = "        if field.0 != links.route.owner { body.push(app.control(field.0, field.1, pairs)) }"
+for marker in (signature, footer, editor, control):
+    if source.count(marker) != 1:
+        raise SystemExit("Expected an editable child view")
+if actions.count(show) != 1:
+    raise SystemExit("Expected a detail action")
+link = """
+    if parent_@key(row)? is .Some(owner) {
+        body.push("<a href='${app.polymorphic_path(owner)?}'>${html.escape_text(owner.@field)}</a>")
+    }"""
+picker = """
+        if field.0 == links.route.owner { continue }
+        if field.0 == "@key" {
+            let select = assignment(pairs) catch {
+                err => return http.Response.status_json(app.error_status(err)),
+            }
+            body.push(select)
+        } else { body.push(app.control(field.0, field.1, pairs)) }"""
+assignment = Path(sys.argv[2]).with_name("assignment.in").read_text()
+source = (source.replace(editor, editor + " needs { sql.Db }")
+          .replace(control, picker.strip("\n"))
+          .replace(signature, signature + " needs { sql.Db } fails { sql.Error }")
+          .replace(footer, footer + link))
+view.write_text((source + "\n" + assignment).replace("@parent", parent).replace("@field", main_field)
+                .replace("@key", key).replace("@label", label))
 handler.write_text(actions.replace(show, show + "?"))
 
 if name == "tasks":

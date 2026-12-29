@@ -38,6 +38,7 @@ paths = [
     "tests/libpq.py",
     "examples/build.sh",
     "examples/import.in",
+    "examples/assignment.in",
     ".gitignore",
 ]
 for pattern in (

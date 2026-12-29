@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.25.0/leaves-0.25.0.zip">Leaves 0.25.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.25.0.zip
-cd leaves-0.25.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.26.0/leaves-0.26.0.zip">Leaves 0.26.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.26.0.zip
+cd leaves-0.26.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -55,12 +55,12 @@ leaves server</pre>
       <h1>Models</h1>
       <p>Each model maps a table to a typed record. The blog model lives in <code>app/models/posts.blood</code>. Its namespace is <code>app.resource_posts</code>.</p>
       <h2>Fields and validations</h2>
-      <p>Declare a field as <code>name:type</code>. Append <code>:unique</code> to enforce uniqueness in the database. Leaves assigns a numeric <code>id</code>. Every other field is required on create and replace.</p>
+      <p>Declare a field as <code>name:type</code>. Append <code>:unique</code> to enforce uniqueness in the database. Leaves assigns a numeric <code>id</code>. Other fields are required on create and replace unless you declare an <a href="#optional">optional reference</a>.</p>
       <table><tr><th>Type</th><th>Meaning</th></tr>
       <tr><td>string, text</td><td>Nonblank text. The form uses an input or a multiline text area.</td></tr>
       <tr><td>rich_text</td><td>Text with **bold**, inline code between backticks and line breaks. The detail page escapes HTML. JSON stores the original text.</td></tr>
       <tr><td>integer</td><td>Signed 64-bit integer</td></tr><tr><td>float</td><td>Double precision number</td></tr>
-      <tr><td>boolean</td><td>JSON true or false</td></tr><tr><td>references</td><td>Required foreign key to an existing model</td></tr>
+      <tr><td>boolean</td><td>JSON true or false</td></tr><tr><td>references</td><td>Foreign key to an existing model. Required by default.</td></tr>
       <tr><td>polymorphic</td><td>Required reference to one of the listed models. Specify two or more types. This field does not accept :unique.</td></tr></table>
       <p>Use lowercase ASCII names starting with a letter. Digits and underscores can follow. The generator converts simple model names such as <code>BlogPost</code> to <code>blog_posts</code>. Use the exact path form for irregular names.</p>
       <pre>leaves generate people name:string
@@ -130,11 +130,53 @@ for post in posts {
 }</pre>
       <p>This example appends text to the page body. Each parent consumes its group once. Sort a group before rendering if order matters. See the <a href="#examples">journal and board</a> for complete handlers.</p>
     </article>
+    <article id="optional">
+      <h1>Optional references</h1>
+      <p>An idea can exist before it belongs to a project. An optional reference stores a database NULL until you assign a project. A foreign key checks every assigned ID.</p>
+      <h2>Create an unassigned idea</h2>
+      <p>Use Leaves 0.26 in a new directory. Generate the parent first. This example keeps the idea when a project is deleted.</p>
+      <pre>leaves new planning
+cd planning
+leaves g scaffold Project name:string
+leaves g scaffold Idea title:string project:references:optional:nullify
+leaves g routes Project Idea
+leaves g nested Project Idea
+leaves db:migrate
+leaves server</pre>
+      <p>Open <a href="http://127.0.0.1:3000/ideas/new">New idea</a>. Enter a title, leave the project ID blank and save. Create a <a href="http://127.0.0.1:3000/projects/new">project</a>. Edit the idea to add its project ID. Clear the field to remove the link.</p>
+      <h2>Choose the deletion rule</h2>
+      <p>Start with <code>project:references</code>. Each idea needs a project. Linked ideas prevent deletion of that project.</p>
+      <ul>
+        <li>Append <code>:optional</code> to allow unassigned ideas. Linked ideas still prevent deletion.</li>
+        <li>Append <code>:optional:nullify</code> to keep the ideas and clear their links when you delete a project.</li>
+        <li>Append <code>:optional:unique</code> to allow only one idea per project. Several ideas can remain unassigned.</li>
+      </ul>
+      <p>Use <code>:nullify</code> only with <code>:optional</code>. You can add <code>:unique</code> to either optional form. These options apply to a reference to a single model. Polymorphic references still require a type and an ID.</p>
+      <p>The database clears links in the same transaction as a parent deletion. This operation bypasses child model callbacks. Other required references can still prevent the deletion. In that case, the original links remain.</p>
+      <h2>Change a link through JSON</h2>
+      <p>Use the standalone URL to assign, move or clear a link. Replace both IDs with the IDs from your app.</p>
+      <pre>curl -X PATCH http://127.0.0.1:3000/ideas/1 \
+  -H 'Content-Type: application/json' -d '{"project_id":1}'
+curl -X PATCH http://127.0.0.1:3000/ideas/1 \
+  -H 'Content-Type: application/json' -d '{"title":"Check the cover"}'
+curl -X PATCH http://127.0.0.1:3000/ideas/1 \
+  -H 'Content-Type: application/json' -d '{"project_id":null}'</pre>
+      <p>The first request assigns the idea. The second keeps the project. The third clears the link. A POST or PUT without the optional field sets it to null. Send a positive integer to assign a record. Zero and negative IDs return 422. A missing parent on a standalone write returns 409.</p>
+      <p>The <a href="#routing">nested route</a> <code>/projects/1/ideas</code> sets the project from the URL. A request that also supplies <code>project_id</code> returns 422, even for null. An unassigned idea has no nested URL. An attempt to change it through the parent returns 404.</p>
+      <h2>Find unassigned records</h2>
+      <pre>let loose = app.resource_ideas.where("project_id", sql.null())?
+let newest = app.resource_ideas.scope()
+    .filter("project_id", sql.null())?
+    .order("id", true)?.page(20)?.load()?</pre>
+      <p>The model uses <code>Option&lt;i64&gt;</code> for the foreign key. <code>parent_project_id(row)</code> returns <code>.None</code> for an unassigned idea. The preload helper groups only linked ideas under the requested projects.</p>
+      <h2>Try the examples</h2>
+      <p>In the <a href="#examples">journal</a>, select <strong>New clipping</strong>. In the board, select <strong>New idea</strong>. Choose a parent by name or leave <strong>Unassigned</strong> selected. Save, open the record and select <strong>Edit</strong> to change the link.</p>
+    </article>
     <article id="nested">
       <h1>Nested writes</h1>
       <p>Save a post and its comments in one transaction. If any change fails, the database rolls back the entire request.</p>
       <h2>Enable a collection</h2>
-      <p>Start in a new directory with Leaves 0.25. Generate the parent first. The child needs a reference to the parent.</p>
+      <p>Start in a new directory with Leaves 0.26. Generate the parent first. The child needs a reference to the parent.</p>
       <pre>leaves new notebook
 cd notebook
 leaves g scaffold Post title:string body:text
@@ -155,7 +197,7 @@ curl http://127.0.0.1:3000/comments</pre>
       <pre>curl -X PATCH http://127.0.0.1:3000/posts/1 \
   -H 'Content-Type: application/json' \
   -d '{"comments_attributes":[{"id":1,"body":"Clear ice"},{"body":"Two ducks"}]}'</pre>
-      <p>An item with an ID updates only the supplied fields. An item without an ID creates a record. Supply every required child field for creation. Omitted children stay unchanged. PUT requires all parent fields. PATCH accepts just the collection.</p>
+      <p>An item with an ID updates only the supplied fields. An item without an ID creates a record. Supply every required child field for creation. Omitted children stay unchanged. Supply all required parent fields on PUT. PATCH accepts just the collection.</p>
       <h2>Save labels with either parent</h2>
       <p>After you generate the Label scaffold in <a href="#models">Models</a>, register each parent separately. Stop the server first.</p>
       <pre>leaves g nested Post Label --via=subject --allow-destroy
@@ -715,6 +757,7 @@ leaves db:seed
 leaves server -p 3200</pre>
       <p>Open <a href="http://127.0.0.1:3200/board">the board</a>. Select New project. Add a brief and tasks, then save. Editors can select the project name to edit the project and its brief. Readers can select a project or task to view its details. Select the brief to edit it separately. Try <code>/api/v1/projects/1/brief</code> for read-only access. Select Open recent task to view a task saved in the last hour. Select an existing task to change its status. The project URL identifies which tasks you can edit there. Try the read-only <a href="http://127.0.0.1:3200/api/v1/tasks">task list</a>. Use <strong>Add note</strong> for a project. Select <strong>Task notes</strong> for a task. The README shows how to close a project with a queued job.</p>
       <p>Use <a href="#mailboxes">inbound mail</a> to add a comment or task. Both examples include a handler. The HTTPS relay stays off until you configure it.</p>
+      <p>Try <a href="#optional">optional references</a>. Save a clipping or idea before choosing a post or project. Assign it later from the edit form.</p>
       <h2>Import several records</h2>
       <p>Each example accepts a JSON array of new records. Each item has its own <a href="#callbacks">savepoint</a>. The first command imports a post with a location, label and comment. The second imports a project with a note and rejects a second project with the same name.</p>
       <pre>curl http://127.0.0.1:3100/imports/posts \
@@ -997,6 +1040,7 @@ leaves build</pre>
       <tr><td>PATCH /posts/:id</td><td>Change only the supplied fields</td></tr>
       <tr><td>DELETE /posts/:id</td><td>204 with an empty response</td></tr></table>
       <p>See <a href="#models">search and sort</a>, <a href="#routing">resource routes</a>, <a href="#nested">nested writes</a>, <a href="#attachments">file endpoints</a> and <a href="#sessions">session endpoints</a> for other operations.</p>
+      <p>For an <a href="#optional">optional reference</a>, a missing field in PUT clears the link. A missing field in PATCH keeps the link. Use JSON null to clear the link explicitly.</p>
       <h2>Write a post</h2>
       <pre>curl -i http://127.0.0.1:3000/posts \
   -H 'Content-Type: application/json' \
@@ -1037,6 +1081,9 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.26.0</h2>
+      <p>Use <a href="#optional">optional references</a> to create records without a parent. Keep a child after parent deletion with <code>:nullify</code>. Both examples let you choose a parent by name.</p>
+      <p>Back up the database. Generate a fresh app and port your changes. Update the application controller, layout, nested forms and browser assets together. Keep all earlier migrations. Rebuild the server and assets. Run <code>leaves db:migrate</code> and <code>leaves db:verify</code>. Each example adds a table and an index. Skip the seed script on an existing database.</p>
       <h2>0.25.0</h2>
       <p>Register an <a href="#mailboxes">inbound mailbox</a>. Queue local mail or accept messages from a trusted relay. The journal creates comments. The board creates open tasks.</p>
       <p>Back up the database. Generate a fresh app and port your changes. Update the server, gateway and launcher together. Include <code>app/inbound.blood</code> and <code>config/mailboxes.blood</code>. Register a handler before migration. Run <code>leaves db:migrate</code> to create <code>leaves_inbound</code> for apps with mailboxes. Run <code>leaves db:verify</code> before startup.</p>

@@ -1,6 +1,6 @@
 # Field journal
 
-An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.25 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
+An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.26 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
 Run these commands from this directory. Seed a new database once.
 
@@ -25,6 +25,24 @@ Select **Open recent comment** to view a comment that someone recently saved. Th
 The [model callback](https://leaves.mrpeker.com/docs#callbacks) in `app/models/comments.blood` stores the ID after the transaction commits. A rejected edit keeps the previous link. Direct SQL and seed data skip the callback.
 
 Use local test data only in development. The server listens on loopback. The default configuration lets any local client change data.
+
+## Assign a clipping
+
+Open [/read](http://127.0.0.1:3000/read). Select **New clipping**. Enter **Check the reed bed**. Leave **Post** set to **Unassigned**. Save the record.
+
+Select **Edit**, choose **The first frost (#1)** and save again. Return to the page and check the post. To remove the link, edit the clipping and choose **Unassigned**.
+
+You can also use the JSON API. Replace `2` with the ID from the create response.
+
+```sh
+curl -H 'Content-Type: application/json' -d '{"body":"Check the reed bed"}' http://127.0.0.1:3000/clippings
+curl -X PATCH -H 'Content-Type: application/json' -d '{"post_id":1}' http://127.0.0.1:3000/clippings/2
+curl -X PATCH -H 'Content-Type: application/json' -d '{"post_id":null}' http://127.0.0.1:3000/clippings/2
+```
+
+A successful post deletion returns its clippings to the unassigned list. Other required records can prevent deletion. A nested request to `/posts/1/clippings` sets the owner from the URL. Use the standalone route to change the owner.
+
+For an upgrade, back up the database. Run `leaves db:migrate` and `leaves db:verify` before restarting. Skip the seed command on an existing database. See [Optional references](https://leaves.mrpeker.com/docs#optional).
 
 ## Add a comment by email
 
@@ -223,7 +241,7 @@ To send a notice to everyone on the feed, run this command with the same databas
 
 A notice appears as plain text. It does not reload the page. New subscribers receive future messages only. The database retains up to 256 messages across all channels. Keep sensitive data out of messages and shell arguments. See [live updates](https://leaves.mrpeker.com/docs#access).
 
-Back up the database. Update the application and gateway together to 0.25. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
+Back up the database. Update the application and gateway together to 0.26. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
 
 Open `/read` over HTTPS. Run `./app-server broadcast JournalChannel` in the same database environment to refresh connected pages. Run `./app-server broadcast ReviewChannel` to notify subscribers to the editor-only channel. The feed does not subscribe to that channel.
 

@@ -70,6 +70,7 @@ pub fn control(key: str, kind: str, pairs: [(str, str)], prefix: str = "") -> st
         "rich_text" => "<textarea required name='$name' aria-describedby='hint-$name'>${html.escape_text(raw)}</textarea><small id='hint-$name'>Use **bold** or `code`.</small>",
         "text" => "<textarea required name='$name'>${html.escape_text(raw)}</textarea>",
         "string" => "<input required name='$name' value='$value'>",
+        "optional_reference" => "<input data-optional name='$name' type='number' min='1' step='1' value='$value'>",
         _ => {
             let step = if kind == "float" { "any" } else { "1" }
             "<input required name='$name' type='number' step='$step' value='$value'>"

@@ -730,6 +730,91 @@ def verify_tasks(app):
         assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
 
 
+def check_optional_unique(port):
+    parent = request(port, "POST", "/books", 201, {"title": "Appendix"})
+    url = f"/books/{parent['id']}"
+    sole = url + "/bookmark"
+    first = request(port, "POST", "/bookmarks", 201, {"label": "Start"})
+    second = request(port, "POST", "/bookmarks", 201, {"label": "End", "book_id": None})
+    assert first["book_id"] is None and second["book_id"] is None
+    assert first["cover_id"] is None
+    one, two = (f"/bookmarks/{row['id']}" for row in (first, second))
+    request(port, "GET", sole, 404)
+    linked = request(port, "PATCH", one, 200, {"book_id": parent["id"]})
+    assert request(port, "GET", sole, 200) == linked
+    request(port, "PATCH", two, 409, {"book_id": parent["id"]})
+    request(port, "DELETE", url, 409)
+    request(
+        port,
+        "PATCH",
+        url,
+        404,
+        {
+            "bookmark_attributes": {
+                "id": second["id"],
+                "_replace": True,
+                "label": "Wrong",
+            }
+        },
+    )
+    assert request(port, "GET", sole, 200) == linked
+    request(
+        port,
+        "PATCH",
+        url,
+        200,
+        {"bookmark_attributes": {"id": first["id"], "_replace": True, "label": "New"}},
+    )
+    request(port, "GET", one, 404)
+    replacement = request(port, "GET", sole, 200)
+    assert replacement["label"] == "New"
+    request(port, "PATCH", sole, 422, {"book_id": None})
+    detached = request(
+        port, "PATCH", f"/bookmarks/{replacement['id']}", 200, {"book_id": None}
+    )
+    assert detached["book_id"] is None
+    request(port, "GET", sole, 404)
+    # A second optional parent in a nested form can be left blank.
+    client = HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        client.request("GET", url + "/edit", headers={"Accept": "text/html"})
+        response = client.getresponse()
+        assert response.status == 200
+        assert (
+            "data-optional name='bookmark_attributes[cover_id]'"
+            in response.read().decode()
+        )
+        data = {
+            "_method": "patch",
+            "title": "Appendix",
+            "bookmark_attributes[_new]": "1",
+            "bookmark_attributes[label]": "Fold",
+            "bookmark_attributes[cover_id]": "",
+        }
+        client.request(
+            "POST",
+            url,
+            urlencode(data),
+            {
+                "Origin": f"http://127.0.0.1:{port}",
+                "Content-Type": "application/x-www-form-urlencoded",
+            },
+        )
+        response = client.getresponse()
+        assert response.status == 303, response.read()
+        response.read()
+    finally:
+        client.close()
+    bookmark = request(port, "GET", sole, 200)
+    assert bookmark["label"] == "Fold" and bookmark["cover_id"] is None
+    request(port, "DELETE", sole, 204)
+    request(port, "DELETE", url, 204)
+    assert request(port, "GET", two, 200) == second
+    print(
+        "Optional unique links, scoped replacement, deletion restrictions and nested forms passed"
+    )
+
+
 def check_automatic_replacement(app):
     subprocess.run([CLI, "new", app], check=True)
     for spec in (
@@ -737,6 +822,9 @@ def check_automatic_replacement(app):
         "scaffold Cover book:references:unique color:string:unique",
         "scaffold Note cover:references body:text",
         "nested Book Cover --replace=auto",
+        "scaffold Bookmark label:string book:references:unique:optional cover:references:optional:nullify",
+        "routes Book Bookmark --singular",
+        "nested Book Bookmark --replace=explicit --allow-destroy",
     ):
         subprocess.run([CLI, "g", *spec.split()], cwd=app, check=True)
     model = app / "app/models/covers.blood"
@@ -834,6 +922,7 @@ def check_automatic_replacement(app):
         assert other == before[1]
         assert saved["book_id"] == 1 and saved["color"] == "green" and saved["id"] > 2
         file_request(port, "GET", 404, path=f"/covers/{saved['id']}/attachment")
+        check_optional_unique(port)
     print(
         "Automatic replacement, stale forms, callbacks, attachment cleanup and rollback passed"
     )

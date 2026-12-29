@@ -2,7 +2,7 @@
 
 Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite by default. You can generate a PostgreSQL application for development and testing.
 
-[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.25.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.25.0/leaves-0.25.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
+[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.26.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.26.0/leaves-0.26.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
 
 ## Run a blog
 
@@ -57,6 +57,21 @@ curl http://127.0.0.1:3000/posts \
 ```
 
 Use [model callbacks](https://leaves.mrpeker.com/docs#callbacks) to act on the result of a write. For example, the journal links to a recent comment only after the database commits the post and all comments. A callback failure after commit returns HTTP 500. Check the saved data before you retry.
+
+## Keep a record without a parent
+
+Add an [optional reference](https://leaves.mrpeker.com/docs#optional) when a child can exist on its own. The journal uses this for clippings. The board uses it for ideas.
+
+```sh
+leaves g scaffold Clipping body:text post:references:optional:nullify
+leaves g routes Post Clipping
+leaves g nested Post Clipping
+leaves db:migrate
+```
+
+A missing or null `post_id` creates an unassigned clipping. On PATCH, omit the field to keep its current value. Send `{"post_id":null}` to clear it. Use the standalone clipping URL to change the link.
+
+With `:nullify`, the database clears the link on post deletion. Without this flag, a linked clipping prevents deletion. Both forms check each assigned ID. Add `:unique` to limit each post to one assigned record.
 
 ## Save one location per post
 
@@ -340,9 +355,9 @@ Leaves and the two examples use the [MIT + No Capture License, version 1.1](LICE
 
 ## Upgrading
 
-Install 0.25 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Include `app/inbound.blood` and `config/mailboxes.blood`. Register the required mail handlers. Rebuild both the application and the gateway.
+Install 0.26 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the application controller, layout, nested forms and browser script before generating optional references. Rebuild both the application and the gateway.
 
-Back up the database. Rehearse the upgrade on a copy. Move custom scripts to `app/assets/javascripts`. Run `leaves assets:precompile` and rebuild. Run `leaves db:migrate`. Apps with registered mailboxes need the new `leaves_inbound` table. Run `leaves db:verify` before starting the new server. Skip the seed script. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for earlier releases.
+Back up the database. Rehearse the upgrade on a copy. Move custom scripts to `app/assets/javascripts`. Run `leaves assets:precompile` and rebuild. Run `leaves db:migrate`. Each example adds one table and an index. Existing references retain their original constraints. Run `leaves db:verify` before starting the new server. Skip the seed script. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for earlier releases.
 
 ## Scope and limits
 
@@ -352,7 +367,7 @@ The design draws on the [Rails guides](https://guides.rubyonrails.org/). Leaves 
 
 | Area | Available now | Remaining work |
 | --- | --- | --- |
-| Models | Typed CRUD, filters, association preloading, polymorphic references with explicit parent types, one-to-one and collection writes, optional child replacement, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination and constraints | Adding parent types without a schema change, nullable references, routing across databases and replicas |
+| Models | Typed CRUD, filters, association preloading, optional links with deletion rules, polymorphic references with explicit parent types, one-to-one and collection writes, optional child replacement, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination and constraints | Adding parent types without a schema change, nullable polymorphic links, routing across databases and replicas |
 | Controllers and views | Singular, nested and shallow resource routes, prefixes, action filters, named paths, polymorphic paths and URLs, standalone pages, HTML forms, JSON, PATCH, custom routes, local and shared HTTPS sessions, origin checks, one-time notices and development page refresh | Deeper nesting, mounted engines, host constraints, full localization and code reload within a running process |
 | Operations | SQLite and PostgreSQL migrations, pooled PostgreSQL connections with verified TLS, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery, a service launcher, JSON access logs, health checks and local Prometheus metrics | Multi-node orchestration, distributed tracing, alerts and disaster recovery drills at scale |
 | Other Rails components | Shared layout, fingerprinted assets, automatic stylesheet updates, CSS and script references, binary attachments, inbound mailboxes, outgoing mail queue, sendmail adapter, cache, inline formatting, named and per-record WebSocket subscriptions, ordered JSON broadcasts, transactional channel actions and reader/editor roles | Provider-specific mail adapters, automatic replies, visual editor, durable event delivery and replay, account recovery, per-record permissions |

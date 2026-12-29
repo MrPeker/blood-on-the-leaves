@@ -10,6 +10,7 @@ The [framework repository](https://github.com/MrPeker/blood-on-the-leaves/tree/m
 
 - For the journal, edit `examples/journal/read.in`, the stylesheet, seed data or README.
 - For the board, edit `examples/board/board.in`, the stylesheet, seed data or README.
+- Edit `examples/assignment.in` to change the parent selector. Check assignment, clearing, deletion of the parent and the unassigned list after a restart.
 - Change styles or the browser icon in the example directory. Check the exported manifest, the rendered page and the cache headers.
 - Edit the handler in the example’s `actions.in` file. Keep its registration in `examples/build.sh` consistent with the form. Test the signed-in editor, a reader and an invalid request. Verify the saved record after a restart.
 - Register mail handlers in `examples/build.sh`. Use disposable test addresses. Check duplicate delivery, invalid references and the saved record after a restart. Keep message files out of Git.

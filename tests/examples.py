@@ -825,6 +825,107 @@ def check_journal_metrics(app, options):
             }
 
 
+def check_optional_reference(app, options):
+    if app.name == "journal":
+        section, parent, child, key, text = (
+            "/read",
+            "posts",
+            "clippings",
+            "post_id",
+            "body",
+        )
+        values = {"title": "Notebook <river>", "body": "Trip"}
+        channel = "JournalChannel"
+    else:
+        section, parent, child, key, text = (
+            "/board",
+            "projects",
+            "ideas",
+            "project_id",
+            "title",
+        )
+        values = {"name": "Notebook <river>"}
+        channel = "BoardChannel"
+    path = f"/{child}"
+    group = child + "_attributes"
+    item = {text: "Water <map>"}
+    label = "Water &lt;map&gt;"
+    with server(app, **options) as port:
+        owner = request(port, "POST", f"/{parent}", 201, values)
+        owner_url = f"/{parent}/{owner['id']}"
+        scoped = owner_url + path
+        unassigned = request(port, "POST", path, 201, item)
+        record = f"{path}/{unassigned['id']}"
+        member = owner_url + record
+        assert unassigned[key] is None
+        assert request(port, "GET", scoped, 200) == []
+        request(port, "GET", member, 404)
+        request(port, "PATCH", member, 404, item)
+        request(port, "DELETE", member, 404)
+        assert f"name='{key}'" not in page(port, scoped + "/new")
+        assert "Notebook &lt;river&gt;" in page(port, record + "/edit")
+        assert f"<select name='{key}'>" in page(port, record + "/edit")
+        assert f"href='{owner_url}'" not in page(port, record)
+        assert label in page(port, section).split("Unassigned ")[-1]
+        revision = channel_revisions(port)
+        for value in (0, -3):
+            request(port, "PATCH", record, 422, {key: value})
+        request(port, "PATCH", record, 409, {key: 99999999})
+        request(port, "POST", scoped, 422, {**item, key: None})
+        request(
+            port,
+            "PATCH",
+            owner_url,
+            404,
+            {**values, group: [{"id": unassigned["id"], **item}]},
+        )
+        post_form(port, record, {"_method": "patch", **item, key: "bad"}, 422)
+        assert request(port, "GET", record, 200) == unassigned
+        assert channel_revisions(port) == revision
+        linked = request(port, "PATCH", record, 200, {key: owner["id"]})
+        assert linked[key] == owner["id"]
+        assert channel_revisions(port)[channel] == revision[channel] + 1
+        assert request(port, "PATCH", record, 200, item) == linked
+        assert request(port, "GET", scoped, 200) == [linked]
+        assert request(port, "GET", member, 200) == linked
+        assert f"href='{owner_url}'>Notebook &lt;river&gt;" in page(port, record)
+        assert f"value='{owner['id']}' selected" in page(port, record + "/edit")
+        request(port, "PATCH", member, 422, {key: None})
+        request(
+            port, "PATCH", owner_url, 422, {group: [{"id": linked["id"], key: None}]}
+        )
+        assert request(port, "GET", member, 200) == linked
+        before, after = page(port, section).split("Unassigned " + child)
+        assert label in before and label not in after
+        assert request(port, "PATCH", record, 200, {key: None}) == unassigned
+        request(port, "GET", member, 404)
+        post_form(
+            port, record, {"_method": "patch", **item, key: owner["id"]}, 303, record
+        )
+        assert request(port, "GET", member, 200) == linked
+        post_form(port, record, {"_method": "patch", **item, key: ""}, 303, record)
+        assert request(port, "GET", record, 200) == unassigned
+        assert request(port, "PUT", record, 200, {**item, key: owner["id"]}) == linked
+        assert request(port, "PUT", record, 200, item) == unassigned
+        request(port, "PATCH", record, 200, {key: owner["id"]})
+        second = request(port, "POST", scoped, 201, {text: "Survey"})
+        request(port, "PATCH", owner_url, 200, {group: [{text: "Photo"}]})
+        rows = request(port, "GET", scoped, 200)
+        assert len(rows) == 3 and all(r[key] == owner["id"] for r in rows)
+        assert second in rows
+        revision = channel_revisions(port)[channel]
+        request(port, "DELETE", owner_url, 204)
+        assert channel_revisions(port)[channel] > revision
+    with server(app, **options) as port:
+        request(port, "GET", scoped, 404)
+        assert label in page(port, section).split("Unassigned " + child)[1]
+        for row in rows:
+            url = f"{path}/{row['id']}"
+            assert request(port, "GET", url, 200) == {**row, key: None}
+            request(port, "DELETE", url, 204)
+    print(f"{child} assignment, ownership, clearing, nullification and restart passed")
+
+
 def verify_mailbox(app, options, prefix, channel):
     def command(action, *args, data=None, ok=True):
         result = subprocess.run(
@@ -1067,9 +1168,12 @@ def verify(base, databases=None):
         }
         empty = request(port, "POST", "/projects", 201, {"name": "Empty"})
         sections = page(port, "/board").split("<section>")[1:]
-        assert len(sections) == 2
+        assert len(sections) == 3
         assert "Empty" in sections[0] and "Proofread" not in sections[0]
         assert "Open (0)" in sections[0] and "Proofread" in sections[1]
+        assert "Unassigned ideas" in sections[2] and "Proofread" not in sections[2]
+        assert "Plan a pocket edition" in sections[2]
+        assert all("Plan a pocket edition" not in value for value in sections[:2])
         request(port, "DELETE", f"/projects/{empty['id']}", 204)
         replaced = briefs(port)
         project_id = nested_tasks(port)
@@ -1103,6 +1207,8 @@ def verify(base, databases=None):
         {"title": "Check map", "done": True},
         "/board",
     )
+    check_optional_reference(base / "journal", journal_options)
+    check_optional_reference(board, options)
     verify_mailbox(base / "journal", journal_options, "comments", "CommentsChannel")
     verify_mailbox(board, options, "tasks", "TasksChannel")
     if "LEAVES_DATABASE_URL" in options or "PGDATABASE" in options:

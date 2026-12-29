@@ -70,6 +70,11 @@ priv fn add_mailbox(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fa
                 "message.${value}.clone()" },
             _ => fail std.Malformed { at: 0 },
         }
+        if value == "route" && input.contains("pub r#$key: Option<i64> = .None,") {
+            fields.push("        r#$key: .Some(record),\n")
+            seen.push(key.clone())
+            continue
+        }
         if !input.contains("pub r#$key: $kind,") {
             std.sys.Stdio.eprintln("Check the field name and type for $key.")
             return 1
