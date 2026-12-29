@@ -32,9 +32,13 @@ case "$1" in
     leaves g routes Comment Label --via=subject
     leaves g nested Post Label --via=subject --allow-destroy
     leaves g nested Comment Label --via=subject
-    leaves g scaffold Clipping body:text post:references:optional:nullify
+    leaves g scaffold Clipping body:text post:references:optional:nullify source:polymorphic:Comment,Location:optional:nullify
     leaves g routes Post Clipping
     leaves g nested Post Clipping
+    leaves g routes Comment Clipping --via=source
+    leaves g routes Location Clipping --via=source
+    leaves g nested Comment Clipping --via=source
+    leaves g nested Location Clipping --via=source
     leaves g channel JournalChannel Post Location Masthead Label Clipping
     leaves g channel CommentsChannel Comment --record
     cp "$src/actions.in" app/channels/comments_channel.blood
@@ -61,9 +65,13 @@ case "$1" in
     leaves g nested Project Note --via=subject --allow-destroy
     leaves g nested Task Note --via=subject
     leaves g job CloseProject 'UPDATE tasks SET done=TRUE WHERE project_id=CAST(? AS BIGINT)'
-    leaves g scaffold Idea title:string project:references:optional:nullify
+    leaves g scaffold Idea title:string project:references:optional:nullify source:polymorphic:Task,Brief:optional:nullify
     leaves g routes Project Idea
     leaves g nested Project Idea
+    leaves g routes Task Idea --via=source
+    leaves g routes Brief Idea --via=source
+    leaves g nested Task Idea --via=source
+    leaves g nested Brief Idea --via=source
     leaves g channel BoardChannel Project Brief Note Idea
     leaves g channel TasksChannel Task --record
     cp "$src/actions.in" app/channels/tasks_channel.blood
@@ -119,32 +127,65 @@ handler = Path(f"app/controllers/{optional}_controller.blood")
 source = view.read_text()
 actions = handler.read_text()
 editor = "priv fn editor(id: i64, pairs: [(str, str)], message: str, links: app.Links) -> http.Response"
-control = "        if field.0 != links.route.owner { body.push(app.control(field.0, field.1, pairs)) }"
+control = "        if !links.route.supplies(field.0) { body.push(app.control(field.0, field.1, pairs)) }"
 for marker in (signature, footer, editor, control):
     if source.count(marker) != 1:
         raise SystemExit("Expected an editable child view")
-if actions.count(show) != 1:
-    raise SystemExit("Expected a detail action")
+form = "    let pairs = app.form_data(req)?"
+if actions.count(show) != 1 or actions.count(form) != 1:
+    raise SystemExit("Expected a detail action and a form")
+first, second, text, summary = ("Comment", "Location", "body", "place") if name == "comments" else ("Task", "Brief", "title", "summary")
+second_table = one + "s"
 link = """
     if parent_@key(row)? is .Some(owner) {
         body.push("<a href='${app.polymorphic_path(owner)?}'>${html.escape_text(owner.@field)}</a>")
+    }
+    if parent_source(row)? is .Some(origin) {
+        let title = match origin {
+            .Row_@first_table { row: item } => "@first · ${html.escape_text(item.@text)}",
+            .Row_@second_table { row: item } => "@second · ${html.escape_text(item.@summary)}",
+        }
+        body.push("<a href='${app.polymorphic_path(origin)?}'>$title</a>")
     }"""
 picker = """
-        if field.0 == links.route.owner { continue }
-        if field.0 == "@key" {
-            let select = assignment(pairs) catch {
+        if links.route.supplies(field.0) || field.0 == "source_id" { continue }
+        if field.0 == "@key" || field.0 == "source_type" {
+            let select = try {
+                if field.0 == "@key" { assignment(pairs)? } else { source_select(pairs)? }
+            } catch {
                 err => return http.Response.status_json(app.error_status(err)),
             }
             body.push(select)
         } else { body.push(app.control(field.0, field.1, pairs)) }"""
+defaults = """
+    let pairs: Vec<(str, str)> = []
+    if id == 0 && message.is_empty() && links.route.via == "source" {
+        pairs = source_defaults(links) catch {
+            err => return http.Response.status_json(app.error_status(err)),
+        }
+    } else {
+        for pair in data { pairs.push(pair.clone()) }
+    }"""
 assignment = Path(sys.argv[2]).with_name("assignment.in").read_text()
-source = (source.replace(editor, editor + " needs { sql.Db }")
+sources = Path(sys.argv[2]).with_name("source.in").read_text()
+source = (source.replace(editor + " {", editor.replace("pairs:", "data:") + " needs { sql.Db } {" + defaults)
           .replace(control, picker.strip("\n"))
           .replace(signature, signature + " needs { sql.Db } fails { sql.Error }")
           .replace(footer, footer + link))
-view.write_text((source + "\n" + assignment).replace("@parent", parent).replace("@field", main_field)
+view.write_text((source + "\n" + assignment + "\n" + sources).replace("@parent", parent).replace("@field", main_field)
+                .replace("@first_table", name).replace("@second_table", second_table)
+                .replace("@first", first).replace("@second", second).replace("@text", text).replace("@summary", summary)
                 .replace("@key", key).replace("@label", label))
-handler.write_text(actions.replace(show, show + "?"))
+handler.write_text(actions.replace(show, show + "?").replace(form, "    let pairs = source_pairs(app.form_data(req)?)?"))
+
+for table in (name, second_table):
+    path = Path(f"app/views/{table}.blood")
+    details = path.read_text()
+    if details.count(footer) != 1:
+        raise SystemExit("Expected a source detail footer")
+    action = '    if links.allows(.Update) { body.push("<a href=\'${app.route_@base_@child(row.id).new_path()}\'>Save @noun</a>") }'
+    path.write_text(details.replace(footer, footer + "\n" + action.replace("@base", table[:-1])
+                                   .replace("@child", optional).replace("@noun", optional[:-1])))
 
 if name == "tasks":
     task = Path("app/views/tasks.blood")

@@ -1,0 +1,57 @@
+priv fn source_defaults(links: app.Links) -> Vec<(str, str)> needs { sql.Db } fails { sql.Error } {
+    match links.route.target {
+        "@first" => {
+            let item = app.resource_@first_table.find(links.parent_id)?
+            [("@text", item.@text.clone()), ("@key", "${item.@key}")]
+        },
+        "@second" => {
+            let item = app.resource_@second_table.find(links.parent_id)?
+            [("@text", item.@summary.clone()), ("@key", "${item.@key}")]
+        },
+        _ => fail .NotFound,
+    }
+}
+
+priv fn source_select(pairs: [(str, str)]) -> str needs { sql.Db } fails { sql.Error } {
+    let tag = http.Form.get_cloned(pairs, "source_type") ?? ""
+    let id = http.Form.get_cloned(pairs, "source_id") ?? ""
+    let value = "$tag:$id"
+    let found = value == ":"
+    let select = "<label>Source<select name='source'><option value=''>Unassigned</option>"
+    for item in app.resource_@first_table.scope().load()? {
+        let selected = if value == "@first:${item.id}" { " selected" } else { "" }
+        if !selected.is_empty() { found = true }
+        select.push("<option value='@first:${item.id}'$selected>@first · ${html.escape_text(item.@text)} (#${item.id})</option>")
+    }
+    for item in app.resource_@second_table.scope().load()? {
+        let selected = if value == "@second:${item.id}" { " selected" } else { "" }
+        if !selected.is_empty() { found = true }
+        select.push("<option value='@second:${item.id}'$selected>@second · ${html.escape_text(item.@summary)} (#${item.id})</option>")
+    }
+    if !found { select.push("<option value='${html.escape_attr(value)}' selected>Unavailable</option>") }
+    select.push("</select></label>")
+    select
+}
+
+priv fn source_pairs(data: Vec<(str, str)>) -> Vec<(str, str)> fails { http.Answered } {
+    let value = http.Form.get_cloned(data, "source") ?? return data.clone()
+    let pairs: Vec<(str, str)> = []
+    let seen = false
+    for pair in data {
+        if pair.0 == "source_type" || pair.0 == "source_id" { fail app.reject(422) }
+        if pair.0 == "source" {
+            if seen { fail app.reject(422) }
+            seen = true
+        } else { pairs.push(pair.clone()) }
+    }
+    if value.is_empty() {
+        pairs.push(("source_type", ""))
+        pairs.push(("source_id", ""))
+    } else {
+        let parts = value.split(":")
+        if parts.len() != 2 || parts[0].is_empty() || parts[1].is_empty() { fail app.reject(422) }
+        pairs.push(("source_type", parts[0].clone()))
+        pairs.push(("source_id", parts[1].clone()))
+    }
+    pairs
+}

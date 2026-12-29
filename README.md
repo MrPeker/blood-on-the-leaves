@@ -2,7 +2,7 @@
 
 Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite by default. You can generate a PostgreSQL application for development and testing.
 
-[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.26.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.26.0/leaves-0.26.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
+[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.27.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.27.0/leaves-0.27.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
 
 ## Run a blog
 
@@ -119,6 +119,24 @@ leaves server
 Open [the label form for post 1](http://127.0.0.1:3000/posts/1/labels/new). Enter a label and save. The route supplies both `subject_type` and `subject_id`. A comment with the same ID has its own labels. Use `labels_attributes` to save labels with a post or comment.
 
 The database checks the parent type and requires an existing record. Delete or move the labels before deleting their parent. See [Models](https://leaves.mrpeker.com/docs#models) for typed lookups and batch loading.
+
+## Save a copy with an optional source
+
+An idea can come from a task or a brief. It can also have no source. Generate both source models first.
+
+```sh
+leaves g scaffold Idea title:string source:polymorphic:Task,Brief:optional:nullify
+leaves g routes Task Idea --via=source
+leaves g routes Brief Idea --via=source
+leaves g nested Task Idea --via=source
+leaves g nested Brief Idea --via=source
+leaves db:migrate
+leaves db:verify
+```
+
+Use `{"source_type":"Task","source_id":1}` to assign a task. Send both fields as null to clear the link. Omit both in PATCH to keep it. An incomplete PATCH returns 422.
+
+With `:optional`, a linked idea prevents deletion of its source. Adding `:nullify` clears both fields in the deletion transaction. The idea keeps its text. See [Source links](https://leaves.mrpeker.com/docs#sources) for forms, links and migration instructions.
 
 ## Build a link from a record
 
@@ -355,9 +373,9 @@ Leaves and the two examples use the [MIT + No Capture License, version 1.1](LICE
 
 ## Upgrading
 
-Install 0.26 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the application controller, layout, nested forms and browser script before generating optional references. Rebuild both the application and the gateway.
+Install 0.27 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
 
-Back up the database. Rehearse the upgrade on a copy. Move custom scripts to `app/assets/javascripts`. Run `leaves assets:precompile` and rebuild. Run `leaves db:migrate`. Each example adds one table and an index. Existing references retain their original constraints. Run `leaves db:verify` before starting the new server. Skip the seed script. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for earlier releases.
+Back up the database. Rehearse the upgrade on a copy. Move custom scripts to `app/assets/javascripts`. Run `leaves assets:precompile` and rebuild. Run `leaves db:migrate`. Each example adds one migration for the source fields. Existing records start with no source. Rolling back that migration removes the source fields and their values. Existing references retain their original constraints. Run `leaves db:verify` before starting the new server. Skip the seed script. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for earlier releases.
 
 ## Scope and limits
 
@@ -367,7 +385,7 @@ The design draws on the [Rails guides](https://guides.rubyonrails.org/). Leaves 
 
 | Area | Available now | Remaining work |
 | --- | --- | --- |
-| Models | Typed CRUD, filters, association preloading, optional links with deletion rules, polymorphic references with explicit parent types, one-to-one and collection writes, optional child replacement, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination and constraints | Adding parent types without a schema change, nullable polymorphic links, routing across databases and replicas |
+| Models | Typed CRUD, filters, association preloading, optional links with deletion rules, required and optional polymorphic references, one-to-one and collection writes, optional child replacement, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination and constraints | Adding parent types without a schema change, polymorphic one-to-one associations, routing across databases and replicas |
 | Controllers and views | Singular, nested and shallow resource routes, prefixes, action filters, named paths, polymorphic paths and URLs, standalone pages, HTML forms, JSON, PATCH, custom routes, local and shared HTTPS sessions, origin checks, one-time notices and development page refresh | Deeper nesting, mounted engines, host constraints, full localization and code reload within a running process |
 | Operations | SQLite and PostgreSQL migrations, pooled PostgreSQL connections with verified TLS, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery, a service launcher, JSON access logs, health checks and local Prometheus metrics | Multi-node orchestration, distributed tracing, alerts and disaster recovery drills at scale |
 | Other Rails components | Shared layout, fingerprinted assets, automatic stylesheet updates, CSS and script references, binary attachments, inbound mailboxes, outgoing mail queue, sendmail adapter, cache, inline formatting, named and per-record WebSocket subscriptions, ordered JSON broadcasts, transactional channel actions and reader/editor roles | Provider-specific mail adapters, automatic replies, visual editor, durable event delivery and replay, account recovery, per-record permissions |

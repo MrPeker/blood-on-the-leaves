@@ -278,6 +278,8 @@ priv const DATABASE: str = r###"namespace app
 priv struct Change {
     version: i64, name: str, up: str, down: str,
     pg_up: str = "", pg_down: str = "",
+    before_down: Vec<str> = [], pg_before_down: Vec<str> = [],
+    link_table: str = "", clear_triggers: Vec<(str, str, str)> = [],
 }
 
 priv fn postgres() -> bool needs { sql.Db } { sql.Db.dialect() is .Postgres }
@@ -287,7 +289,10 @@ priv fn epoch() -> str needs { sql.Db } {
 }
 
 priv fn sql_up(change: Change) -> str needs { sql.Db } {
-    if postgres() && !change.pg_up.is_empty() { change.pg_up.clone() } else { change.up.clone() }
+    if postgres() && !change.pg_up.is_empty() { return change.pg_up.clone() }
+    let up = change.up.clone()
+    for trigger in change.clear_triggers { up.push(";\n${trigger.2}") }
+    up
 }
 
 priv fn has_table(name: str) -> bool needs { sql.Db } fails { sql.Error } {
@@ -347,6 +352,14 @@ priv fn applied() -> Vec<Applied> needs { sql.Db } fails { sql.Error } {
 
 priv fn verify_schema() needs { sql.Db } fails { sql.Error } {
     if applied()?.len() != history().len() { fail .Usage }
+    for change in history() {
+        for pair in change.clear_triggers {
+            let query = if postgres() {
+                "SELECT count(*) FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() AND c.relname=? AND t.tgname=? AND t.tgenabled IN ('O','A')"
+            } else { "SELECT count(*) FROM sqlite_master WHERE type='trigger' AND tbl_name=? AND name=?" }
+            if sql.scalar<i64>(query, [sql.text(pair.0), sql.text(pair.1)])? != 1 { fail .Usage }
+        }
+    }
     if sql.scalar<i64>("SELECT count(*) FROM leaves_revision WHERE id=1", [])? != 1 { fail .Usage }
     let required: Vec<str> = ["leaves_cache", "leaves_mail", "leaves_sessions", "leaves_streams", "leaves_messages", "leaves_gateway_sessions", "leaves_login_limits"]
     if has_mailboxes() { required.push("leaves_inbound") }
@@ -370,6 +383,32 @@ priv fn verify_schema() needs { sql.Db } fails { sql.Error } {
     if sql.scalar<i64>("SELECT COUNT(*) FROM leaves_streams WHERE name='@messages' AND seq=(SELECT COALESCE(MAX(seq),0) FROM leaves_messages)", [])? != 1 { fail .Usage }
 }
 
+// The SQLite driver rejects DROP COLUMN while a trigger can reference the table.
+// Suspend only generated triggers and restore them in the same transaction.
+priv fn undo_link(change: Change) needs { sql.Db } fails { sql.Error } {
+    let table = change.link_table
+    let tracked = has_table("leaves_files_$table")?
+    if tracked {
+        for kind in ["change", "stream", "record"] {
+            for op in ["INSERT", "UPDATE", "DELETE"] {
+                let _ = sql.exec("DROP TRIGGER IF EXISTS [leaves_${kind}_${table}_$op]", [])?
+            }
+        }
+    }
+    let restore: Vec<str> = []
+    for item in history() {
+        if item.version > change.version || item.link_table != table { continue }
+        for trigger in item.clear_triggers {
+            let _ = sql.exec("DROP TRIGGER ${trigger.1}", [])?
+            if item.version < change.version { restore.push(trigger.2.clone()) }
+        }
+    }
+    for step in change.before_down { let _ = sql.exec(step, [])? }
+    let _ = sql.exec(change.down, [])?
+    for statement in restore { let _ = sql.exec(statement, [])? }
+    if tracked { install_tracking(table)? }
+}
+
 priv fn rollback() -> str needs { sql.Db } fails { sql.Error } {
     let rows = applied()?
     if rows.is_empty() { return "No applied migrations" }
@@ -391,7 +430,11 @@ priv fn rollback() -> str needs { sql.Db } fails { sql.Error } {
                     let _ = sql.exec("DROP TABLE IF EXISTS leaves_live_$name", [])?
                 }
             }
+            if !postgres() && !change.link_table.is_empty() { return undo_link(change)? }
             let down = if postgres() && !change.pg_down.is_empty() { change.pg_down.clone() } else { change.down.clone() }
+            if postgres() {
+                for step in change.pg_before_down { let _ = sql.exec(step, [])? }
+            }
             let _ = sql.exec(down, [])?
         }
     })?
@@ -472,7 +515,7 @@ pub fn index() -> http.Response {
 
 priv const SQLITE: str = r###"        let file = std.sys.Env.var("LEAVES_DATABASE") ?? "$env.sqlite3"
         if action == "about" {
-            std.sys.Stdio.write_out("Leaves 0.26.0\nEnvironment: $env\nDatabase: $file\n")?
+            std.sys.Stdio.write_out("Leaves 0.27.0\nEnvironment: $env\nDatabase: $file\n")?
             return
         }
         if production {
@@ -487,7 +530,7 @@ priv const SQLITE: str = r###"        let file = std.sys.Env.var("LEAVES_DATABAS
 "###
 
 priv const POSTGRES: str = r###"        if action == "about" {
-            std.sys.Stdio.write_out("Leaves 0.26.0\nEnvironment: $env\nDatabase: PostgreSQL\n")?
+            std.sys.Stdio.write_out("Leaves 0.27.0\nEnvironment: $env\nDatabase: PostgreSQL\n")?
             return
         }
         if production {

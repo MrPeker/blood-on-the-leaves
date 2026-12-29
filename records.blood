@@ -42,7 +42,7 @@ priv fn track_records(name: str) needs { sql.Db } fails { sql.Error } {
             } else {
                 "UPDATE leaves_live_$name SET seq=seq+1 WHERE id=$key"
             }
-            sql.exec_script("CREATE TRIGGER IF NOT EXISTS [leaves_record_${table}_$op] AFTER $op ON [$table] BEGIN $update; END;")?
+            let _ = sql.exec("CREATE TRIGGER IF NOT EXISTS [leaves_record_${table}_$op] AFTER $op ON [$table] BEGIN $update; END", [])?
         }
     }
 }

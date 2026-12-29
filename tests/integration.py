@@ -815,6 +815,44 @@ def check_optional_unique(port):
     )
 
 
+def check_source_rollback(app):
+    with server(app) as port:
+        book = request(port, "POST", "/books", 201, {"title": "Sources"})
+        url = f"/books/{book['id']}"
+        pair = {"subject_type": "Book", "subject_id": book["id"]}
+        data = {**pair, "origin_type": "Book", "origin_id": book["id"]}
+        saved = request(port, "POST", "/links", 201, data)
+        request(port, "DELETE", url, 409)
+        assert request(port, "GET", "/links/1", 200) == saved
+
+    # Rolling back the second association must preserve the first and its triggers.
+    def task(action):
+        return subprocess.check_output(["./app-server", action], cwd=app, text=True)
+
+    assert "add_subject_to_links" in task("db:rollback")
+    with sqlite3.connect(app / "development.sqlite3") as db:
+        db.execute("PRAGMA foreign_keys=ON")
+        assert db.execute("SELECT origin_type,origin_id FROM links").fetchone() == (
+            "Book",
+            book["id"],
+        )
+        assert "subject_id" not in {
+            r[1] for r in db.execute("PRAGMA table_xinfo(links)")
+        }
+        db.execute("DELETE FROM books WHERE id=?", (book["id"],))
+        assert db.execute("SELECT origin_type,origin_id FROM links").fetchone() == (
+            None,
+            None,
+        )
+    assert "Applied 1" in task("db:migrate")
+    task("db:verify")
+    with server(app) as port:
+        assert request(port, "GET", "/links/1", 200) == {
+            **dict.fromkeys(data),
+            "id": saved["id"],
+        }
+
+
 def check_automatic_replacement(app):
     subprocess.run([CLI, "new", app], check=True)
     for spec in (
@@ -825,6 +863,7 @@ def check_automatic_replacement(app):
         "scaffold Bookmark label:string book:references:unique:optional cover:references:optional:nullify",
         "routes Book Bookmark --singular",
         "nested Book Bookmark --replace=explicit --allow-destroy",
+        "scaffold Link origin:polymorphic:Book,Cover:optional:nullify subject:polymorphic:Book,Cover:optional",
     ):
         subprocess.run([CLI, "g", *spec.split()], cwd=app, check=True)
     model = app / "app/models/covers.blood"
@@ -923,6 +962,7 @@ def check_automatic_replacement(app):
         assert saved["book_id"] == 1 and saved["color"] == "green" and saved["id"] > 2
         file_request(port, "GET", 404, path=f"/covers/{saved['id']}/attachment")
         check_optional_unique(port)
+    check_source_rollback(app)
     print(
         "Automatic replacement, stale forms, callbacks, attachment cleanup and rollback passed"
     )

@@ -386,7 +386,9 @@ pub fn form_collections(parent: str, pairs: [(str, str)]) -> Vec<Collection> fai
                     "integer" | "references" => std.json.encode(read_i64(row.pairs, key)?),
                     "optional_reference" => std.json.encode(read_optional_reference(row.pairs, key)?),
                     "float" => std.json.encode(read_f64(row.pairs, key)?),
-                    _ => std.json.encode(read_str(row.pairs, key)?),
+                    _ => if field.1.starts_with("optional_choice:") {
+                        std.json.encode(read_optional_choice(row.pairs, key))
+                    } else { std.json.encode(read_str(row.pairs, key)?) },
                 }
                 fields.push("\"$key\":$value")
             }

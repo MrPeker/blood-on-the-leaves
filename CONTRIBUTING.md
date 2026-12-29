@@ -17,7 +17,7 @@ Start with an empty directory. Record the generator commands, the request and th
 | Savepoints and transaction callbacks | `transactions.blood`, `models.blood`, `tests/savepoints.in` | `make test`, `make test-postgres` and `make test-libpq` |
 | Resource routing | `routing.blood`, `scoped.blood`, `server.blood` | `make test` and `make test-examples` |
 | Record links, form redirects and full URLs | `route_helpers.blood`, `models.blood`, `scoped.blood`, `tests/route_helpers.in`, `examples/*/subject.in` | `make test` and `make test-examples` |
-| Polymorphic associations | `polymorphic.blood`, `scaffold.blood`, `models.blood`, `routing.blood`, `nested.blood` | `make test-examples`, `make test-postgres` and `make test-libpq` |
+| Polymorphic associations | `polymorphic.blood`, `scaffold.blood`, `models.blood`, `routing.blood`, `nested.blood`, `server.blood`, `live.blood`, `examples/source.in` | `make test`, `make test-examples`, `make test-postgres` and `make test-libpq` |
 | Optional references, deletion rules and parent selection | `models.blood`, `routing.blood`, `nested.blood`, `examples/assignment.in` | `make test`, `make test-examples`, `make test-postgres` and `make test-libpq` |
 | Nested writes and replacement | `nested.blood`, `models.blood`, `scaffold.blood`, `views.blood`, `live.blood` | `make test`, `make test-examples`, `make test-postgres` and `make test-libpq` |
 | PostgreSQL, including both examples | Database templates and `tests/postgres.py` | `make test-postgres` |

@@ -685,6 +685,28 @@ def check_sqlite(app):
                 f"EXPLAIN QUERY PLAN SELECT id FROM labels WHERE via_subject_{kind}_id = 1"
             ).fetchone()
             assert "INDEX leaves_reference_" in plan[-1], plan
+        for tag, ident, expected in [
+            (None, 1, "CHECK"),
+            ("Location", None, "CHECK"),
+            ("Unknown", 1, "CHECK"),
+            ("Comment", -1, "CHECK"),
+            ("Comment", 999999, "FOREIGN KEY"),
+            ("Location", 999999, "FOREIGN KEY"),
+        ]:
+            try:
+                db.execute(
+                    "INSERT INTO clippings (body, source_type, source_id) VALUES ('Invalid',?,?)",
+                    (tag, ident),
+                )
+            except sqlite3.IntegrityError as exc:
+                assert expected in str(exc)
+            else:
+                raise AssertionError("The database accepted an invalid source")
+        for kind in ("comment", "location"):
+            plan = db.execute(
+                f"EXPLAIN QUERY PLAN SELECT id FROM clippings WHERE via_source_{kind}_id = 1"
+            ).fetchone()
+            assert "INDEX leaves_link_" in plan[-1], plan
     finally:
         db.close()
 
@@ -924,6 +946,124 @@ def check_optional_reference(app, options):
             assert request(port, "GET", url, 200) == {**row, key: None}
             request(port, "DELETE", url, 204)
     print(f"{child} assignment, ownership, clearing, nullification and restart passed")
+
+
+def check_sources(app, options):
+    if app.name == "journal":
+        parent, child, text, owner = "posts", "clippings", "body", "post_id"
+        first, second = "Comment", "Location"
+        values = {"title": "Lake", "body": "Walk"}
+        detail, summary = {"author": "Ada"}, {"place": "Inlet <north>"}
+        channel = "JournalChannel"
+    else:
+        parent, child, text, owner = "projects", "ideas", "title", "project_id"
+        first, second = "Task", "Brief"
+        values = {"name": "Lake"}
+        detail, summary = {"done": True}, {"summary": "Inlet <north>"}
+        channel = "BoardChannel"
+    base = f"/{child}"
+    group = child + "_attributes"
+    item = {text: "Saved"}
+    empty = {"source_type": None, "source_id": None}
+    with server(app, **options) as port:
+        root = request(port, "POST", f"/{parent}", 201, values)
+        owner_id = root["id"]
+        a, b = f"/{first.lower()}s", f"/{second.lower()}s"
+        left = request(
+            port, "POST", a, 201, {**detail, text: "Shore <east>", owner: owner_id}
+        )
+        right = request(port, "POST", b, 201, {**summary, owner: owner_id})
+        origin = f"{a}/{left['id']}"
+        other = f"{b}/{right['id']}"
+        pair = {"source_type": first, "source_id": left["id"]}
+        alternate = {"source_type": second, "source_id": right["id"]}
+        for source, label in [
+            (origin, "Shore &lt;east&gt;"),
+            (other, "Inlet &lt;north&gt;"),
+        ]:
+            new = source + base + "/new"
+            assert f"href='{new}'" in page(port, source)
+            html = page(port, new)
+            assert label in html and f"value='{owner_id}' selected" in html
+            assert "name='source" not in html
+            post_form(port, source + base, {**item, "source": ""}, 422)
+        saved = request(port, "POST", base, 201, {**item, owner: owner_id})
+        url = f"{base}/{saved['id']}"
+        assert saved == {"id": saved["id"], **item, owner: owner_id, **empty}
+        revision = channel_revisions(port)
+        for bad in [
+            {"source_type": first},
+            {"source_id": left["id"]},
+            {**pair, "source_type": "Other"},
+            {**pair, "source_id": 0},
+            {**pair, "source_id": None},
+            {**pair, "source_type": None},
+        ]:
+            request(port, "POST", base, 422, {**item, **bad})
+            request(port, "PATCH", url, 422, bad)
+        request(port, "PATCH", url, 409, {**pair, "source_id": 99999999})
+        request(port, "PATCH", origin, 422, {group: [{**item, **pair}]})
+        request(port, "PATCH", origin, 404, {group: [{**item, "id": saved["id"]}]})
+        post_form(port, url, {"_method": "patch", **item, "source": "bad"}, 422)
+        assert request(port, "GET", url, 200) == saved
+        assert channel_revisions(port) == revision
+        linked = request(port, "PATCH", url, 200, pair)
+        assert linked == {**saved, **pair}
+        assert request(port, "PATCH", url, 200, item) == linked
+        assert request(port, "GET", origin + base, 200) == [linked]
+        assert request(port, "GET", other + base, 200) == []
+        request(port, "GET", other + url, 404)
+        request(port, "PATCH", origin + url, 422, empty)
+        for key in pair:
+            request(port, "PATCH", url, 422, {key: None})
+        assert f"href='{origin}'>{first} · Shore &lt;east&gt;" in page(port, url)
+        assert f"value='{first}:{left['id']}' selected" in page(port, url + "/edit")
+        assert request(port, "PATCH", url, 200, empty) == saved
+        form = {"_method": "patch", **item, owner: owner_id}
+        post_form(port, url, {**form, "source": f"{second}:{right['id']}"}, 303, url)
+        assert request(port, "GET", other + url, 200) == {**saved, **alternate}
+        post_form(port, url, {**form, "source": ""}, 303, url)
+        assert request(port, "GET", url, 200) == saved
+        request(port, "PUT", url, 200, {**item, **alternate})
+        assert request(port, "PUT", url, 200, {**item, owner: owner_id}) == saved
+        request(port, "PATCH", url, 200, pair)
+        request(port, "PATCH", other, 200, {group: [{text: "Nested"}]})
+        (nested,) = request(port, "GET", other + base, 200)
+        assert nested == {"id": nested["id"], text: "Nested", owner: None, **alternate}
+        revision = channel_revisions(port)[channel]
+        request(port, "DELETE", origin, 204)
+        assert channel_revisions(port)[channel] > revision
+        assert request(port, "GET", other + base, 200) == [nested]
+    with server(app, **options) as port:
+        assert request(port, "GET", url, 200) == saved
+        request(port, "DELETE", other, 204)
+        ref = f"{base}/{nested['id']}"
+        assert request(port, "GET", ref, 200) == {**nested, **empty}
+        for path in [ref, url, f"/{parent}/{owner_id}"]:
+            request(port, "DELETE", path, 204)
+        remaining = request(port, "GET", base, 200)
+
+    def task(action, ok=True):
+        result = subprocess.run(
+            ["./app-server", action],
+            check=False,
+            cwd=app,
+            env={**ENV, **options},
+            capture_output=True,
+            text=True,
+            timeout=25,
+        )
+        assert (result.returncode == 0) == ok, (action, result.stderr)
+        return result.stdout
+
+    assert f"add_source_to_{child}" in task("db:rollback")
+    task("db:verify", False)
+    assert "Applied 1" in task("db:migrate")
+    assert "Applied 0" in task("db:migrate")
+    task("db:verify")
+    with server(app, **options) as port:
+        assert request(port, "GET", base, 200) == remaining
+    print(f"{child} source forms, scopes, validation, deletion and restart passed")
 
 
 def verify_mailbox(app, options, prefix, channel):
@@ -1209,6 +1349,8 @@ def verify(base, databases=None):
     )
     check_optional_reference(base / "journal", journal_options)
     check_optional_reference(board, options)
+    check_sources(base / "journal", journal_options)
+    check_sources(board, options)
     verify_mailbox(base / "journal", journal_options, "comments", "CommentsChannel")
     verify_mailbox(board, options, "tasks", "TasksChannel")
     if "LEAVES_DATABASE_URL" in options or "PGDATABASE" in options:

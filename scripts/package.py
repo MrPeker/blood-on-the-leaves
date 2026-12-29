@@ -39,6 +39,7 @@ paths = [
     "examples/build.sh",
     "examples/import.in",
     "examples/assignment.in",
+    "examples/source.in",
     ".gitignore",
 ]
 for pattern in (

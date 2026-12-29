@@ -53,9 +53,12 @@ pub fn control(key: str, kind: str, pairs: [(str, str)], prefix: str = "") -> st
     let raw = http.Form.get_cloned(pairs, key) ?? ""
     let value = html.escape_attr(raw)
     let label = key.replace("_", " ")
-    if kind.starts_with("choice:") {
-        let select = "<label>$label<select name='$name' required><option value=''>Select</option>"
-        for choice in kind[7..kind.len()].clone().split(",") {
+    let optional = kind.starts_with("optional_choice:")
+    if optional || kind.starts_with("choice:") {
+        let select = if optional { "<label>$label<select name='$name' data-optional><option value=''>Unassigned</option>" }
+            else { "<label>$label<select name='$name' required><option value=''>Select</option>" }
+        let start: u64 = if optional { 16 } else { 7 }
+        for choice in kind[start..kind.len()].clone().split(",") {
             let selected = if raw == choice { " selected" } else { "" }
             select.push("<option value='${html.escape_attr(choice)}'$selected>${html.escape_text(choice)}</option>")
         }

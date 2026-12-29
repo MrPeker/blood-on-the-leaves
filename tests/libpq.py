@@ -520,10 +520,22 @@ def verify_service(base, options):
             )
             == "2"
         )
-        for subject, ident, sqlstate in [
-            ("Unknown", 1, "23514"),
-            ("Task", 99999, "23503"),
-            ("Project", 99999, "23503"),
+        assert (
+            psql(
+                env,
+                "SELECT count(*) FROM pg_indexes WHERE tablename='ideas' AND indexname LIKE 'leaves_link_%'",
+            )
+            == "2"
+        )
+        for table, pair, sqlstate in [
+            ("notes (subject_type,subject_id,body)", "'Unknown',1", "23514"),
+            ("notes (subject_type,subject_id,body)", "'Task',99999", "23503"),
+            ("notes (subject_type,subject_id,body)", "'Project',99999", "23503"),
+            ("ideas (source_type,source_id,title)", "NULL,1", "23514"),
+            ("ideas (source_type,source_id,title)", "'Task',NULL", "23514"),
+            ("ideas (source_type,source_id,title)", "'Unknown',1", "23514"),
+            ("ideas (source_type,source_id,title)", "'Task',99999", "23503"),
+            ("ideas (source_type,source_id,title)", "'Brief',99999", "23503"),
         ]:
             check = subprocess.run(
                 [
@@ -534,7 +546,7 @@ def verify_service(base, options):
                     "-v",
                     "VERBOSITY=verbose",
                     "-c",
-                    f"INSERT INTO notes (subject_type,subject_id,body) VALUES ('{subject}',{ident},'Invalid')",
+                    f"INSERT INTO {table} VALUES ({pair},'Invalid')",
                 ],
                 env=env,
                 check=False,

@@ -223,7 +223,15 @@ priv fn parse_fields(specs: [str]) -> Vec<Field> fails { std.Malformed } {
     let associations: Vec<str> = []
     for spec in specs {
         let parts = spec.split(":")
-        if parts.len() == 3 && parts[1] == "polymorphic" {
+        if parts.len() >= 3 && parts[1] == "polymorphic" {
+            let optional = false
+            let nullify = false
+            for flag in parts[3..parts.len()] {
+                if flag == "optional" && !optional { optional = true }
+                else if flag == "nullify" && !nullify { nullify = true }
+                else { fail std.Malformed { at: 0 } }
+            }
+            if nullify && !optional { fail std.Malformed { at: 0 } }
             let via = parts[0]
             let id = "${via}_id"
             let tag = "${via}_type"
@@ -245,8 +253,8 @@ priv fn parse_fields(specs: [str]) -> Vec<Field> fails { std.Malformed } {
                 keys.push(guard)
                 targets.push(name.clone())
             }
-            fields.push(Field { key: tag, kind: "str", storage: "TEXT", bind: "text", widget: "choice:${parts[2]}", parent: "", unique: false })
-            fields.push(Field { key: id, kind: "i64", storage: "INTEGER", bind: "int", widget: "references", parent: "", unique: false, via: via.clone(), targets })
+            fields.push(Field { key: tag, kind: "str", storage: "TEXT", bind: "text", widget: "choice:${parts[2]}", parent: "", unique: false, optional, via: via.clone() })
+            fields.push(Field { key: id, kind: "i64", storage: "INTEGER", bind: "int", widget: "references", parent: "", unique: false, optional, nullify, via: via.clone(), targets })
             continue
         }
         if parts.len() < 2 { fail std.Malformed { at: 0 } }
@@ -371,7 +379,7 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
         from_row.push("        $member: row.$member$copy,\n")
         from_input.push("        $member: input.$member$copy,\n")
         if field.optional {
-            apply_patch.push("    match input.$member {\n        .Set(value) => { draft.$member = .Some(value)\n            changed = true },\n        .Clear => { draft.$member = .None\n            changed = true },\n        .Unchanged => {},\n    }\n")
+            apply_patch.push("    match input.$member {\n        .Set(value) => { draft.$member = .Some(value$copy)\n            changed = true },\n        .Clear => { draft.$member = .None\n            changed = true },\n        .Unchanged => {},\n    }\n")
         } else {
             apply_patch.push("    if input.$member is .Set(value) {\n        draft.$member = value$copy\n        changed = true\n    }\n")
         }
@@ -394,21 +402,31 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
                 let expr = "GENERATED ALWAYS AS (CASE WHEN $tag = '$target' THEN $key END) STORED"
                 names.push("'$target'")
                 labels.push(literal(target))
-                schema.push("[$guard] INTEGER $expr REFERENCES [$parent](id)")
-                pg_schema.push("\"$guard\" BIGINT $expr REFERENCES \"$parent\"(id)")
+                if !field.optional {
+                    schema.push("[$guard] INTEGER $expr REFERENCES [$parent](id)")
+                    pg_schema.push("\"$guard\" BIGINT $expr REFERENCES \"$parent\"(id)")
+                }
                 guards.push(literal(guard))
                 collections.push("                \"$guard\" => return for_$guard(parent_id, limit, offset)?,\n")
-                cases.push("        \"$target\" => .Row_$parent { row: app.resource_$parent.find(row.$member)? },\n")
+                let condition = if field.optional {
+                    cases.push("        \"$target\" => .Some(.Row_$parent { row: app.resource_$parent.find(id)? }),\n")
+                    "row.r#$tag is .Some(tag) && tag == \"$target\" && row.$member == .Some(@id)"
+                } else {
+                    cases.push("        \"$target\" => .Row_$parent { row: app.resource_$parent.find(row.$member)? },\n")
+                    "row.r#$tag == \"$target\" && row.$member == @id"
+                }
                 variants.push("    Row_$parent { row: app.resource_$parent.Record },\n")
                 parents.push("        \"$guard\" => app.resource_$parent.exists(links.parent_id)?,\n")
                 if features.routable {
                     route_keys.push("            .Row_$parent { row } => app.route_key(row),\n")
                     checks.push("            .Row_$parent { row } => app.Routable.matches_route(row, links),\n")
-                    owners.push("            \"$guard\" => row.r#$tag == \"$target\" && row.$member == links.parent_id,\n")
+                    owners.push("            \"$guard\" => ${condition.replace("@id", "links.parent_id")},\n")
                 } else {
                     owners.push("        \"$guard\" => owns_$guard(row, links.parent_id),\n")
                 }
-                associations.push(POLY_TARGET.replace("@guard", guard).replace("@parent", parent).replace("@tag", tag).replace("@ref", key).replace("@target", target))
+                let group_key = if field.optional { "row.$member ?? fail sql.Error.Decode" } else { "row.$member" }
+                associations.push(POLY_TARGET.replace("@guard", guard).replace("@parent", parent)
+                    .replace("@condition", condition.replace("@id", "parent")).replace("@group_key", group_key).replace("@target", target))
                 if nested_writes {
                     associations.push(CHILD_WRITER.replace("@policy", "allow_destroy: bool")
                         .replace("@replace_child", "")
@@ -418,11 +436,20 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
                 }
             }
             definition.push(" CHECK ($key > 0 AND $tag IN (${std.text.join(names, ", ")}))")
-            associations.push(POLY_PARENT.replace("@via", via).replace("@tag", tag).replace("@variants", variants).replace("@cases", cases).replace("@labels", std.text.join(labels, ", ")))
+            associations.push(POLY_PARENT.replace("@result", if field.optional { "Option<Parent_@via>" } else { "Parent_@via" })
+                .replace("@match", if field.optional { OPTIONAL_MATCH } else { "match row.r#@tag {" })
+                .replace("@via", via).replace("@ref", key).replace("@tag", tag).replace("@variants", variants).replace("@cases", cases).replace("@labels", std.text.join(labels, ", ")))
             if features.routable {
                 associations.push(ROUTE_PARENT.replace("@via", via).replace("@keys", route_keys).replace("@checks", checks))
             }
-            validate.push("    if input.$member <= 0 || !valid_$tag(input.r#$tag) { return false }\n")
+            if field.optional {
+                validate.push("    if (input.$member is .None) != (input.r#$tag is .None) { return false }\n")
+                validate.push("    if input.$member is .Some(id) && id <= 0 { return false }\n")
+                validate.push("    if input.r#$tag is .Some(tag) && !valid_$tag(tag) { return false }\n")
+                check_patch.push("    if (input.$member is .Clear) != (input.r#$tag is .Clear) { return false }\n")
+            } else {
+                validate.push("    if input.$member <= 0 || !valid_$tag(input.r#$tag) { return false }\n")
+            }
             check_patch.push("    if input.$member is .Set(value) && value <= 0 { return false }\n")
             check_patch.push("    if input.r#$tag is .Set(value) && !valid_$tag(value) { return false }\n")
             check_patch.push("    if (input.$member is .Set(_)) != (input.r#$tag is .Set(_)) { return false }\n")
@@ -464,7 +491,7 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
             }
             associations.push("pub fn for_$key(id: i64) -> Vec<Record> needs { sql.Db } fails { sql.Error } {\n    where(\"$key\", sql.int(id))?\n}\n")
         }
-        if kind == "str" {
+        if kind == "str" && !field.optional {
             validate.push("    if input.$member.trim().is_empty() { return false }\n")
             check_patch.push("    if input.$member is .Set(value) && value.trim().is_empty() { return false }\n")
         }
@@ -477,17 +504,21 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
             "bool" => "BOOLEAN",
             _ => "TEXT",
         }
-        pg_schema.push(definition.replace("] ${field.storage} ", "] $pg_type ").replace("[", "\"").replace("]", "\""))
-        schema.push(definition)
+        if !field.optional || field.via.is_empty() {
+            pg_schema.push(definition.replace("] ${field.storage} ", "] $pg_type ").replace("[", "\"").replace("]", "\""))
+            schema.push(definition)
+        }
         columns.push("\\\"$key\\\"")
         terms.push("instr(lower(CAST(\\\"$key\\\" AS TEXT)), lower(?1)) > 0")
         if field.optional { bindings.push("sql.ToVal.to_val(input.$member)?") }
         else { bindings.push("sql.${field.bind}(input.$member)") }
         assignments.push("\\\"$key\\\" = ?")
         params.push("?")
-        let reader = if field.optional { "optional_reference" } else { kind.clone() }
-        let widget = if field.optional { "optional_reference" } else { field.widget.clone() }
-        form.push("        $member: app.read_$reader(pairs, \"$key\")?,\n")
+        let choice = field.optional && kind == "str"
+        let reader = if choice { "optional_choice" } else if field.optional { "optional_reference" } else { kind.clone() }
+        let widget = if choice { "optional_${field.widget}" } else if field.optional { "optional_reference" } else { field.widget.clone() }
+        let propagate = if choice { "" } else { "?" }
+        form.push("        $member: app.read_$reader(pairs, \"$key\")$propagate,\n")
         widgets.push("(\"$key\", \"$widget\")")
         controls.push("    body.push(app.control(\"$key\", \"$widget\", pairs))\n")
         let display = if field.optional { "if row.$member is .Some(value) { std.text.show(value) } else { \"\" }" } else { "std.text.show(row.$member)" }
@@ -530,9 +561,10 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
         .replace("@bindings", std.text.join(bindings, ", "))
         .replace("@params", std.text.join(params, ", "))
         .replace("@assignments", std.text.join(assignments, ", "))
+    let separator = if schema.is_empty() { "" } else { ", " }
     Code {
-        pg_schema: "CREATE TABLE \"$name\" (id BIGSERIAL PRIMARY KEY, ${std.text.join(pg_schema, ", ")})",
-        schema: "CREATE TABLE [$name] (id INTEGER PRIMARY KEY AUTOINCREMENT, ${std.text.join(schema, ", ")})",
+        pg_schema: "CREATE TABLE \"$name\" (id BIGSERIAL PRIMARY KEY$separator${std.text.join(pg_schema, ", ")})",
+        schema: "CREATE TABLE [$name] (id INTEGER PRIMARY KEY AUTOINCREMENT$separator${std.text.join(schema, ", ")})",
         model: "${model.trim()}\n",
         controller: if routing {
             transaction_code(SCOPED_CONTROLLER, callbacks)

@@ -1,6 +1,6 @@
 # Project board
 
-An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.26 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
+An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.27 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
 Run these commands from this directory. Seed a new database once.
 
@@ -44,6 +44,25 @@ curl -X PATCH -H 'Content-Type: application/json' -d '{"project_id":null}' http:
 A successful project deletion returns its ideas to the unassigned list. Other required records can prevent deletion. A nested request to `/projects/1/ideas` sets the owner from the URL. Use the standalone route to change the owner.
 
 For an upgrade, back up the database. Run `leaves db:migrate` and `leaves db:verify` before restarting. Skip the seed command on an existing database. See [Optional references](https://leaves.mrpeker.com/docs#optional).
+
+## Save an idea from a task or brief
+
+Open the [first task](http://127.0.0.1:3000/tasks/1). Select **Save idea**. The form copies the text and selects the same project. Edit the copy and save it.
+
+Follow the source link on the saved record. The original text stays the same. You can also start from the [first brief](http://127.0.0.1:3000/briefs/1).
+
+Open the idea from [the full list](http://127.0.0.1:3000/ideas). Select **Edit**. Change **Source** or select **Unassigned**. The project selection is independent.
+
+Use both [source fields](https://leaves.mrpeker.com/docs#sources) in one request. Replace the example ID with the ID of your saved idea.
+
+```sh
+curl -X PATCH http://127.0.0.1:3000/ideas/2 -H 'Content-Type: application/json' \
+  -d '{"source_type":"Brief","source_id":1}'
+curl -X PATCH http://127.0.0.1:3000/ideas/2 -H 'Content-Type: application/json' \
+  -d '{"source_type":null,"source_id":null}'
+```
+
+Deleting a source clears its link. The idea keeps its title and `project_id`. The upgrade adds empty source fields to existing records.
 
 ## Add a task by email
 
@@ -238,7 +257,7 @@ The first notice appears on the board. The second appears only on the page for t
 
 A notice appears as plain text. It does not reload the page. New subscribers receive future messages only. The database retains up to 256 messages across all channels. Keep sensitive data out of messages and shell arguments. See [live updates](https://leaves.mrpeker.com/docs#access).
 
-Back up the database. Update the application and gateway together to 0.26. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
+Back up the database. Update the application and gateway together to 0.27. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
 
 Open `/board` over HTTPS. Run `./app-server broadcast BoardChannel` in the same database environment to refresh connected pages. Run `./app-server broadcast ReviewChannel` to notify subscribers to the editor-only channel. The board does not subscribe to that channel.
 

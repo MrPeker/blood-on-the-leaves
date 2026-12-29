@@ -292,6 +292,9 @@ test "polymorphic fields require distinct models and both parent keys" {
     assert (try parse_fields(["post:references", "post_id:polymorphic:Post,Comment"])).is_err()
     assert (try parse_fields(["post_id:polymorphic:Post,Comment", "post:references"])).is_err()
     let spec = "subject:polymorphic:BlogPost,Comment"
+    for flag in ["unique", "optional:unique", "nullify", "optional:optional", "optional:nullify:nullify", ""] {
+        assert (try parse_fields(["$spec:$flag"])).is_err()
+    }
     for conflict in ["subject_type:string", "subject:references", "via_subject_blog_post_id:integer"] {
         assert (try parse_fields([spec.clone(), conflict.clone()])).is_err()
         assert (try parse_fields([conflict.clone(), spec.clone()])).is_err()
@@ -301,7 +304,7 @@ test "polymorphic fields require distinct models and both parent keys" {
             std.sys.Fs.make_dir_all(dir)?
         }
         std.sys.write_text("app/routing.blood", ROUTING)?
-        std.sys.write_text("app/nested.blood", NESTED)?
+        std.sys.write_text("app/nested.blood", "$NESTED$NESTED_FORMS")?
         std.sys.write_text("config/nested.blood", NESTED_CONFIG)?
         std.sys.write_text("config/resources.blood", RESOURCE_ROUTES)?
         std.sys.write_text("config/routes.blood", routes([], [], [], []))?
@@ -332,6 +335,16 @@ test "polymorphic fields require distinct models and both parent keys" {
         assert mount_resource(["g", "routes", "BlogPost", "Label", "--via=subject", "--as=tags"])? == 1
         assert nested(["g", "nested", "Comment", "Label", "--via=subject", "--update-only"])? == 1
         assert nested(["g", "nested", "Comment", "Label", "--via=subject"])? == 0
+        let optional = "$spec:optional:nullify"
+        assert scaffold(["g", "scaffold", "Link", optional.clone()])? == 1
+        assert !std.sys.Fs.exists("app/models/links.blood")?
+        std.sys.write_text("db/database.blood", DATABASE)?
+        std.sys.write_text("app/controllers/application.blood", APPLICATION)?
+        std.sys.write_text("app/views/layout.blood", LAYOUT)?
+        assert scaffold(["g", "scaffold", "Link", optional.clone()])? == 0
+        assert std.sys.Fs.read_text("app/models/links.blood")?.contains("-> Option<Parent_subject>")
+        assert mount_resource(["g", "routes", "BlogPost", "Link", "--via=subject"])? == 0
+        assert nested(["g", "nested", "Comment", "Link", "--via=subject"])? == 0
     }
 }
 
