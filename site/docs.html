@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.45.0/leaves-0.45.0.zip">Leaves 0.45.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.45.0.zip
-cd leaves-0.45.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.46.0/leaves-0.46.0.zip">Leaves 0.46.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.46.0.zip
+cd leaves-0.46.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -139,7 +139,7 @@ for post in posts {
       <h1>Optional references</h1>
       <p>An idea can exist before it belongs to a project. An optional reference stores a database NULL until you assign a project. A foreign key checks every assigned ID.</p>
       <h2>Create an unassigned idea</h2>
-      <p>Use Leaves 0.45 in a new directory. Generate the parent first. This example keeps the idea when a project is deleted.</p>
+      <p>Use Leaves 0.46 in a new directory. Generate the parent first. This example keeps the idea when a project is deleted.</p>
       <pre>leaves new planning
 cd planning
 leaves g scaffold Project name:string
@@ -315,7 +315,7 @@ assert first.len() == topics.len()</pre>
       <p>Use <code>posts_for_topic(id)</code> or <code>preload_posts_for_topic(rows)</code> for the reverse direction. Results use ascending target IDs. The map omits owners with no links.</p>
       <p>Call <code>app.resource_taggings.replace_topics_for_post(1, [1, 2])?</code> to set both links. Inside an existing transaction, use <code>replace_topics_for_post_in(mut tx, 1, [1, 2])?</code>. The writer preserves unchanged links. It runs model callbacks for created and deleted links.</p>
       <h2>Store a value on a link</h2>
-      <p>One topic can be the main subject of a post and a related subject of another post. Store that context on each tagging. Stop the server in the notes project. Back up the database. Run these commands with Leaves 0.45.</p>
+      <p>One topic can be the main subject of a post and a related subject of another post. Store that context on each tagging. Stop the server in the notes project. Back up the database. Run these commands with Leaves 0.46.</p>
       <pre>leaves g join_fields Tagging post:references topic:references context:string:default=Related
 leaves db:migrate
 leaves db:verify
@@ -389,7 +389,7 @@ leaves db:migrate</pre>
       <h1>Nested writes</h1>
       <p>Save a post and its comments in one transaction. If any change fails, the database rolls back the entire request.</p>
       <h2>Enable a collection</h2>
-      <p>Start in a new directory with Leaves 0.45. Generate the parent first. The child needs a reference to the parent.</p>
+      <p>Start in a new directory with Leaves 0.46. Generate the parent first. The child needs a reference to the parent.</p>
       <pre>leaves new notebook
 cd notebook
 leaves g scaffold Post title:string body:text
@@ -474,7 +474,7 @@ curl http://127.0.0.1:3200/projects/1/brief</pre>
       <h1>Optimistic locking</h1>
       <p>Two people open the same invoice. The first person saves a change. The second person still sees the old invoice. Optimistic locking checks the version at save time. It keeps the first change and gives the second person a chance to review it.</p>
       <h2>Try two edits</h2>
-      <p>Use Leaves 0.45 in a new directory. Put <code>--lock</code> last.</p>
+      <p>Use Leaves 0.46 in a new directory. Put <code>--lock</code> last.</p>
       <pre>leaves new billing
 cd billing
 leaves g scaffold Invoice number:integer --lock
@@ -1085,7 +1085,7 @@ leaves server</pre>
       <h1>Dates and currency</h1>
       <p>A visit has a calendar date and a cost. An expense has a date and an amount. Change your browser language to change the display. The saved date, amount and currency stay the same.</p>
       <h2>Save an expense</h2>
-      <p>Start in a new directory with Leaves 0.45. Generate an expense form with a US dollar amount.</p>
+      <p>Start in a new directory with Leaves 0.46. Generate an expense form with a US dollar amount.</p>
       <pre>leaves new ledger
 cd ledger
 leaves g scaffold Expense spent_on:date amount:money:USD description:string
@@ -1300,7 +1300,7 @@ let totals = selected.order("_sum", true)?.page(10)?.stats("amount")?</pre>
       <h1>Time zones</h1>
       <p>Use <code>datetime</code> to record an instant, such as a deadline. Forms show the time in the application zone. JSON and the database use Coordinated Universal Time (UTC). Use <a href="#formats">date</a> for a calendar day that stays the same in every zone.</p>
       <h2>Set the application time zone</h2>
-      <p>Install the host time zone data for named zones. For example, use the <code>tzdata</code> package on Linux. Start in a new directory with Leaves 0.45.</p>
+      <p>Install the host time zone data for named zones. For example, use the <code>tzdata</code> package on Linux. Start in a new directory with Leaves 0.46.</p>
       <pre>leaves new agenda
 cd agenda
 leaves g scaffold Event starts_at:datetime title:string --lock
@@ -1774,7 +1774,7 @@ let _ = tx.publish("CommentsChannel", payload, saved.id)?</pre>
   console.log(channel, id, payload)
 })</pre>
       <p>Each confirmed subscription receives messages in order. A new subscription skips earlier messages. The database retains up to 256 messages across the application. Old rows leave the table as new messages arrive. They can remain in backups. Keep secrets out of messages and shell arguments.</p>
-      <p>A connection that falls behind this limit closes. The built-in client reconnects and checks the current revision. A custom client should read the current records again. Save essential information in the application database. A subscriber can miss messages during a disconnect.</p>
+      <p>An open page can <a href="#reconnect">recover missed messages</a> on reconnect. If the connection falls behind the retained interval, the page requests current records. Save essential information in the application database.</p>
       <h2>Call a channel action</h2>
       <p>An action is a function that handles a message from a subscriber. Only an editor with a confirmed subscription can call one. The board and journal include working handlers. You can use their controls without installing a JavaScript package.</p>
       <p>To add a record action to your own task application, register <code>TasksChannel</code> with <code>--record</code>. Define <code>pub fn set_done</code> in <code>app/channels/tasks_channel.blood</code>. Use the <code>app.tasks_channel</code> namespace. See the <a href="https://github.com/MrPeker/leaves-board/blob/main/app/channels/tasks_channel.blood">board handler</a> for the signature and input type.</p>
@@ -1805,6 +1805,41 @@ function markDone() {
       <p>Use the supplied transaction for writes. Return a JSON string of at most 16,384 bytes. A handler error or invalid result rolls the transaction back. The gateway allows 60 calls per editor session per minute. The entire WebSocket message must fit in 4,096 bytes. If you omit the action name, the gateway looks for a registered <code>receive</code> handler.</p>
       <p>Check the role for status 403, the action or record for 404 and the fields or subscription type for 422. Wait before retrying a 429 response. The gateway waits up to three seconds for a handler. After a timeout, disconnect or server error, check the saved record before trying again. The write might have committed.</p>
       <p>The built-in action forms delay a revision refresh while you type. They keep rejected input and never retry automatically. Ordinary forms on a live page do not have this protection.</p>
+    </article>
+    <article id="reconnect">
+      <h1>Reconnect a subscriber</h1>
+      <p>Keep a page open while the network is offline. When the connection returns, Leaves asks for the messages that the page missed. A new page receives only future messages.</p>
+      <h2>Try it in Journal</h2>
+      <ol>
+        <li>Sign in as an editor over HTTPS. Open <code>/read</code> and start a reply. Leave the text in the form.</li>
+        <li>Disconnect the browser from the network for at least 20 seconds. Keep the server and gateway running.</li>
+        <li>Run the commands below on the server with the application database settings.</li>
+      </ol>
+      <pre>./app-server publish JournalChannel '{"notice":"First stop at the bridge."}'
+./app-server publish JournalChannel '{"notice":"Bring the field notebook."}'</pre>
+      <p>Reconnect the browser. The page shows the last notice and keeps your draft. The browser emits a <code>leaves:message</code> event for each received broadcast. Open a new tab to verify that earlier notices stay off that page.</p>
+      <h2>Handle a gap</h2>
+      <p>The database retains the latest 256 messages across all channels and records. If the gateway cannot recover the entire interval, it skips the partial history and reports a gap. The page then requests current records. A draft or pending submission in a live action form delays that refresh.</p>
+      <pre>document.addEventListener("leaves:gap", event =&gt; {
+  const { channel, id } = event.detail
+  console.warn("Refresh the current records", channel, id)
+})</pre>
+      <p>Leaves checks the session, role and record before delivery. It rejects a missing record or an unauthorized channel. A new session or an invalid position also causes a gap on an authorized subscription. A sign-out closes the connection.</p>
+      <h2>Resume a custom client</h2>
+      <p>Leaves adds an optional field to the <a href="#access">subscribe command</a>. The built-in client uses it automatically. Clients that omit it start at the latest position.</p>
+      <pre>const identifier = JSON.stringify({channel: "TasksChannel", id: "1"})
+socket.send(JSON.stringify({command: "subscribe", identifier, resume: "start"}))</pre>
+      <p>Send this command after the welcome frame. A cursor is an opaque token for one position. Store it in memory for the exact identifier string and the current session.</p>
+      <ol>
+        <li>Read <code>cursor</code> on <code>confirm_subscription</code>. If <code>reset</code> is true, fetch current records.</li>
+        <li>Process each broadcast or revision before saving its top-level <code>cursor</code>. Handle frames in receive order.</li>
+        <li>Save <code>cursors[identifier]</code> from each ping when present. This keeps a quiet subscription current.</li>
+        <li>On a new connection, send the same identifier. Replace <code>"start"</code> with the last saved cursor.</li>
+        <li>Discard the cursor on rejection or sign-out. Keep tokens out of URLs, logs and shared storage.</li>
+      </ol>
+      <p>Each subscription receives broadcasts in order. An older cursor can repeat a message. Save critical information in records. Never repeat a write solely because the connection closed.</p>
+      <h2>Switch gateways</h2>
+      <p>For the same origin, use the same gateway key, accounts and <a href="#sessions">database sessions</a>. The replacement gateway reads the retained messages from the database. Local sessions end when their gateway stops. After a database restore, clear old sessions before serving traffic.</p>
     </article>
     <article id="recovery">
       <h1>Backup and recovery</h1>
@@ -1914,6 +1949,8 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.46.0</h2>
+      <p>Open pages can <a href="#reconnect">recover missed broadcasts</a> from the last 256 messages. Journal and Board use this behavior for feeds and record pages. Update the gateway and merge <code>app/assets/javascripts/leaves.js</code> from a fresh application. Run <code>leaves assets:precompile</code> and rebuild the application. Version 0.45 databases need no new migrations.</p>
       <h2>0.45.0</h2>
       <p>Filter and sort <a href="#group-totals">group totals</a>. Journal and Board include a daily spending report. Update <code>app/groups.blood</code> and merge the collection controller changes. Check clients that use <code>min_sum</code>, <code>max_sum</code> or <code>sort=_sum</code>. Version 0.44 databases need no new migrations.</p>
       <h2>0.44.0</h2>

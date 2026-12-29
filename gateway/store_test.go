@@ -104,6 +104,38 @@ func checkSharedGateways(t *testing.T, target *url.URL, key string, users []byte
 	request(offline, "DELETE", "/session", "", editor, 503)
 	request(first, "GET", "/session", "", editor, 200)
 
+	// A second gateway starts with an empty in-memory message log. It must
+	// restore the retained interval from the database before confirming.
+	const board = `{"channel":"BoardChannel"}`
+	connect := func(srv *httptest.Server) *websocket.Conn {
+		t.Helper()
+		c, _, err := websocket.Dial(ctx, "wss://"+srv.Listener.Addr().String()+"/cable", &websocket.DialOptions{
+			Host: host, HTTPClient: srv.Client(), Subprotocols: []string{cableProtocol},
+			HTTPHeader: http.Header{"Origin": {first.URL}, "Cookie": {reader}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.CloseNow() })
+		receive(t, c, "welcome", "")
+		return c
+	}
+	original := connect(first)
+	resumeSubscription(t, original, board, "start", false)
+	receive(t, original, "", board)
+	idle := readRecovery(t, original, board, "ping").Cursors[board]
+	original.CloseNow()
+	for _, payload := range []string{`"first"`, `"second"`} {
+		if out, err := app("publish", "BoardChannel", payload).CombinedOutput(); err != nil {
+			t.Fatalf("publish %s: %v", out, err)
+		}
+	}
+	resumed := connect(second)
+	resumeSubscription(t, resumed, board, idle, false)
+	recoverMessage(t, resumed, board, `"first"`)
+	recoverMessage(t, resumed, board, `"second"`)
+	receive(t, resumed, "", board)
+
 	c, _, err := websocket.Dial(ctx, "wss://"+host+"/cable", &websocket.DialOptions{
 		HTTPClient: first.Client(), Subprotocols: []string{cableProtocol},
 		HTTPHeader: http.Header{"Origin": {first.URL}, "Cookie": {reader}},
@@ -121,6 +153,7 @@ func checkSharedGateways(t *testing.T, target *url.URL, key string, users []byte
 	receive(t, c, "", tasks)
 	request(second, "DELETE", "/session", "", reader, 204)
 	expectClosed(t, ctx, c)
+	expectClosed(t, ctx, resumed)
 	request(first, "GET", "/board", "", reader, 401)
 
 	stores := []*sessionStore{a, b}

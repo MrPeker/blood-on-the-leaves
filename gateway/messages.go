@@ -74,18 +74,57 @@ func (old messageLog) poll(client *http.Client, r *http.Request) (messageLog, bo
 	return old.merge(batch)
 }
 
-// The client must reconnect and fetch its current records if the database
-// has rolled back or the socket has fallen behind the retained window.
+func (log messageLog) covers(seq int64) bool {
+	return seq >= log.Head-int64(len(log.Rows)) && seq <= log.Head
+}
+
+// Start only after a fresh access and existence check. Never deliver a
+// partial suffix when the start of the requested interval is missing.
+func (sub *subscription) start(log messageLog, id string) map[string]any {
+	sub.cursor = log.Head
+	reset := false
+	if sub.codec != nil && sub.resume != "start" {
+		seq, valid := sub.codec.open(id, sub.resume)
+		if valid && log.covers(seq) {
+			sub.cursor = seq
+		} else {
+			reset = true
+		}
+	}
+	sub.resume = ""
+	frame := sub.confirm(id)
+	if reset {
+		frame["reset"] = true
+	}
+	return frame
+}
+
+func (sub subscription) confirm(id string) map[string]any {
+	frame := map[string]any{"type": "confirm_subscription", "identifier": id}
+	if sub.codec != nil {
+		frame["cursor"] = sub.codec.seal(id, sub.cursor)
+	}
+	return frame
+}
+
+func (sub subscription) frame(id string, seq int64, message any) map[string]any {
+	frame := map[string]any{"identifier": id, "message": message}
+	if sub.codec != nil {
+		frame["cursor"] = sub.codec.seal(id, seq)
+	}
+	return frame
+}
+
 func (log messageLog) deliver(sub subscription, id string, send func(any) bool) bool {
-	offset := log.Head - sub.cursor
-	if offset < 0 || offset > int64(len(log.Rows)) {
+	if !log.covers(sub.cursor) {
 		return false
 	}
+	offset := log.Head - sub.cursor
 	for _, row := range log.Rows[int64(len(log.Rows))-offset:] {
 		if row.Channel != sub.channel || row.Item != sub.id {
 			continue
 		}
-		if !send(map[string]any{"identifier": id, "message": map[string]any{"broadcast": json.RawMessage(row.Payload)}}) {
+		if !send(sub.frame(id, row.Seq, map[string]any{"broadcast": json.RawMessage(row.Payload)})) {
 			return false
 		}
 	}

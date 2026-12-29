@@ -146,13 +146,16 @@ if (location.protocol === 'https:') {
       }));
     };
     const confirmed = new Set();
+    // Only this open page resumes. A new page begins at the current head.
+    const cursors = new Map();
+    const waiting = new Set();
     const identifierFor = form => JSON.stringify({channel: form.dataset.channel, id: live.dataset.record});
     let pending, refreshTimer, refresh = false;
     const dirty = () => forms.some(form => [...form.elements].some(field =>
       field.name && (field.type === 'checkbox' || field.type === 'radio'
         ? field.checked !== field.defaultChecked : field.value !== field.defaultValue)));
     const refreshIfReady = () => {
-      if (active && refresh && !pending && !dirty()) {
+      if (active && refresh && !waiting.size && !pending && !dirty()) {
         clearTimeout(refreshTimer);
         refresh = false;
         location.reload();
@@ -219,14 +222,30 @@ if (location.protocol === 'https:') {
         check();
         if (frame.type === 'welcome') {
           for (const identifier of channels.keys()) {
-            ws.send(JSON.stringify({command: 'subscribe', identifier}));
+            waiting.add(identifier);
+            ws.send(JSON.stringify({command: 'subscribe', identifier, resume: cursors.get(identifier) || 'start'}));
+          }
+        } else if (frame.type === 'ping' && frame.cursors) {
+          for (const identifier of confirmed) {
+            const cursor = frame.cursors[identifier];
+            if (typeof cursor === 'string') cursors.set(identifier, cursor);
           }
         } else if (channels.has(frame.identifier) && frame.type === 'confirm_subscription') {
+          if (frame.cursor) cursors.set(frame.identifier, frame.cursor);
+          else cursors.delete(frame.identifier);
+          if (frame.reset) {
+            const {channel, id} = JSON.parse(frame.identifier);
+            refresh = true;
+            live.dispatchEvent(new CustomEvent('leaves:gap', {bubbles: true, detail: {channel, id}}));
+          }
           confirmed.add(frame.identifier);
           updateActions();
         } else if (channels.has(frame.identifier) && frame.type === 'reject_subscription') {
           confirmed.delete(frame.identifier);
+          cursors.delete(frame.identifier);
+          waiting.delete(frame.identifier);
           updateActions();
+          refreshIfReady();
           if (!live.dataset.record) return;
           // A deletion during a disconnect has no final message.
           fetch(location.href, {headers:{Accept:'application/json'}}).then(res => {
@@ -235,6 +254,7 @@ if (location.protocol === 'https:') {
         } else if (channels.has(frame.identifier) && frame.message) {
           if ('broadcast' in frame.message) {
             deliver(frame.identifier, frame.message.broadcast);
+            if (frame.cursor) cursors.set(frame.identifier, frame.cursor);
             return;
           }
           if ('action' in frame.message) {
@@ -250,16 +270,18 @@ if (location.protocol === 'https:') {
           }
           const previous = channels.get(frame.identifier);
           const revision = String(frame.message.revision);
+          if (frame.cursor) cursors.set(frame.identifier, frame.cursor);
           channels.set(frame.identifier, revision);
-          if (previous !== undefined && previous !== revision) {
-            refresh = true;
-            refreshIfReady();
-          }
+          // A second subscription may still have broadcasts to deliver.
+          waiting.delete(frame.identifier);
+          if (previous !== undefined && previous !== revision) refresh = true;
+          refreshIfReady();
         }
       };
       ws.onclose = () => {
         if (socket !== ws) return;
         clearTimeout(heartbeat);
+        for (const identifier of channels.keys()) waiting.add(identifier);
         confirmed.clear();
         finish(0);
         updateActions();

@@ -1,6 +1,6 @@
 # Project board
 
-An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.45 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
+An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.46 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
 Run these commands from this directory. Seed a new database once.
 
@@ -494,9 +494,17 @@ Both task actions publish the task ID, the saved state and a notice. Subscribers
 
 The first notice appears on the board. The second appears only on the page for task 1.
 
-A notice appears as plain text. It does not reload the page. New subscribers receive future messages only. The database retains up to 256 messages across all channels. Keep sensitive data out of messages and shell arguments. See [live updates](https://leaves.mrpeker.com/docs#access).
+A notice appears as plain text. Open a new page to receive future messages only. Keep sensitive data out of messages and shell arguments.
 
-Back up the database. Update the application, launcher and gateway together to 0.45. Keep existing migrations. Version 0.45 adds the daily report and uses the 0.44 schema. Version 0.44 adds grouped queries and uses the 0.43 schema. Version 0.43 adds decimal calculations and uses the 0.42 schema. Version 0.42 adds two migrations for `estimates`. Version 0.41 adds an account settings table during migration. Version 0.40 adds two migrations for `milestones`. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
+### Recover missed notices
+
+Open the board over HTTPS. Disconnect this browser from the network. Keep the page open and the server running. Wait 20 seconds. Run the first publish command above twice from another terminal. Change the notice each time. Reconnect the browser. The last notice should appear. Check the task list and detail page separately. Reload the page. Previous notices should stay off the page.
+
+The browser resumes the same subscription within the same session. The database keeps up to 256 messages across all channels. If any part of the interval is missing, the page requests current records after you finish any draft. See [Reconnect a subscriber](https://leaves.mrpeker.com/docs#reconnect).
+
+### Upgrade the application
+
+Back up the database. Update the application, launcher and gateway together to 0.46. Keep existing migrations. Version 0.46 adds message recovery and uses the 0.45 schema. Rebuild assets before you restart. Version 0.45 adds the daily report and uses the 0.44 schema. Version 0.44 adds grouped queries and uses the 0.43 schema. Version 0.43 adds decimal calculations and uses the 0.42 schema. Version 0.42 adds two migrations for `estimates`. Version 0.41 adds an account settings table during migration. Version 0.40 adds two migrations for `milestones`. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
 
 Open `/board` over HTTPS. Run `./app-server broadcast BoardChannel` in the same database environment to refresh connected pages. Run `./app-server broadcast ReviewChannel` to notify subscribers to the editor-only channel. The board does not subscribe to that channel.
 

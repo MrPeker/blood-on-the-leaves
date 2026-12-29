@@ -26,7 +26,7 @@ The [framework repository](https://github.com/MrPeker/blood-on-the-leaves/tree/m
 - Test [time zones](https://leaves.mrpeker.com/docs#time-zones) on both the child and parent forms. Check a skipped time and both occurrences of a repeated time. Restart in UTC and compare the JSON timestamps.
 - Check the parent edit forms. An update keeps the location ID. A brief replacement changes the ID. Submit the old form again and verify that the new brief stays intact.
 - Test both session stores. With database sessions, sign out on another gateway. Check that the first gateway closes the socket and rejects the old cookie.
-- Test `publish` in a second process. Check that the correct page receives the notice once. Reconnect and verify that the old notice stays off the page.
+- Test [reconnection](https://leaves.mrpeker.com/docs#reconnect) with a second process. Publish before, during and after an interruption. Check message order, draft text and isolation between detail pages. A fresh page must skip earlier notices.
 - Check the singular paths in `leaves routes`. Test creation, editing and deletion with the same URL. Check the read-only API separately.
 - For labels and notes, test both parent types with the same ID. Check the links from each detail page and reject a link under the wrong parent. See `subject.in` and the route declarations in `examples/build.sh`.
 - For credits and contacts, test two owner types with the same ID. Check each singular URL, the parent form, explicit replacement, and deletion. Confirm that a second insert fails.

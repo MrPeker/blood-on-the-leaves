@@ -195,7 +195,8 @@ func (a *accounts) login(w http.ResponseWriter, r *http.Request) {
 	if old, err := r.Cookie(cookieName); err == nil {
 		a.remove(old.Value)
 	}
-	a.sessions[id] = &session{user: user, role: entry.role, until: time.Now().Add(time.Hour), revoked: make(chan struct{})}
+	// A private session identity binds recovery tokens without using the cookie.
+	a.sessions[id] = &session{digest: rand.Text(), user: user, role: entry.role, until: time.Now().Add(time.Hour), revoked: make(chan struct{})}
 	a.mu.Unlock()
 	setCookie(w, id, 3600)
 	http.Redirect(w, r, "/", 303)

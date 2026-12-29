@@ -333,6 +333,41 @@ func checkChannels(t *testing.T, ctx context.Context, client *http.Client, host,
 	receive(t, c, "reject_subscription", review)
 	const one = `{"channel":"TasksChannel","id":1}`
 	const two = `{"channel":"TasksChannel","id":"2"}`
+	// A client can disconnect after a broadcast and before the next revision.
+	// Use its last processed frame, including when a different stream advanced.
+	publish("TasksChannel", "1", `"already sent"`)
+	saved := resumeSubscription(t, c, one, "start", false)
+	receive(t, c, "", one)
+	command(c, "unsubscribe", one)
+	command(c, "subscribe", review)
+	receive(t, c, "reject_subscription", review)
+	publish("TasksChannel", "1", `"missed one"`)
+	publish("TasksChannel", "2", `"different record"`)
+	publish("TasksChannel", `"list only"`)
+	publish("TasksChannel", "1", `"missed two"`)
+	partial := dial(reader, origin, cableProtocol, 101)
+	resumeSubscription(t, partial, one, saved, false)
+	afterOne := recoverMessage(t, partial, one, `"missed one"`)
+	partial.CloseNow()
+	resumeSubscription(t, c, one, afterOne, false)
+	recoverMessage(t, c, one, `"missed two"`)
+	receive(t, c, "", one)
+	// A duplicate subscribe cannot rewind an active listener.
+	resumeSubscription(t, c, one, saved, false)
+	publish("TasksChannel", "1", `"live"`)
+	recoverMessage(t, c, one, `"live"`)
+	readRecovery(t, c, one, "ping")
+	command(c, "unsubscribe", one)
+	resumeSubscription(t, c, two, saved, true)
+	receive(t, c, "", two)
+	command(c, "unsubscribe", two)
+	resumeSubscription(t, staff, one, saved, true)
+	receive(t, staff, "", one)
+	command(staff, "unsubscribe", one)
+	if err := wsjson.Write(ctx, c, map[string]string{"command": "subscribe", "identifier": review, "resume": saved}); err != nil {
+		t.Fatal(err)
+	}
+	readRecovery(t, c, review, "reject_subscription")
 	for _, bad := range []string{`{"channel":"TasksChannel","id":999}`, `{"channel":"TasksChannel","id":"0"}`, `{"channel":"ReviewChannel","id":1}`} {
 		command(c, "subscribe", bad)
 		receive(t, c, "reject_subscription", bad)

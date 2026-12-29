@@ -2,7 +2,7 @@
 
 Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite by default. You can generate a PostgreSQL application for development and testing.
 
-[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.45.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.45.0/leaves-0.45.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
+[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.46.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.46.0/leaves-0.46.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
 
 ## Run a blog
 
@@ -597,6 +597,16 @@ Call `app.publish(name, payload)` from application code. Supply a positive recor
 
 The [live updates guide](https://leaves.mrpeker.com/docs#access) shows how to use `message.broadcast` and the `leaves:message` browser event. New subscriptions start at the current sequence number. The database keeps up to 256 messages across all channels. Treat these rows as application data when you back up or restore the database. Keep secrets out of messages and command arguments.
 
+### Reconnect a subscriber
+
+Keep the page open during a network interruption. Journal and Board [resume their subscriptions](https://leaves.mrpeker.com/docs#reconnect) after reconnecting. Each page remembers its position in memory. Reloading the page starts a new subscription.
+
+The gateway checks the session, role, channel and record again. It sends retained broadcasts in order for each subscription. A disconnect can interrupt delivery between two messages. The client resumes after the last message it processed.
+
+If the missing interval exceeds the 256 messages in the database, the browser emits a `leaves:gap` event. The page refreshes after any draft in a live action form is complete. A new login or invalid position also causes a gap. Save important data in records. The gateway never retries a channel action.
+
+For a custom WebSocket client, add `resume: "start"` to the subscribe command. Save each `cursor` after you process the frame. Also save the latest position from `ping.cursors[identifier]`. Use that value for `resume` on the next connection. Omit `resume` for the original behavior.
+
 ### Handle a channel action
 
 An editor can send a message through a confirmed subscription. A handler runs inside an application transaction. The gateway supplies the session user. A record action gets its ID from the subscription. Each handler must validate the values and check any additional access rules.
@@ -627,7 +637,9 @@ Leaves and the two examples use the [MIT + No Capture License, version 1.1](LICE
 
 ## Upgrading
 
-Install 0.45 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
+Install 0.46 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
+
+Version 0.46 adds bounded message recovery. Update the gateway and merge `app/assets/javascripts/leaves.js` from a fresh application. Run `leaves assets:precompile` and rebuild the application. Version 0.45 databases need no new migrations. Use the same gateway key and database session store on each gateway for one origin.
 
 Version 0.45 adds sum filters and ordering. Update `app/groups.blood` and merge the collection controller changes. Check clients that use `min_sum`, `max_sum` or `sort=_sum`. Both examples add `GET /spending`. No schema changes are necessary from 0.44.
 
@@ -674,6 +686,6 @@ The design draws on the [Rails guides](https://guides.rubyonrails.org/). Leaves 
 | Models | Typed CRUD, optimistic locking, filters, association preloading, read-only association chains, many-to-many links with extra fields and ID lists, optional links with deletion rules, polymorphic references with one or many children, one-to-one and collection writes, optional child replacement, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination, decimal arithmetic, filtered decimal summaries, grouped counts, grouped statistics, total filters and constraints | Adding parent types without a schema change, filtering and reporting on different measures in one group query, cross-database associations, vertical partitioning and multiple replicas per primary |
 | Controllers and views | Singular, multi-level nested and shallow resource routes, host and subdomain rules, prefixes, action filters, named paths, polymorphic paths and URLs, standalone pages, HTML forms, JSON, PATCH, custom routes, local and shared HTTPS sessions, origin checks, one-time notices, English and Turkish pages, calendar dates, UTC timestamps with application and account time zones, exact decimals with configurable precision and scale, fixed-currency amounts, translation helpers and development page refresh | Mounted engines and code reload within a running process |
 | Operations | SQLite and PostgreSQL migrations, pooled PostgreSQL connections with verified TLS, host-based sharding across independent clusters and optional standby reads, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery, a service launcher, JSON access logs, health checks and local Prometheus metrics | Multi-node orchestration, distributed tracing, alerts and disaster recovery drills at scale |
-| Other Rails components | Shared layout, fingerprinted assets, automatic stylesheet updates, CSS and script references, binary attachments, inbound mailboxes, outgoing mail queue, sendmail adapter, cache, inline formatting, named and per-record WebSocket subscriptions, ordered JSON broadcasts, transactional channel actions and reader/editor roles | Provider-specific mail adapters, automatic replies, visual editor, durable event delivery and replay, account recovery, per-record permissions |
+| Other Rails components | Shared layout, fingerprinted assets, automatic stylesheet updates, CSS and script references, binary attachments, inbound mailboxes, outgoing mail queue, sendmail adapter, cache, inline formatting, named and per-record WebSocket subscriptions, ordered JSON broadcasts, reconnects with bounded replay, transactional channel actions and reader/editor roles | Provider-specific mail adapters, automatic replies, visual editor, durable consumer acknowledgments and long-term event storage, account recovery, per-record permissions |
 
 This release is experimental. It has no independent security audit, load certification or high-availability guarantee. Only the tested compiler version is supported. The Blood project describes its runtime as pre-alpha. See the [upstream notes](https://github.com/anomalyco/blood/tree/v0.0.26) before using it.

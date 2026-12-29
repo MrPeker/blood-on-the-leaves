@@ -43,13 +43,18 @@ func (g *gateway) configureSessions(mode string) error {
 // Each operation has a distinct purpose. The stored account stamp changes
 // when an operator replaces a credential or changes the user's role.
 func (d *sessionStore) digest(purpose string, fields ...string) string {
-	mac := hmac.New(sha256.New, []byte(d.key))
-	for _, s := range append([]string{purpose, d.host}, fields...) {
+	return hex.EncodeToString(gatewayMAC(d.key, d.host, purpose, fields...))
+}
+
+func gatewayMAC(key, host, purpose string, fields ...string) []byte {
+	mac := hmac.New(sha256.New, []byte(key))
+	for _, s := range append([]string{purpose, host}, fields...) {
 		mac.Write([]byte(s))
 		mac.Write([]byte{0})
 	}
-	return hex.EncodeToString(mac.Sum(nil))
+	return mac.Sum(nil)
 }
+
 func (d *sessionStore) stamp(id, user string, entry account) string {
 	return d.digest("account", id, user, entry.role, string(entry.hash))
 }

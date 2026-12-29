@@ -169,6 +169,7 @@ type cableCommand struct {
 	Command    string
 	Identifier string
 	Data       string
+	Resume     string
 }
 
 type subscription struct {
@@ -176,6 +177,8 @@ type subscription struct {
 	revision  int64
 	cursor    int64
 	requested time.Time
+	codec     *cursorCodec
+	resume    string
 }
 
 func (g *gateway) subscribe(w http.ResponseWriter, r *http.Request, s *session) {
@@ -266,7 +269,7 @@ func readCommands(ctx context.Context, conn *websocket.Conn, commands chan<- cab
 	for {
 		kind, data, err := conn.Read(ctx)
 		var cmd cableCommand
-		if err != nil || kind != websocket.MessageText || json.Unmarshal(data, &cmd) != nil || len(cmd.Identifier) > 512 {
+		if err != nil || kind != websocket.MessageText || json.Unmarshal(data, &cmd) != nil || len(cmd.Identifier) > 512 || len(cmd.Resume) > 128 {
 			return
 		}
 		select {
@@ -312,9 +315,7 @@ func (g *gateway) runChannels(ctx context.Context, conn *websocket.Conn, s *sess
 		forget(id)
 		return send(map[string]string{"type": "reject_subscription", "identifier": id})
 	}
-	confirm := func(id string) bool {
-		return send(map[string]string{"type": "confirm_subscription", "identifier": id})
-	}
+	var codec *cursorCodec
 	allowed := func(row channelState) bool { return row.Name != "" && (!row.Editor || s.role == "editor") }
 	ping := time.NewTicker(3 * time.Second)
 	defer ping.Stop()
@@ -325,7 +326,21 @@ func (g *gateway) runChannels(ctx context.Context, conn *websocket.Conn, s *sess
 		case <-s.revoked:
 			return
 		case now := <-ping.C:
-			if !send(map[string]any{"type": "ping", "message": now.Unix()}) {
+			// Advance quiet subscriptions without exposing the timing of
+			// messages on other channels. Each cursor follows its writes.
+			pulse := map[string]any{"type": "ping", "message": now.Unix()}
+			if codec != nil {
+				cursors := make(map[string]string)
+				for id, sub := range subscribed {
+					if sub.codec != nil && sub.revision >= 0 {
+						cursors[id] = sub.codec.seal(id, sub.cursor)
+					}
+				}
+				if len(cursors) > 0 {
+					pulse["cursors"] = cursors
+				}
+			}
+			if !send(pulse) {
 				return
 			}
 		case state := <-updates:
@@ -359,13 +374,14 @@ func (g *gateway) runChannels(ctx context.Context, conn *websocket.Conn, s *sess
 					revision = value
 				}
 				if sub.revision < 0 {
-					if !confirm(id) {
+					if !send(sub.start(state.messages, id)) {
 						return
 					}
-				} else if !state.messages.deliver(sub, id, send) {
+				}
+				if !state.messages.deliver(sub, id, send) {
 					return
 				}
-				if revision != sub.revision && !send(map[string]any{"identifier": id, "message": map[string]string{"revision": strconv.FormatInt(revision, 10)}}) {
+				if revision != sub.revision && !send(sub.frame(id, state.messages.Head, map[string]string{"revision": strconv.FormatInt(revision, 10)})) {
 					return
 				}
 				sub.cursor = state.messages.Head
@@ -392,16 +408,30 @@ func (g *gateway) runChannels(ctx context.Context, conn *websocket.Conn, s *sess
 				}
 				if !exists {
 					// A fresh poll sets the starting cursor and checks record existence.
+					sub := subscription{recordKey: key, revision: -1, requested: time.Now()}
+					if cmd.Resume != "" {
+						if s.digest == "" {
+							return
+						}
+						if codec == nil {
+							var err error
+							codec, err = newCursorCodec(g, s)
+							if err != nil {
+								return
+							}
+						}
+						sub.codec, sub.resume = codec, cmd.Resume
+					}
 					if key.id > 0 {
 						h.track(key, 1)
 					}
-					subscribed[id] = subscription{recordKey: key, revision: -1, requested: time.Now()}
+					subscribed[id] = sub
 					continue
 				}
 				if previous.revision < 0 {
 					continue
 				}
-				if !confirm(id) {
+				if !send(previous.confirm(id)) {
 					return
 				}
 			case "message":

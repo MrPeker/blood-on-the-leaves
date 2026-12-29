@@ -34,7 +34,7 @@ Start with an empty directory. Record the generator commands, the request and th
 | Access logs, health checks and queue metrics | `monitoring.blood`, `server.blood`, `gateway/access.go`, `gateway/metrics.go`, `gateway/live.go` | `make test-production` and `make test-libpq` |
 | Inbound mail, routing, retry and retention | `mailbox.blood`, `gateway/mailbox.go`, `gateway/relay.go`, `scripts/serve.py` | `make test-production`, `make test-postgres` and `make test-libpq` |
 | Journal, board and batch imports | `examples/`, `examples/import.in`, `tests/examples.py` | `make test-examples` |
-| JSON broadcasts, sequence numbers and subscription filters | `messages.blood`, `gateway/messages.go`, `gateway/live.go`, `live.blood` | `make test`, `make test-libpq` and `make test-production` |
+| JSON broadcasts, reconnects and subscription filters | `messages.blood`, `gateway/messages.go`, `gateway/cursor.go`, `gateway/live.go`, `live.blood` | `make test`, `make test-libpq` and `make test-production` |
 | Action registration, dispatch and rollback | `actions.blood`, `gateway/actions.go`, `gateway/live.go`, `examples/*/actions.in` | `make test`, `make test-libpq` and `make test-production` |
 | Channel registration, triggers and browser updates | `channels.blood`, `records.blood`, `live.blood`, `server.blood`, `gateway/live.go`, `gateway/records.go` | `make test`, `make test-postgres`, `make test-libpq` and `make test-production` |
 | HTTPS, shared sessions, access control and live updates | `gateway/`, `gateway_sessions.blood`, `scripts/` | `make test-production` and `make test-libpq` |
