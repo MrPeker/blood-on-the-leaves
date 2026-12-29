@@ -34,6 +34,43 @@ test "shared topics load in both directions and replacement keeps existing links
         let results = topics.remove(first.id) ?? []
         assert results.len() == 2 && results[0].id == shared.id && results[1].id == other.id
         assert (topics.remove(second.id) ?? [])[0].id == shared.id
+        let all = through_posts_posts.load(first.id)?
+        assert all.len() == 3 && all[0].id == first.id && all[1].id == first.id && all[2].id == second.id
+        assert through_posts_posts.count(first.id)? == 3 && through_posts_peers.count(first.id)? == 2
+        assert through_posts_peers.load(first.id, 1, 1)?[0].id == second.id
+        assert through_posts_peers.load(first.id, 1, 0, true)?[0].id == second.id
+        assert through_posts_posts.load(first.id, 0)?.is_empty()
+        assert (try through_posts_posts.load(first.id, 1, -1)).is_err()
+        assert through_posts_posts.load(999)?.is_empty()
+        let batch: Vec<resource_posts.Record> = [first.clone()]
+        let unlinked: i64 = 1000
+        while unlinked < 1400 {
+            unlinked += 1
+            batch.push(resource_posts.Record { id: unlinked, title: "Unused", body: "No links" })
+        }
+        batch.push(second.clone())
+        batch.push(first.clone())
+        let repeated = through_posts_posts.preload(batch.view_of())?
+        assert (repeated.remove(first.id) ?? []).len() == 3
+        assert (repeated.remove(second.id) ?? []).len() == 2
+        assert repeated.is_empty()
+        let peers = through_posts_peers.preload(batch.view_of())?
+        assert (peers.remove(first.id) ?? [])[1].id == second.id
+        assert (peers.remove(second.id) ?? [])[0].id == first.id
+        assert through_posts_peers.preload([])?.is_empty()
+        let latest = through_posts_posts.preload(batch.view_of(), true)?
+        let preview = latest.remove(first.id) ?? []
+        assert preview.len() == 1 && preview[0].id == second.id
+        let note = resource_labels.create(resource_labels.Input { name: "Map", subject_type: "Post", subject_id: first.id })?
+        let wrong = resource_labels.create(resource_labels.Input { name: "Topic", subject_type: "Topic", subject_id: shared.id })?
+        assert first.id == shared.id && through_topics_labels.count(shared.id)? == 1
+        assert through_topics_labels.load(shared.id)?[0].id == note.id
+        assert through_labels_topics.load(note.id)?.len() == 2
+        assert through_labels_topics.load(wrong.id)?.is_empty()
+        let loose = resource_clippings.create(resource_clippings.Input { body: "Free", post_id: .None })?
+        assert through_clippings_topics.load(loose.id)?.is_empty()
+        let _ = resource_clippings.patch(loose.id, resource_clippings.Patch { post_id: .Set(second.id) })?
+        assert through_clippings_topics.load(loose.id)?[0].id == shared.id
         let all_topics = resource_topics.all()?
         let groups = resource_taggings.preload_posts_for_topic(all_topics.view_of())?
         let owners = groups.remove(shared.id) ?? []
@@ -42,6 +79,8 @@ test "shared topics load in both directions and replacement keeps existing links
         assert missing.ok().is_none()
         assert resource_taggings.topics_for_post(first.id)?.len() == 2
         resource_taggings.replace_topics_for_post(first.id, [])?
+        assert through_posts_peers.count(first.id)? == 0
+        assert through_topics_labels.load(shared.id)?.is_empty()
         assert resource_taggings.posts_for_topic(shared.id)?[0].id == second.id
         assert resource_topics.count()? == 2
     }

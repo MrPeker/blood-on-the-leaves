@@ -14,7 +14,7 @@ Start with an empty directory. Record the generator commands, the request and th
 | Development server and browser refresh | `development.blood`, `dev_client.blood`, `server.blood`, `libpq.blood` | `make test-reload` and `make test-libpq` |
 | Browser assets and caching | `assets.blood`, `asset_*.blood`, `gateway/main.go`, `tests/asset_pipeline.py` | `make test` and `make test-production` |
 | Models, HTML, HTTP, migrations and jobs | Root Blood templates | `make test` |
-| Join models and ID lists | `through.blood`, `join_fields.blood`, `models.blood`, `nested.blood`, `server.blood`, `examples/build.sh` | `make check`, `make test-examples`, `make test-postgres` and `make test-libpq` |
+| Join models, ID lists and association chains | `through.blood`, `chains.blood`, `join_fields.blood`, `models.blood`, `nested.blood`, `server.blood`, `examples/build.sh` | `make check`, `make test-examples`, `make test-postgres` and `make test-libpq` |
 | Savepoints and transaction callbacks | `transactions.blood`, `models.blood`, `tests/savepoints.in` | `make test`, `make test-postgres` and `make test-libpq` |
 | Resource routing | `routing.blood`, `scoped.blood`, `server.blood` | `make test` and `make test-examples` |
 | Record links, form redirects and full URLs | `route_helpers.blood`, `models.blood`, `scoped.blood`, `tests/route_helpers.in`, `examples/*/subject.in` | `make test` and `make test-examples` |

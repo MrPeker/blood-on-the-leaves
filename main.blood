@@ -1,12 +1,13 @@
 namespace leaves
 
-priv const USAGE: str = r#"Blood on the Leaves 0.33.0
+priv const USAGE: str = r#"Blood on the Leaves 0.34.0
   leaves new DIRECTORY [--database=postgresql|libpq]
   leaves generate scaffold Post title:string body:text published:boolean
   leaves generate scaffold Invoice amount:money:USD --lock
   leaves generate model Comment post:references body:text
   leaves generate scaffold Tagging post:references topic:references --join
   leaves generate join_fields Tagging post:references topic:references context:string:default=Related
+  leaves generate through Topic Tagging Post Comment [--as=name] [--distinct]
   leaves generate nested Post Tagging --ids=topic --label=name
   leaves generate scaffold Clipping body:text post:references:optional:nullify
   leaves generate scaffold Label subject:polymorphic:Post,Comment name:string
@@ -153,7 +154,7 @@ priv fn execute(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
     }
     let action = args[0]
     if action == "--version" || action == "-v" {
-        std.sys.Stdio.write_out("Leaves 0.33.0\n")?
+        std.sys.Stdio.write_out("Leaves 0.34.0\n")?
         return 0
     }
     if action == "new" && (args.len() == 2 || args.len() == 3) {
@@ -184,6 +185,7 @@ priv fn execute(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
         if args[1] == "channel" && !args[2].contains(":") { return add_channel(args)? }
         if args[1] == "action" && args.len() >= 4 && !args[2].contains(":") { return register_action(args)? }
         if args[1] == "nested" && args.len() >= 4 && !args[2].contains(":") { return nested(args)? }
+        if args[1] == "through" && !args[2].contains(":") { return add_through(args)? }
         if args[1] == "routes" && !args[2].contains(":") { return mount_resource(args)? }
         return scaffold(args)?
     }

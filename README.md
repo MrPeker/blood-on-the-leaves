@@ -2,7 +2,7 @@
 
 Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite by default. You can generate a PostgreSQL application for development and testing.
 
-[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.33.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.33.0/leaves-0.33.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
+[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.34.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.34.0/leaves-0.34.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
 
 ## Run a blog
 
@@ -104,6 +104,27 @@ leaves db:verify
 Open a tagging from `/taggings` and edit the context. The same topic can have a different context on each post. Replacing the topic list preserves the context of each retained link. A new link uses the declared default.
 
 For a new join, add scalar fields after the two references and put `--join` last. If a field has no default, create links through individual routes or nested rows. ID lists require a default for each extra field. See [Shared records](https://leaves.mrpeker.com/docs#through) for batch queries that return both the link and the target.
+
+## Read comments by topic
+
+Run these commands in the blog after generating Comment, Topic and Tagging.
+
+```sh
+leaves g through Topic Tagging Post Comment
+leaves g through Post Tagging Topic Tagging Post --as=peers --distinct
+leaves check
+```
+
+Use the generated methods inside a database context.
+
+```blood
+let comments = app.through_topics_comments.load(topic.id, 10, 0, true)?
+let total = app.through_topics_comments.count(topic.id)?
+let posts = app.resource_posts.all(20)?
+let groups = app.through_posts_peers.preload(posts.view_of())?
+```
+
+The first query returns up to ten comments in descending ID order. The second association finds posts with at least one common topic. It includes the original post when it has a topic. Each post appears once per group. See [Association chains](https://leaves.mrpeker.com/docs#chains) for optional and polymorphic references.
 
 ## Save related records
 
@@ -342,7 +363,7 @@ Run `leaves assets:precompile` to export the files and inspect `public/assets/.m
 - `make dist` rebuilds the downloadable source archive from the project. No local databases, executables or credentials are packaged.
 - Run `leaves test` and `leaves build` inside a generated application. The executable is named `app-server`.
 
-The CLI renders application files from the templates in models.blood, through.blood, join_fields.blood, transactions.blood, nested.blood, routing.blood, route_helpers.blood, scoped.blood, controllers.blood, views.blood, jobs.blood, channels.blood, records.blood, actions.blood, messages.blood, live.blood, services.blood, delivery.blood, dev_client.blood, libpq.blood and server.blood. The original 0.1 generator remains available to existing projects through `leaves generate RESOURCE FIELD:TYPE ...`. Back up existing data before migrating manually. New applications reject blank text fields.
+The CLI renders application files from the templates in models.blood, through.blood, chains.blood, join_fields.blood, transactions.blood, nested.blood, routing.blood, route_helpers.blood, scoped.blood, controllers.blood, views.blood, jobs.blood, channels.blood, records.blood, actions.blood, messages.blood, live.blood, services.blood, delivery.blood, dev_client.blood, libpq.blood and server.blood. The original 0.1 generator remains available to existing projects through `leaves generate RESOURCE FIELD:TYPE ...`. Back up existing data before migrating manually. New applications reject blank text fields.
 
 ## Run behind HTTPS
 
@@ -459,7 +480,9 @@ Leaves and the two examples use the [MIT + No Capture License, version 1.1](LICE
 
 ## Upgrading
 
-Install 0.33 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
+Install 0.34 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
+
+Version 0.34 adds read-only association chains. Generate a chain after you create its models. Both examples use their existing tables. An upgrade from 0.33 requires no new migrations.
 
 Version 0.33 adds fields to join models. Each example appends one migration. Existing topic links get the context `Related`. Existing memberships get the role `Contributor`. Rolling back removes the new values and preserves the links. Reload open selection forms before saving.
 
@@ -479,7 +502,7 @@ The design draws on the [Rails guides](https://guides.rubyonrails.org/). Leaves 
 
 | Area | Available now | Remaining work |
 | --- | --- | --- |
-| Models | Typed CRUD, optimistic locking, filters, association preloading, many-to-many links with extra fields and ID lists, optional links with deletion rules, polymorphic references with one or many children, one-to-one and collection writes, optional child replacement, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination and constraints | Adding parent types without a schema change, chained associations, routing across databases and replicas |
+| Models | Typed CRUD, optimistic locking, filters, association preloading, read-only association chains, many-to-many links with extra fields and ID lists, optional links with deletion rules, polymorphic references with one or many children, one-to-one and collection writes, optional child replacement, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination and constraints | Adding parent types without a schema change, routing across databases and replicas |
 | Controllers and views | Singular, nested and shallow resource routes, prefixes, action filters, named paths, polymorphic paths and URLs, standalone pages, HTML forms, JSON, PATCH, custom routes, local and shared HTTPS sessions, origin checks, one-time notices, English and Turkish pages, calendar dates, fixed-currency amounts, translation helpers and development page refresh | Deeper nesting, mounted engines, host constraints, time zones, variable decimal scales and code reload within a running process |
 | Operations | SQLite and PostgreSQL migrations, pooled PostgreSQL connections with verified TLS, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery, a service launcher, JSON access logs, health checks and local Prometheus metrics | Multi-node orchestration, distributed tracing, alerts and disaster recovery drills at scale |
 | Other Rails components | Shared layout, fingerprinted assets, automatic stylesheet updates, CSS and script references, binary attachments, inbound mailboxes, outgoing mail queue, sendmail adapter, cache, inline formatting, named and per-record WebSocket subscriptions, ordered JSON broadcasts, transactional channel actions and reader/editor roles | Provider-specific mail adapters, automatic replies, visual editor, durable event delivery and replay, account recovery, per-record permissions |

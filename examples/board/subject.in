@@ -36,3 +36,21 @@ test "a note resolves its own subject when two subjects share an ID" {
         })?
     }
 }
+
+test "related tasks follow the current selection of members" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory, Web("", "") } {
+        let _ = migrate()?
+        let json = "Content-Type: application/json"
+        assert http.call(.Post, "/members", json, r#"{"name":"One"}"#).status == 201
+        assert http.call(.Post, "/members", json, r#"{"name":"Two"}"#).status == 201
+        assert http.call(.Post, "/projects", json, r#"{"name":"May","member_ids":[1,2]}"#).status == 201
+        assert http.call(.Post, "/projects/1/tasks", json, r#"{"title":"Print","done":false}"#).status == 201
+        let rows = resource_members.search("")?
+        let groups = through_members_tasks.preload(rows.view_of())?
+        assert (groups.remove(1) ?? [])[0].id == 1
+        assert (groups.remove(2) ?? [])[0].id == 1
+        assert http.call(.Patch, "/projects/1", json, r#"{"member_ids":[2]}"#).status == 200
+        assert through_members_tasks.count(1)? == 0
+        assert through_members_tasks.load(2)?[0].id == 1
+    }
+}

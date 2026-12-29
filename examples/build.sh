@@ -54,6 +54,7 @@ case "$1" in
     leaves g routes Post Visit
     leaves g nested Post Visit --allow-destroy
     leaves g join_fields Tagging post:references topic:references context:string:default=Related
+    leaves g through Topic Tagging Post Comment
     leaves g channel JournalChannel Post Location Masthead Label Clipping Credit Topic Tagging Visit
     leaves g channel CommentsChannel Comment --record
     cp "$src/actions.in" app/channels/comments_channel.blood
@@ -102,6 +103,7 @@ case "$1" in
     leaves g routes Project Expense
     leaves g nested Project Expense --allow-destroy
     leaves g join_fields Membership project:references member:references role:string:default=Contributor
+    leaves g through Member Membership Project Task
     leaves g channel BoardChannel Project Brief Note Idea Contact Member Membership Expense
     leaves g channel TasksChannel Task --record
     cp "$src/actions.in" app/channels/tasks_channel.blood
@@ -260,13 +262,48 @@ owners = """
         let link_path = app.polymorphic_path(link, app.under(row))?
         body.push("<p><a href='${app.polymorphic_path(item)?}'>${html.escape_text(item.@field)}</a> · <a href='$link_path'>${html.escape_text(link.@attribute)}</a></p>")
     }
+    let total = app.through_@targets_@children.count(row.id)?
+    if total > 0 || offset > 0 {
+        body.push("<h2 id='related'>${locale.text("related.title")} ($total)</h2>")
+        for entry in app.through_@targets_@children.load(row.id, 10, offset, true)? {
+            body.push("<p><a href='${app.polymorphic_path(entry)?}'>${html.escape_text(entry.@summary)}</a></p>")
+        }
+        if offset > 0 {
+            let previous = if offset > 10 { offset - 10 } else { 0 }
+            body.push("<a rel='prev' href='$path?offset=$previous#related'>${locale.text("related.previous")}</a> ")
+        }
+        if total - offset > 10 {
+            body.push("<a rel='next' href='$path?offset=${offset + 10}#related'>${locale.text("related.next")}</a>")
+        }
+    }
     body.push("<footer>")"""
 owners = (owners.replace("@join", join).replace("@parent", parent).replace("@target", target)
           .replace("@owner_id", parent[:-1] + "_id").replace("@field", main_field)
+          .replace("@children", name).replace("@summary", "body" if name == "comments" else "title")
           .replace("@attribute", "context" if name == "comments" else "role"))
-view.write_text(source.replace(signature, signature + " needs { sql.Db } fails { sql.Error }")
+detail = signature.replace("live: str", "live: str, offset: i64")
+listing = "priv fn listing(rows: Vec<Record>, term: str, links: app.Links) -> http.Response"
+render = '        body.push("<article>$label<span>${html.escape_text(first)}</span></article>")'
+call = "return listing(rows, term, links)"
+if source.count(listing) != 1 or source.count(render) != 1 or actions.count(call) != 1:
+    raise SystemExit("Expected a shared record listing")
+preload = f"    let latest = app.through_{target}s_{name}.preload(rows.view_of(), true)?"
+source = source.replace(listing + " {", listing + " needs { sql.Db } fails { sql.Error } {\n" + preload)
+source = source.replace(render, """        body.push("<article>$label<span>${html.escape_text(first)}</span>")
+        for entry in latest.remove(row.id) ?? [] {
+            body.push("<a href='${app.polymorphic_path(entry)?}'>${locale.text("related.latest")}</a>")
+        }
+        body.push("</article>")""")
+actions = actions.replace(call, call + "?")
+view.write_text(source.replace(signature, detail + " needs { sql.Db } fails { sql.Error }")
                 .replace(footer, owners.strip("\n")))
-handler.write_text(actions.replace(show, show + "?"))
+detail_action = "if app.wants_html(req) { " + show + " }"
+if actions.count(detail_action) != 1:
+    raise SystemExit("Expected a shared record HTML response")
+handler.write_text(actions.replace(detail_action, '''if app.wants_html(req) {
+            let params = app.query(req)?
+            return detail(row, links, live, app.page_number(params, "offset", 0)?)?
+        }'''))
 
 for table in (name, second_table):
     path = Path(f"app/views/{table}.blood")

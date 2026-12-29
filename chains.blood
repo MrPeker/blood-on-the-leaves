@@ -1,0 +1,146 @@
+namespace leaves
+
+// A suffix names a polymorphic association on either side of this step.
+// Use its generated, type-specific foreign key, never the untyped source ID.
+priv fn chain_reference(model: str, parent: str, via: str) -> Option<str> {
+    let table = plural(parent)
+    if via.is_empty() {
+        let key = "${parent}_id"
+        if reference_target(model, key, table) { return .Some(key) }
+    } else {
+        let key = poly_key(via, parent)
+        if poly_target(model, key, table) { return .Some(key) }
+    }
+    .None
+}
+
+priv fn add_through(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let names: Vec<str> = []
+    let via: Vec<str> = []
+    let alias = ""
+    let distinct = false
+    for step in args[2..args.len()] {
+        if step == "--distinct" && !distinct {
+            distinct = true
+        } else if step.starts_with("--as=") && alias.is_empty() {
+            alias = step[5..step.len()].clone()
+            if !identifier(alias) { fail std.Malformed { at: 0 } }
+        } else {
+            let parts = step.split(":")
+            let base = snake(parts[0])
+            if !identifier(base) || base.len() > 48 || parts.len() > 2 { fail std.Malformed { at: 0 } }
+            if parts.len() == 2 && (names.is_empty() || !identifier(parts[1])) { fail std.Malformed { at: 0 } }
+            names.push(base)
+            via.push(if parts.len() == 2 { parts[1].clone() } else { "" })
+        }
+    }
+    if names.len() < 3 || names.len() > 64 { fail std.Malformed { at: 0 } }
+    let owner = plural(names[0])
+    let last = names.len() - 1
+    let target = plural(names[last])
+    if alias.is_empty() { alias = target.clone() }
+    let module_name = "through_${owner}_$alias"
+    let path = "app/associations/$module_name.blood"
+    if std.sys.Fs.exists(path)? {
+        std.sys.Stdio.eprintln("Association already exists. Choose another name with --as.")
+        return 1
+    }
+    let previous = ""
+    let joins = "FROM \"$owner\" t0"
+    for i in 0..names.len() {
+        let table = plural(names[i])
+        let file = "app/models/$table.blood"
+        if !std.sys.Fs.exists(file)? {
+            std.sys.Stdio.eprintln("Generate $file before the association.")
+            return 1
+        }
+        let model = std.sys.Fs.read_text(file)?
+        if i > 0 {
+            let j = i - 1
+            let forward = chain_reference(previous, names[i], via[i])
+            let inverse = chain_reference(model, names[j], via[i])
+            if forward.is_some() == inverse.is_some() {
+                std.sys.Stdio.eprintln("Expected one reference between ${names[j]} and ${names[i]}. For a polymorphic step, append :association to the next model.")
+                return 1
+            }
+            let condition = if forward is .Some(key) {
+                "t$j.\"$key\"=t$i.id"
+            } else {
+                let key = inverse ?? fail std.Malformed { at: 0 }
+                "t$j.id=t$i.\"$key\""
+            }
+            joins.push(" JOIN \"$table\" t$i ON $condition")
+        }
+        previous = move model
+    }
+    let code = CHAIN.replace("@module", module_name).replace("@owner", owner).replace("@target", target)
+        .replace("@joins", literal(joins)).replace("@end", "t$last")
+        .replace("@unique", if distinct { "DISTINCT " } else { "" })
+        .replace("@total", if distinct { "DISTINCT t$last.id" } else { "*" })
+    if !std.sys.Fs.exists("app/associations")? { std.sys.Fs.create_dir("app/associations")? }
+    let fd = std.sys.Fs.open(path, .CreateNew)?
+    errdefer { std.sys.Fs.remove(path) ?? () }
+    let result = try std.sys.Fs.write_all(fd, code)
+    std.sys.Fs.close(move fd)?
+    result?
+    std.sys.Stdio.eprintln("Created $path")
+    0
+}
+
+priv const CHAIN: str = r###"namespace app.@module
+
+priv const JOINS: str = @joins
+
+pub fn load(id: i64, limit: i64 = -1, offset: i64 = 0, descending: bool = false) -> Vec<app.resource_@target.Record> needs { sql.Db } fails { sql.Error } {
+    if offset < 0 { fail .Usage }
+    let size: i64 = if limit < 0 { 9223372036854775807 } else { limit }
+    let order = if descending { "DESC" } else { "ASC" }
+    sql.query_as<app.resource_@target.Record>("SELECT @unique@end.* $JOINS WHERE t0.id=? ORDER BY @end.id $order LIMIT ? OFFSET ?", [sql.int(id), sql.int(size), sql.int(offset)])?
+}
+
+pub fn count(id: i64) -> i64 needs { sql.Db } fails { sql.Error } {
+    sql.scalar<i64>("SELECT count(@total) $JOINS WHERE t0.id=?", [sql.int(id)])?
+}
+
+@derive(Copy, sql.Row)
+priv struct Pair {
+    owner_id: i64,
+    target_id: i64,
+}
+
+pub fn preload(owners: [app.resource_@owner.Record], latest_only: bool = false) -> Map<i64, Vec<app.resource_@target.Record>> needs { sql.Db } fails { sql.Error } {
+    let seen = Map.new<i64, bool>()
+    let result = Map.new<i64, Vec<app.resource_@target.Record>>()
+    let start: u64 = 0
+    while start < owners.len {
+        let params: Vec<sql.Val> = []
+        let marks: Vec<str> = []
+        while start < owners.len && marks.len() < 400 {
+            let id = owners[start].id
+            start += 1
+            if seen.get(id) ?? false { continue }
+            seen.insert(id, true)
+            marks.push("?")
+            params.push(sql.int(id))
+        }
+        if marks.is_empty() { continue }
+        let filter = std.text.join(marks, ",")
+        let query = if latest_only {
+            "SELECT t0.id AS owner_id, MAX(@end.id) AS target_id $JOINS WHERE t0.id IN ($filter) GROUP BY t0.id"
+        } else {
+            "SELECT @uniquet0.id AS owner_id, @end.id AS target_id $JOINS WHERE t0.id IN ($filter) ORDER BY t0.id, @end.id"
+        }
+        let pairs = sql.query_as<Pair>(query, params)?
+        let ids: Vec<i64> = []
+        for pair in pairs { ids.push(pair.target_id) }
+        let targets = sql.load_many<app.resource_@target.Record, i64>("@target", "id", ids.view_of(), |row: app.resource_@target.Record| -> i64 { row.id })?
+        for pair in pairs {
+            let found = targets.get(pair.target_id) ?? continue
+            let rows = result.remove(pair.owner_id) ?? []
+            rows.push(found[0].clone())
+            result.insert(pair.owner_id, move rows)
+        }
+    }
+    result
+}
+"###

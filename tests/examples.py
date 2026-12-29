@@ -1032,6 +1032,42 @@ def check_join(app, options):
         assert [v[field] for v in values] == [1, shared]
         assert "Shared &lt;test&gt;" in page(port, listing)
         assert "Linked &lt;owner&gt;" in page(port, target_path)
+        child, summary, fields, heading = (
+            ("comments", "body", {"author": "Sam"}, "Bu yazılardaki yorumlar")
+            if journal
+            else ("tasks", "title", {"done": False}, "Bu projelerdeki görevler")
+        )
+        assert "id='related'" not in page(port, target_path)
+        children = []
+        for index in range(11):
+            row = request(
+                port,
+                "POST",
+                f"{path}/{child}",
+                201,
+                {**fields, summary: f"Entry <{index}>"},
+            )
+            children.append(f"/{child}/{row['id']}")
+        preview = f"href='{children[-1]}'>"
+        last_label = "Latest comment" if journal else "Latest task"
+        assert page(port, targets).count(preview + last_label) == 2
+        assert preview + last_label in page(port, targets + "?q=Shared")
+        assert f"href='{children[0]}'>" not in page(port, targets)
+        markup = page(port, target_path, "tr")
+        assert f"{heading} (11)" in markup
+        assert f"href='{children[-1]}'>Entry &lt;10&gt;" in markup
+        assert "Entry &lt;0&gt;" not in markup and "Entry <10>" not in markup
+        assert f"href='{target_path}?offset=10#related'" in markup
+        assert "rel='prev'" not in markup and markup.count("Entry &lt;") == 10
+        last = page(port, target_path + "?offset=10")
+        assert f"href='{children[0]}'>Entry &lt;0&gt;" in last
+        assert (
+            f"href='{target_path}?offset=0#related'" in last
+            and "rel='next'" not in last
+        )
+        assert "Entry &lt;" not in page(port, f"{targets}/2")
+        request(port, "GET", target_path + "?offset=-1", 400, Accept="text/html")
+        assert "Entry &lt;" not in page(port, target_path + "?offset=11")
         assert page(port, path + "/edit").count(f"name='{key}[]'") == 3
 
         def selection_stamp():
@@ -1115,6 +1151,7 @@ def check_join(app, options):
         request(port, "PATCH", path, 200, {primary: item[primary]})
         assert get(related) == values
         request(port, "PATCH", path, 200, {key: [shared, 2]})
+        assert "Entry &lt;10&gt;" in page(port, f"{targets}/2")
         kept, added = get(related)
         assert kept == values[1] and added[field] == 2
         form = {**item, "_method": "patch", key + "[original]": original, key + "[]": 1}
@@ -1132,6 +1169,11 @@ def check_join(app, options):
         assert get(inverse) == kept
         assert page(port, listing).count("Shared &lt;test&gt;") == 2
         request(port, "PATCH", path, 200, {key: []})
+        assert "Entry &lt;" not in page(port, target_path)
+        assert preview + last_label not in page(port, targets)
+        assert get(children[-1])[summary] == "Entry <10>"
+        for url in children:
+            request(port, "DELETE", url, 204)
         assert get(related) == [] and get(target_path)["name"] == "Shared <test>"
         assert page(port, listing).count("Shared &lt;test&gt;") == 1
         request(
@@ -1168,6 +1210,7 @@ def check_join(app, options):
         assert get(imported + "/" + join)[0] == {**imported_link, attribute: "Lead"}
         assert imported_link[field] == shared
         assert len(get(target_path + "/" + join)) == 2
+        assert "Entry &lt;" not in page(port, target_path)
         request(port, "PATCH", target_path, 200, {reverse: []})
         assert get(imported + "/" + join) == [] and get(owners + "/1")["id"] == 1
         for url in [target_path, imported, path]:

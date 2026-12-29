@@ -1134,6 +1134,8 @@ def check_join_models(app):
             "--join",
         ],
         ["Invoice", "number:integer", "--lock"],
+        ["Label", "name:string", "subject:polymorphic:Post,Topic"],
+        ["Clipping", "body:text", "post:references:optional:nullify"],
     ):
         subprocess.run([CLI, "g", "model", *model], cwd=app, check=True)
     for args in (
@@ -1149,6 +1151,20 @@ def check_join_models(app):
         ["scaffold", "Brief", "project:references:unique", "summary:string", "--lock"],
         ["routes", "Project", "Brief", "--singular"],
         ["nested", "Project", "Brief", "--replace=explicit", "--allow-destroy"],
+        ["through", "Post", "Tagging", "Topic", "Tagging", "Post"],
+        [
+            "through",
+            "Post",
+            "Tagging",
+            "Topic",
+            "Tagging",
+            "Post",
+            "--as=peers",
+            "--distinct",
+        ],
+        ["through", "Topic", "Tagging", "Post", "Label:subject"],
+        ["through", "Label", "Post:subject", "Tagging", "Topic"],
+        ["through", "Clipping", "Post", "Tagging", "Topic"],
     ):
         subprocess.run([CLI, "g", *args], cwd=app, check=True)
     (app / "test/locking_tests.blood").write_bytes(

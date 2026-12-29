@@ -1,6 +1,6 @@
 # Project board
 
-An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.33 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
+An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.34 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
 Run these commands from this directory. Seed a new database once.
 
@@ -83,6 +83,14 @@ curl http://127.0.0.1:3000/members/2/memberships
 ```
 
 Omit `member_ids` to keep the current links. Send an empty array to clear them. The members remain available. Remove all links before deleting a linked record. See [Shared records](https://leaves.mrpeker.com/docs#through).
+
+## Find tasks by member
+
+Open [Ece Yilmaz](http://127.0.0.1:3000/members/1) in the seeded board. Select a task to open it. Remove Ece from the project. Reload the member to see the list change. The list includes all tasks in the member’s projects. Membership does not assign a task.
+
+Open [the list](http://127.0.0.1:3000/members) to select **Latest task**. The detail page shows ten records at a time, highest ID first. Use the links below the list to change pages.
+
+The [association generator](https://leaves.mrpeker.com/docs#chains) created this query with `leaves g through Member Membership Project Task`. The generated file is in `app/associations`. This upgrade from 0.33 needs no migration.
 
 ## Set a project role
 
@@ -351,7 +359,7 @@ The first notice appears on the board. The second appears only on the page for t
 
 A notice appears as plain text. It does not reload the page. New subscribers receive future messages only. The database retains up to 256 messages across all channels. Keep sensitive data out of messages and shell arguments. See [live updates](https://leaves.mrpeker.com/docs#access).
 
-Back up the database. Update the application and gateway together to 0.33. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
+Back up the database. Update the application and gateway together to 0.34. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
 
 Open `/board` over HTTPS. Run `./app-server broadcast BoardChannel` in the same database environment to refresh connected pages. Run `./app-server broadcast ReviewChannel` to notify subscribers to the editor-only channel. The board does not subscribe to that channel.
 

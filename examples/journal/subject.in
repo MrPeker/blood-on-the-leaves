@@ -63,3 +63,21 @@ test "creation and record links share the singleton path" {
         assert http.call(.Get, path).status == 200
     }
 }
+
+test "related comments follow the current selection of topics" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory, Web("", "") } {
+        let _ = migrate()?
+        let json = "Content-Type: application/json"
+        assert http.call(.Post, "/topics", json, r#"{"name":"One"}"#).status == 201
+        assert http.call(.Post, "/topics", json, r#"{"name":"Two"}"#).status == 201
+        assert http.call(.Post, "/posts", json, r#"{"title":"Spring","body":"Rain","topic_ids":[1,2]}"#).status == 201
+        assert http.call(.Post, "/posts/1/comments", json, r#"{"author":"Cem","body":"New leaves"}"#).status == 201
+        let rows = resource_topics.search("")?
+        let groups = through_topics_comments.preload(rows.view_of())?
+        assert (groups.remove(1) ?? [])[0].id == 1
+        assert (groups.remove(2) ?? [])[0].id == 1
+        assert http.call(.Patch, "/posts/1", json, r#"{"topic_ids":[2]}"#).status == 200
+        assert through_topics_comments.count(1)? == 0
+        assert through_topics_comments.load(2)?[0].id == 1
+    }
+}
