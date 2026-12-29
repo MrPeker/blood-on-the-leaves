@@ -2,7 +2,14 @@
 
 An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.65 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
-Run these commands from this directory.
+If you have the Leaves source, generate the board from the framework directory.
+
+```sh
+sh examples/build.sh board ../board
+cd ../board
+```
+
+Run these commands from the generated application directory.
 
 ```sh
 leaves test
@@ -777,7 +784,7 @@ Follow the [deployment guide](https://leaves.mrpeker.com/docs#deployment). Build
 
 ## Contribute
 
-See the [contribution guide](https://github.com/MrPeker/leaves-board/blob/main/CONTRIBUTING.md) for the source templates and test commands. Report reproducible problems in [GitHub issues](https://github.com/MrPeker/leaves-board/issues).
+See the [contribution guide](https://github.com/MrPeker/blood-on-the-leaves/blob/main/examples/CONTRIBUTING.md) for the source templates and test commands. Report reproducible problems in [GitHub issues](https://github.com/MrPeker/blood-on-the-leaves/issues).
 
 ## License
 

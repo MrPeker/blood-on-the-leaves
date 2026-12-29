@@ -1,8 +1,11 @@
 # Blood on the Leaves
 
+[![Latest GitHub release](https://img.shields.io/github/v/release/MrPeker/blood-on-the-leaves?color=bf0b05&label=release)](https://github.com/MrPeker/blood-on-the-leaves/releases/latest)
+[![GitHub stars](https://img.shields.io/github/stars/MrPeker/blood-on-the-leaves?style=social)](https://github.com/MrPeker/blood-on-the-leaves)
+
 Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite by default. You can generate a PostgreSQL application for development and testing.
 
-[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.65.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.65.0/leaves-0.65.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
+[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Releases](https://github.com/MrPeker/blood-on-the-leaves/releases) · [Download 0.65.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.65.0/leaves-0.65.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
 
 ## Run a blog
 
@@ -417,7 +420,7 @@ To edit the location separately, open `/posts/1/location/edit`. Replace 1 with y
 
 ### Replace a related record
 
-Choose a policy when registering a unique reference. The [board](https://github.com/MrPeker/leaves-board#replace-a-brief) uses explicit replacement.
+Choose a policy when registering a unique reference. The [board](examples/board#replace-a-brief) uses explicit replacement.
 
 ```sh
 leaves g nested Project Brief --replace=explicit --allow-destroy
@@ -584,7 +587,7 @@ The servers can use the same database name. Each cluster has its own login, pass
 
 ## Try the example projects
 
-The [field journal](https://github.com/MrPeker/leaves-journal) displays the latest posts with their labels and comments. The [project board](https://github.com/MrPeker/leaves-board) groups tasks by project. You can add notes to either record. A job closes the tasks for a project.
+The [field journal](examples/journal) displays the latest posts with their labels and comments. The [project board](examples/board) groups tasks by project. You can add notes to either record. A job closes the tasks for a project.
 
 To generate both from this checkout, build the CLI and set PATH as above. Run these commands in the framework source directory.
 

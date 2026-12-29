@@ -11,9 +11,19 @@
 </head>
 <body>
 <header>
-  <a href="./" class="brand"><img src="leaf.webp" width="40" height="40" alt="">Leaves</a>
+  <div class="identity">
+    <a href="./" class="brand"><img src="leaf.webp" width="40" height="40" alt="">Leaves</a>
+    <a class="release" href="https://github.com/MrPeker/blood-on-the-leaves/releases/latest" aria-label="Latest release on GitHub">
+      <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M2.5 3a.5.5 0 0 1 .5-.5h6L17.5 11 11 17.5 2.5 9Z"/><circle cx="6.5" cy="6.5" r="1"/></svg>
+      <span>Releases</span>
+    </a>
+  </div>
   <nav aria-label="Main">
     <a href="docs.html">Guides</a><a href="docs.html#api">API reference</a><a href="docs.html#examples">Examples</a>
+    <a class="github" href="https://github.com/MrPeker/blood-on-the-leaves" aria-label="Star Blood on the Leaves on GitHub" title="Star MrPeker/blood-on-the-leaves on GitHub">
+      GitHub
+      <span><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M10 1.8 12.6 7l5.7.8-4.1 4.1 1 5.8L10 15l-5.2 2.7 1-5.8-4.1-4.1L7.4 7Z"/></svg><span class="star-count" hidden></span></span>
+    </a>
     <a class="button" href="docs.html#start">Get started <span aria-hidden="true">↗</span></a>
   </nav>
 </header>
@@ -117,7 +127,7 @@ let found = app.resource_posts.exists(1)?</pre>
     .order("id", true)?
     .page(20, 0)?
     .load()?</pre>
-      <p>Use <code>with_ids("post_id", ids)?</code> on a comments scope to load replies for up to 1000 posts. An empty ID vector returns no rows. See the <a href="https://github.com/MrPeker/leaves-journal/blob/main/app/controllers/read_page.blood">journal feed</a>. It loads comments, labels and locations in batches for the displayed posts.</p>
+      <p>Use <code>with_ids("post_id", ids)?</code> on a comments scope to load replies for up to 1000 posts. An empty ID vector returns no rows. See the <a href="https://github.com/MrPeker/blood-on-the-leaves/blob/main/examples/journal/read.in">journal feed</a>. It loads comments, labels and locations in batches for the displayed posts.</p>
       <h2>Related records</h2>
       <pre>leaves g scaffold Comment post:references body:text
 leaves db:migrate</pre>
@@ -2134,14 +2144,14 @@ X-Leaves-Envelope-To: tasks+1@inbox.example.invalid</pre>
       <p>Use <strong>Add a reading</strong> in Journal or <strong>Add an estimate</strong> in Board to record <a href="#decimals">exact decimals</a>. Add a second record to see the <a href="#calculations">summary</a>.</p>
       <p>Try <strong>Log an observation</strong> or <strong>Add milestone</strong> with a named <a href="#time-zones">time zone</a>. The JSON fields are <code>observed_at</code> and <code>due_at</code>.</p>
       <p>Use <strong>Log a visit</strong> on a post or <strong>Add expense</strong> on a project. See <a href="#formats">Dates and currency</a> for form and JSON examples.</p>
-      <p>Install the CLI from <a href="#start">Getting started</a>. Each example has its own database. <a href="#migrations">Prepare the database</a> before the first server start to load the sample records.</p>
+      <p>Install the CLI from <a href="#start">Getting started</a>. Run each example command from the extracted Leaves source directory. Each example has its own database. <a href="#migrations">Prepare the database</a> before the first server start to load the sample records.</p>
       <p>Set Turkish as the first browser language. Look for <strong>Yazı yaz</strong> on the journal page and <strong>Proje panosu</strong> on the board. See <a href="#localization">Languages and translations</a>.</p>
       <p>Follow a label or note back to its parent. The examples use <a href="#route-helpers">polymorphic routes</a> to select the link from the associated record.</p>
       <p>With the <a href="#development">development server</a> running, change a color in <code>app/assets/stylesheets/journal.css</code> or <code>app/assets/stylesheets/board.css</code>. Check the open page after the build.</p>
       <h2>Field journal</h2>
-      <p>Browse <a href="https://github.com/MrPeker/leaves-journal">the journal source</a>. The feed shows recent posts with their locations, labels and comments. Select <strong>Add label</strong> under a post or <strong>Labels</strong> below a comment.</p>
-      <pre>git clone https://github.com/MrPeker/leaves-journal.git
-cd leaves-journal
+      <p>Browse <a href="https://github.com/MrPeker/blood-on-the-leaves/tree/main/examples/journal">the journal templates</a>. The feed shows recent posts with their locations, labels and comments. Select <strong>Add label</strong> under a post or <strong>Labels</strong> below a comment.</p>
+      <pre>sh examples/build.sh journal ../journal
+cd ../journal
 leaves db:prepare
 leaves server -p 3100</pre>
       <p>Open <a href="http://127.0.0.1:3100/read">the journal</a>. Select the journal title to edit the masthead. Select a place to open its location. Select Write an entry. Use Add location once and Add comment for each comment. Save the post and its related records together. To comment on an existing post, select Comment on entry. The URL sets the post ID.</p>
@@ -2149,9 +2159,9 @@ leaves server -p 3100</pre>
       <p>Over HTTPS, sign in as an editor to use <strong>Quick reply</strong>. Enter text and select <strong>Post reply</strong>. The journal uses your sign-in name. A reply must fit in 2,000 UTF-8 bytes. A rejected reply stays in the form. When another editor replies, a notice appears above the entries. Your draft stays in place.</p>
       <h2>Project board</h2>
       <p>Over HTTPS, an editor can select <strong>Mark done</strong> on a task. Open the task detail page to select <strong>Reopen</strong>. A reader can follow the change in a second window.</p>
-      <p>Browse <a href="https://github.com/MrPeker/leaves-board">the board source</a>. Use a separate terminal for this example.</p>
-      <pre>git clone https://github.com/MrPeker/leaves-board.git
-cd leaves-board
+      <p>Browse <a href="https://github.com/MrPeker/blood-on-the-leaves/tree/main/examples/board">the board templates</a>. Use a separate terminal for this example.</p>
+      <pre>sh examples/build.sh board ../board
+cd ../board
 leaves db:prepare
 leaves server -p 3200</pre>
       <p>Open <a href="http://127.0.0.1:3200/board">the board</a>. Select New project. Add a brief and tasks, then save. Editors can select the project name to edit the project and its brief. Readers can select a project or task to view its details. Select <strong>View brief</strong> to open it separately. Try <code>/api/v1/projects/1/brief</code> for read-only access. Select Open recent task to view a task saved in the last hour. Select an existing task to change its status. The project URL identifies which tasks you can edit there. Try the read-only <a href="http://127.0.0.1:3200/api/v1/tasks">task list</a>. Use <strong>Add note</strong> for a project. Select <strong>Task notes</strong> for a task. The README shows how to close a project with a queued job.</p>
@@ -2357,7 +2367,7 @@ let _ = tx.publish("CommentsChannel", payload, saved.id)?</pre>
       <p>An open page can <a href="#reconnect">recover missed messages</a> on reconnect. If the connection falls behind the retained interval, the page requests current records. Save essential information in the application database.</p>
       <h2>Call a channel action</h2>
       <p>An action is a function that handles a message from a subscriber. Only an editor with a confirmed subscription can call one. The board and journal include working handlers. You can use their controls without installing a JavaScript package.</p>
-      <p>To add a record action to your own task application, register <code>TasksChannel</code> with <code>--record</code>. Define <code>pub fn set_done</code> in <code>app/channels/tasks_channel.blood</code>. Use the <code>app.tasks_channel</code> namespace. See the <a href="https://github.com/MrPeker/leaves-board/blob/main/app/channels/tasks_channel.blood">board handler</a> for the signature and input type.</p>
+      <p>To add a record action to your own task application, register <code>TasksChannel</code> with <code>--record</code>. Define <code>pub fn set_done</code> in <code>app/channels/tasks_channel.blood</code>. Use the <code>app.tasks_channel</code> namespace. See the <a href="https://github.com/MrPeker/blood-on-the-leaves/blob/main/examples/board/actions.in">board handler</a> for the signature and input type.</p>
       <pre>leaves g action TasksChannel set_done done --record
 leaves check</pre>
       <p>The generator adds the action to <code>config/actions.blood</code>. The request must contain exactly the listed fields. The handler receives the transaction and an <code>app.ChannelAction</code>. Decode <code>event.data</code> as JSON. Validate all values. Use <code>event.user</code> for the editor and <code>event.record_id</code> for the task. Check any additional permissions in the handler.</p>
@@ -2534,6 +2544,7 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <p>See <a href="https://github.com/MrPeker/blood-on-the-leaves/releases">GitHub Releases</a> for versioned source downloads, checksums and upgrade instructions.</p>
       <h2>0.65.0</h2>
       <p>Read <a href="#models">field errors</a> from a generated model, form or JSON response. Journal and Board report invalid durations and amounts together. A partial update checks only the fields it receives.</p>
       <p>Keep the 0.64 schema. Add <code>app/validation.blood</code> from a fresh project. Merge the models, controllers, views, nested forms, translations and editor script together. Move custom field checks into <code>validate_patch</code>. Rebuild assets and the app. Test invalid requests and corrected saves.</p>

@@ -31,6 +31,7 @@ paths = [
     "tests/integration.py",
     "tests/reload.py",
     "tests/rich_editor.spec.cjs",
+    "tests/site.spec.cjs",
     "tests/outgoing.py",
     "tests/asset_pipeline.py",
     "tests/savepoints.in",

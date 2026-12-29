@@ -1,6 +1,6 @@
 # Contribute to an example
 
-Use [the setup instructions](README.md) in a fresh checkout. Run `leaves test`. Start the app with sample data. Check your change in a browser and through the related JSON route. Restart the app and check the saved record.
+Follow the [example setup instructions](https://leaves.mrpeker.com/docs#examples). Open the generated application directory. Run `leaves test`. Start the app with sample data. Check your change in a browser and through the related JSON route. Restart the app and check the saved record.
 
 Run `leaves server` during development. Enter text in a form, then save a stylesheet change. Check that the style changes and the text stays in the field. Stop the server before you run generators or change the schema.
 
@@ -52,6 +52,6 @@ Run `make test-examples` in the framework checkout. For PostgreSQL read routing,
 
 ## Report a problem
 
-Open an issue in the affected repository. Give the reproduction steps and the expected and actual results. Use sample records. Send security reports directly to the maintainer.
+Open an [issue](https://github.com/MrPeker/blood-on-the-leaves/issues) and specify the example. Give the reproduction steps and the expected and actual results. Use sample records. Send security reports directly to the maintainer.
 
-Submit only changes you can share under [MITNC-1.1](LICENSE). Preserve third-party notices.
+Submit only changes you can share under [MITNC-1.1](https://github.com/MrPeker/blood-on-the-leaves/blob/main/LICENSE). Preserve third-party notices.

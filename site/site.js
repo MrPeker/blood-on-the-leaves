@@ -1,3 +1,38 @@
+// Use the cached GitHub badges without loading third-party scripts. Keep both
+// links functional when data is unavailable or a badge reports an error.
+async function githubBadge(kind) {
+  const url = 'https://img.shields.io/github/' + kind + '/MrPeker/blood-on-the-leaves.json';
+  try {
+    const response = await fetch(url, {
+      credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(5000)
+    });
+    if (!response.ok) return null;
+    const badge = await response.json();
+    return typeof badge.message === 'string' ? badge.message : null;
+  } catch {
+    return null;
+  }
+}
+
+githubBadge('stars').then(stars => {
+  if (!stars || !/^(?:\d{1,9}|\d{1,3}(?:,\d{3}){1,2}|\d{1,3}(?:\.\d{1,2})?[kmb])$/i.test(stars)) return;
+  const link = document.querySelector('header .github');
+  if (!link) return;
+  const count = link.querySelector('.star-count');
+  const value = /^\d[\d,]*$/.test(stars) ? Number(stars.replaceAll(',', '')) : null;
+  count.textContent = value === null ? stars : new Intl.NumberFormat('en', {notation:'compact'}).format(value);
+  count.hidden = false;
+  link.setAttribute('aria-label', 'Star Blood on the Leaves on GitHub, ' + stars + (value === 1 ? ' star' : ' stars'));
+});
+githubBadge('v/release').then(tag => {
+  if (!tag || !/^v\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(tag)) return;
+  const link = document.querySelector('header .release');
+  if (!link) return;
+  link.querySelector('span').textContent = tag;
+  link.setAttribute('aria-label', 'GitHub release ' + tag);
+  link.href = 'https://github.com/MrPeker/blood-on-the-leaves/releases/tag/' + tag;
+});
+
 function bindCopy(button, text) {
   const name = button.getAttribute("aria-label");
   button.addEventListener("click", async () => {

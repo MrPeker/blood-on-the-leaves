@@ -59,6 +59,8 @@ The PostgreSQL test requires a non-root account and PostgreSQL 15 server and cli
 
 Edit the template when a change applies to every new application. Generate a fresh application to check the result. The CLI leaves existing applications unchanged. Add a regression test that runs the affected path.
 
+To test the site with Playwright, run `make site`. In a second terminal, run `npx playwright test tests/site.spec.cjs --workers=1`. Check the displayed version and star count against GitHub.
+
 For a documentation change, check the links, guide search and code samples on a narrow and a wide screen. The site serves only static files. Keep archives in `dist/`. Run `make dist` and check the extracted files before a release.
 
 ## Submit a change

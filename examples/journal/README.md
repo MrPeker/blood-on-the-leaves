@@ -2,7 +2,14 @@
 
 An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.65 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
-Run these commands from this directory.
+If you have the Leaves source, generate the journal from the framework directory.
+
+```sh
+sh examples/build.sh journal ../journal
+cd ../journal
+```
+
+Run these commands from the generated application directory.
 
 ```sh
 leaves test
@@ -606,7 +613,7 @@ curl -X PATCH http://127.0.0.1:3000/posts/1/location \
 
 The journal enables `--update-only`. A request without a location ID updates the existing location or creates one. To remove it, select **Delete location** on the edit form and save. This keeps the post and its comments.
 
-An update keeps the location ID and its attachments. The journal rejects `_replace` with status 422. See the [board example](https://github.com/MrPeker/leaves-board#replace-a-brief) for a form that can replace a related record.
+An update keeps the location ID and its attachments. The journal rejects `_replace` with status 422. See the [board example](https://github.com/MrPeker/blood-on-the-leaves/tree/main/examples/board#replace-a-brief) for a form that can replace a related record.
 
 ## Comments for one post
 
@@ -776,7 +783,7 @@ Follow the [deployment guide](https://leaves.mrpeker.com/docs#deployment). Build
 
 ## Contribute
 
-See the [contribution guide](https://github.com/MrPeker/leaves-journal/blob/main/CONTRIBUTING.md) for the source templates and test commands. Report reproducible problems in [GitHub issues](https://github.com/MrPeker/leaves-journal/issues).
+See the [contribution guide](https://github.com/MrPeker/blood-on-the-leaves/blob/main/examples/CONTRIBUTING.md) for the source templates and test commands. Report reproducible problems in [GitHub issues](https://github.com/MrPeker/blood-on-the-leaves/issues).
 
 ## License
 

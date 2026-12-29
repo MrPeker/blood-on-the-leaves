@@ -10,9 +10,19 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid #e332
 header,header nav,.brand,.actions,footer,.button,.command{display:flex;align-items:center}
 header,footer{justify-content:space-between;padding:0 var(--pad)}
 header{border-bottom:var(--line);height:clamp(72px,5.2vw,92px);font-weight:600}
-header nav{gap:clamp(22px,3vw,58px);font-size:clamp(15px,1.16vw,20px);letter-spacing:-.025em}
+header nav{gap:clamp(16px,2.35vw,44px);font-size:clamp(15px,1.16vw,20px);letter-spacing:-.025em}
 .brand{font-size:clamp(26px,2.2vw,39px);font-weight:750;gap:10px;letter-spacing:-.035em}
 .brand img{width:1.36em;height:auto}
+.identity,.release,.github,.github>span{display:inline-flex;align-items:center}
+.identity{gap:clamp(10px,1vw,18px)}
+.release,.github>span{gap:.32em;font-variant-numeric:tabular-nums}
+.release{color:var(--red);font-size:clamp(13px,1vw,17px);min-height:36px}
+.release:hover{text-decoration:underline}
+header svg{width:1.1em;height:1.1em;stroke:currentColor;stroke-width:1.7;fill:none;stroke-linejoin:round}
+.github{gap:.72em;padding:0 .8em;border:1px solid #aaa;border-radius:6px;height:2.55em}
+.github>span{font-size:.92em;border-left:var(--line);padding-left:.68em}
+.github:hover{border-color:currentColor}
+.github:hover svg{fill:currentColor}
 .button{justify-content:center;gap:.45em;font-weight:600;background:var(--ink);color:white;border-radius:6px;padding:0 1.18em;height:2.55em;letter-spacing:-.025em;white-space:nowrap}
 .button span{font:1.23em/1 Arial}
 a:hover,.example a:hover,aside a:hover{color:var(--red)}
@@ -68,6 +78,8 @@ article table{border-collapse:collapse;width:100%;text-align:left;font-size:.94e
 th,td{padding:.65em .45em .65em 0;vertical-align:top;border-bottom:1px solid #ddd}
 th:first-child,td:first-child{width:32%}
 @media(max-width:950px){
+  header nav{gap:16px}
+  header .button{display:none}
   .hero p{max-width:47%;font-size:17px}
   .command{gap:1.1em;font-size:14px;height:44px}
   .actions{font-size:17px}
@@ -100,13 +112,25 @@ th:first-child,td:first-child{width:32%}
   .example h2{font-size:40px}
   .tabs{gap:0}
 }
+@media(max-width:500px){
+  header{column-gap:7px}
+  header nav{flex:none}
+  .release{min-height:22px}
+  .release svg{display:none}
+  .github{padding:0 .6em;gap:.55em}
+  .github>span{padding-left:.5em}
+  .identity{gap:0 7px;flex-wrap:wrap;justify-content:center}
+}
 @media(max-width:385px){
   footer{font-size:13px;column-gap:8px}
   :root{--pad:16px}
   .actions{gap:8px}
   .command{font-size:12px;gap:.8em}
   .actions .button{font-size:14px}
-  header .button{padding:0 .7em}
+  header nav{gap:10px}
+  .release{font-size:12px}
+  .github{padding:0 .45em;gap:.38em}
+  .github>span{padding-left:.4em}
 }
 [hidden]{display:none!important}
 @media(max-width:355px){
