@@ -172,7 +172,7 @@ priv const MODEL_WRITES: str = r###"priv fn save(@tx_paramid: i64, input: Input)
             "UPDATE \"@name\" SET @assignments WHERE id = ? RETURNING id, @columns", params,
         )?
     }
-@saved    on_change(if id == 0 { .AfterCreate } else { .AfterUpdate }, saved)?
+@rich_sync@saved    on_change(if id == 0 { .AfterCreate } else { .AfterUpdate }, saved)?
     on_change(.AfterSave, saved)?
     saved
 }
@@ -184,7 +184,7 @@ priv fn change(@tx_paramid: i64, input: Patch) -> Record needs { sql.Db } fails 
     on_change(.BeforeSave, draft)?
     on_change(.BeforeUpdate, draft)?
     let saved = sql.patch_one<Record, Patch, i64>(id, @patch_data)?
-@changed    on_change(.AfterUpdate, saved)?
+@rich_sync@changed    on_change(.AfterUpdate, saved)?
     on_change(.AfterSave, saved)?
     saved
 }
@@ -361,6 +361,7 @@ priv struct Features {
     bulk: bool = false,
     inserts: bool = false,
     rich_editor: bool = false,
+    rich_files: bool = false,
     versioned: bool = false,
 }
 
@@ -398,6 +399,7 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
     let columns: Vec<str> = []
     let terms: Vec<str> = []
     let rich: Vec<str> = []
+    let sync = ""
     let schema: Vec<str> = []
     let pg_schema: Vec<str> = []
     let copy_join = features.join
@@ -566,7 +568,12 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
             check_patch.push("    if input.$member is .Set(value) && value.trim().is_empty() { return false }\n")
         }
         if !field.optional { check_patch.push("    if input.$member is .Clear { return false }\n") }
-        if field.widget == "rich_text" { rich.push(literal(key)) }
+        if field.widget == "rich_text" {
+            rich.push(literal(key))
+            if features.rich_files {
+                sync.push("    app.sync_rich_files(\"$name\", saved.id, \"$key\", saved.$member)?\n")
+            }
+        }
         keys.push(literal(key))
         let pg_type = match kind {
             "i64" => "BIGINT",
@@ -605,7 +612,7 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
         params.push("?")
         let choice = field.optional && kind == "str"
         let reader = if decimal { "decimal" } else if date || datetime { field.widget.clone() } else if money { "money" } else if choice { "optional_choice" } else if field.optional { "optional_reference" } else { kind.clone() }
-        let widget = if choice { "optional_${field.widget}" } else if field.optional { "optional_reference" } else { field.widget.clone() }
+        let widget = if field.widget == "rich_text" && features.rich_files { "rich_text:$name" } else if choice { "optional_${field.widget}" } else if field.optional { "optional_reference" } else { field.widget.clone() }
         let propagate = if choice { "" } else { "?" }
         let extra = if datetime { ", zone" } else if decimal { ", \"${field.widget}\"" } else { "" }
         let normalize = if field.widget == "rich_text" { r#".replace("\r\n", "\n").replace("\r", "\n")"# } else { "" }
@@ -674,7 +681,7 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
         .replace("@owner_shortcut", owner_shortcut)
         .replace("@load_matching", GROUP_SEARCH)
         .replace("@insert_model", if callbacks && features.inserts && !fields.is_empty() { insert_methods(fields, features.join, versioned) } else { "" })
-        .replace("@bulk_model", if callbacks && features.bulk { bulk_methods(fields, versioned) } else { "" })
+        .replace("@bulk_model", if callbacks && features.bulk { bulk_methods(fields, versioned, sync) } else { "" })
         .replace("@batch_model", if batches { BATCH_MODEL } else { "" })
         .replace("@projection_methods", if projections { SCOPE_READS } else { "" })
         .replace("@group_model", if features.grouping { GROUP_MODEL.replace("@group_fields", std.text.join(group_fields, ", ")) } else { "" })
@@ -687,6 +694,9 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
         .replace("@writes", writes)
         .replace("@visibility", if callbacks { "pub" } else { "priv" })
         .replace("@outcomes", if callbacks { "\n    AfterCommit { operation: app.Operation }, AfterRollback { operation: app.Operation }," } else { "" })
+        .replace("@rich_sync", sync)
+        .replace("@insert_end", if sync.is_empty() { " " } else { "\n            " })
+        .replace("@insert_sync", if sync.is_empty() { " " } else { "\n${sync.replace("saved.", "row.").replace("    app.", "                app.")}                " })
         .replace("@saved", if callbacks { "    tx.remember(\"$name:$${saved.id}\", if id == 0 { .Create } else { .Update }, .Row_$name { row: saved$snapshot_copy })\n" } else { "" })
         .replace("@changed", if callbacks { "    tx.remember(\"$name:$${saved.id}\", .Update, .Row_$name { row: saved$snapshot_copy })\n" } else { "" })
         .replace("@deleted", if callbacks { "    tx.remember(\"$name:$${row.id}\", .Destroy, .Row_$name { row: row$snapshot_copy })\n" } else { "" })

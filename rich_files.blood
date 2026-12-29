@@ -1,0 +1,125 @@
+namespace leaves
+
+priv const RICH_FILES: str = r###"namespace app
+
+priv const EMBED_BASE: u32 = 1500000
+
+priv fn rich_tables() -> Vec<str> {
+    let tables: Vec<str> = []
+    for change in history() {
+        if !change.rich_table.is_empty() && !tables.contains(change.rich_table) { tables.push(change.rich_table.clone()) }
+    }
+    move tables
+}
+
+priv fn expire_rich_files(table: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql.exec("DELETE FROM $table WHERE record_id IS NULL AND expires <= ${epoch()}", [])?
+}
+
+priv fn prepare_rich_files() needs { sql.Db } fails { sql.Error } {
+    let storage = if postgres() { "BYTEA" } else { "BLOB" }
+    for name in rich_tables() {
+        let table = "leaves_rich_$name"
+        let _ = sql.exec("CREATE TABLE IF NOT EXISTS $table (token TEXT PRIMARY KEY, filename TEXT NOT NULL, media TEXT NOT NULL, data $storage NOT NULL, expires BIGINT NOT NULL, record_id BIGINT REFERENCES \"$name\"(id) ON DELETE CASCADE, field TEXT NOT NULL DEFAULT '')", [])?
+        let _ = sql.exec("CREATE INDEX IF NOT EXISTS lr_${name}_owner ON $table (record_id, field)", [])?
+        expire_rich_files(table)?
+    }
+}
+
+priv fn embed_type(url: str) -> str {
+    if !url.starts_with("/_leaves/embeds/") { return "" }
+    let parts = url.split("/")
+    if parts.len() != 5 || parts[3].is_empty() || parts[4].len() != 65 { return "" }
+    for c in parts[3].chars() {
+        if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_') { return "" }
+    }
+    let token = parts[4]
+    if !token.starts_with("i") && !token.starts_with("f") { return "" }
+    for c in token[1..65].chars() {
+        if !(c >= 'a' && c <= 'f' || c >= '0' && c <= '9') { return "" }
+    }
+    if token.starts_with("i") { "image" } else { "file" }
+}
+
+// A token belongs to one record and field. Claim it inside the same
+// transaction as the record, including nested and optimistic writes.
+pub fn sync_rich_files(name: str, id: i64, field: str, value: str) needs { sql.Db } fails { sql.Error } {
+    if !rich_tables().contains(name) { fail .Usage }
+    let refs: Vec<str> = []
+    if value.contains("/_leaves/embeds/") { let _ = rich_content(value, false, mut refs) }
+    if refs.len() > 32 { fail .Constraint }
+    let table = "leaves_rich_$name"
+    let args: Vec<sql.Val> = [sql.int(id), sql.text(field)]
+    let slots: Vec<str> = []
+    for url in refs {
+        if !url.starts_with("/_leaves/embeds/$name/") { fail .Constraint }
+        let token = url.split("/")[4].clone()
+        let claimed = sql.exec("UPDATE $table SET record_id=?, field=? WHERE token=? AND ((record_id IS NULL AND expires > ${epoch()}) OR (record_id=? AND field=?))",
+            [sql.int(id), sql.text(field), sql.text(token), sql.int(id), sql.text(field)])?
+        if claimed != 1 { fail .Constraint }
+        slots.push("?")
+        args.push(sql.text(token))
+    }
+    let keep = if slots.is_empty() { "" } else { " AND token NOT IN (${std.text.join(slots, ", ")})" }
+    let _ = sql.exec("DELETE FROM $table WHERE record_id=? AND field=?$keep", args)?
+}
+
+// Only a recognized raster format with a matching signature can display inline.
+priv fn rich_media(filename: str, data: [u8]) -> str {
+    let name = std.text.ascii_lower_str(filename)
+    if name.ends_with(".txt") || name.ends_with(".csv") || name.ends_with(".json")
+        || name.ends_with(".pdf") || name.ends_with(".bin") || name.ends_with(".zip") {
+        return "application/octet-stream"
+    }
+    if data.len < 12 { return "" }
+    let header = std.enc.hex_str(data[0..12])
+    let kind = mail_media(name)
+    if kind == "image/png" && header.starts_with("89504e470d0a1a0a") { return kind }
+    if kind == "image/jpeg" && header.starts_with("ffd8ff") { return kind }
+    if kind == "image/gif" && (header.starts_with("474946383761") || header.starts_with("474946383961")) { return kind }
+    if kind == "image/webp" && header.starts_with("52494646") && header.ends_with("57454250") { return kind }
+    ""
+}
+
+@derive(std.Json)
+priv struct RichUpload { url: str, filename: str }
+
+@derive(sql.Row)
+priv struct RichDownload { filename: str, media: str, data: Vec<u8> }
+
+priv fn rich_file(req: http.Request, gateway: bool) -> http.Response needs { sql.Db, std.sys.Random } fails { sql.Error, http.Answered } {
+    let path = paths()[(req.route_id - EMBED_BASE) / 2].clone()
+    let name = path[1..path.len()]
+    let table = "leaves_rich_$name"
+    if req.method() == .Post {
+        if req.header("Origin") is .Some(origin) && origin != "http://${req.header("Host") ?? ""}" { fail reject(403) }
+        if media(req) != "application/octet-stream" { fail reject(415) }
+        let data = req.body_bytes()
+        if data.len == 0 { fail reject(422) }
+        if data.len > 524288 { fail reject(413) }
+        let pairs = query(req)?
+        let filename = http.Form.get_cloned(pairs, "name") ?? fail reject(422)
+        if pairs.len() != 1 || !mail_filename(filename) { fail reject(422) }
+        let kind = rich_media(filename, data)
+        if kind.is_empty() { fail reject(415) }
+        let prefix = if kind.starts_with("image/") { "i" } else { "f" }
+        let bytes = std.sys.Random.bytes(32) ?? fail reject(500)
+        let token = "$prefix${std.enc.hex_str(bytes)}"
+        expire_rich_files(table)?
+        let _ = sql.exec("INSERT INTO $table (token, filename, media, data, expires) VALUES (?, ?, ?, ?, ${epoch()} + 86400)",
+            [sql.text(token), sql.text(filename), sql.text(kind), sql.bytes(data)])?
+        let url = "/_leaves/embeds/$name/$token"
+        return http.Response.json(201, RichUpload { url, filename }).with_header("Cache-Control", "private, no-store")
+    }
+    let token = req.param(0) ?? fail sql.Error.NotFound
+    let editor = !gateway || req.header("X-Leaves-Role") == .Some("editor")
+    let draft = if editor { " OR expires > ${epoch()}" } else { "" }
+    let file = sql.query_one<RichDownload>("SELECT filename, media, data FROM $table WHERE token=? AND (record_id IS NOT NULL$draft)", [sql.text(token)])?
+    let disposition = if file.media.starts_with("image/") { "inline" } else { "attachment" }
+    http.Response.bytes(200, move file.data).with_content_type(file.media)
+        .with_header("Content-Disposition", "$disposition; filename=\"${file.filename}\"")
+        .with_header("X-Content-Type-Options", "nosniff")
+        .with_header("Content-Security-Policy", "default-src 'none'; sandbox")
+        .with_header("Cache-Control", "private, no-store")
+}
+"###

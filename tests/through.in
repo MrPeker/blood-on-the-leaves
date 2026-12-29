@@ -248,3 +248,31 @@ test "rich links escape labels and attributes and preserve only text in plain ou
         assert !rich_text("[link]($address)").contains("<a ")
     }
 }
+
+test "rich file claims roll back with a failed bulk write and expire independently" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
+        let _ = migrate()?
+        let token = "f0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        let file = "![Map](/_leaves/embeds/posts/$token)"
+        assert rich_text_plain(file) == "Map"
+        assert !rich_text("`$file`").contains("<a ")
+        let _ = sql.exec("INSERT INTO leaves_rich_posts(token, filename, media, data, expires) VALUES (?, 'map.txt', 'application/octet-stream', x'41', unixepoch()+86400)", [sql.text(token)])?
+        let input = resource_posts.Input { title: "First", body: file.clone() }
+        assert (try resource_posts.insert_all_strict([input.clone(), input.clone()])).is_err()
+        assert resource_posts.count()? == 0
+        let created = resource_posts.insert_all_strict([input.clone()])?
+        let id = created[0].id
+        let _ = resource_posts.create(.{ title: "Second", body: "Unchanged" })?
+        let all_rows = resource_posts.scope()
+        assert (try all_rows.update_all(.{ body: .Set(file.clone()) })).is_err()
+        assert resource_posts.find(id+1)?.body == "Unchanged"
+        assert sql.scalar<i64>("SELECT record_id FROM leaves_rich_posts", [])? == id
+        assert all_rows.update_all(.{ body: .Set("Plain") })? == 2
+        assert sql.scalar<i64>("SELECT COUNT(*) FROM leaves_rich_posts", [])? == 0
+        let _ = sql.exec("INSERT INTO leaves_rich_posts(token, filename, media, data, expires) VALUES (?, 'map.txt', 'application/octet-stream', x'41', unixepoch()-1)", [sql.text(token)])?
+        assert (try resource_posts.patch(id, .{ body: .Set(file) })).is_err()
+        assert resource_posts.find(id)?.body == "Plain"
+        let _ = migrate()?
+        assert sql.scalar<i64>("SELECT COUNT(*) FROM leaves_rich_posts", [])? == 0
+    }
+}

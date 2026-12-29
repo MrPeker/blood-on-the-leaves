@@ -86,7 +86,7 @@ priv fn rich_marker(text: str, marker: str, start: u64, links: bool) -> Option<u
     .None
 }
 
-priv fn rich_inline(text: str, level: u64, markup: bool, links: bool = true) -> str {
+priv fn rich_inline(text: str, level: u64, markup: bool, mut refs: Vec<str>, links: bool = true) -> str {
     if text.is_empty() { return "" }
     if level == 4 && links {
         let out = ""
@@ -97,13 +97,23 @@ priv fn rich_inline(text: str, level: u64, markup: bool, links: bool = true) -> 
             scan = left + 1
             if rich_link(text, left) is .Some(pair) {
                 let (label, end) = pair
-                out.push(rich_literal(text[start..left], markup))
-                if markup {
-                    let url = html.escape_attr(text[label+2..end].clone())
-                    out.push("<a href='$url' rel='nofollow noopener noreferrer'>")
+                let url = text[label+2..end].clone()
+                let kind = if left > start && text.byte(left-1) == 33 { embed_type(url) } else { "" }
+                if kind.is_empty() {
+                    out.push(rich_literal(text[start..left], markup))
+                    if markup { out.push("<a href='${html.escape_attr(url)}' rel='nofollow noopener noreferrer'>") }
+                    out.push(rich_inline(text[left+1..label], 0, markup, mut refs, false))
+                    if markup { out.push("</a>") }
+                } else {
+                    refs.push(url.clone())
+                    out.push(rich_literal(text[start..left-1], markup))
+                    let caption = rich_literal(text[left+1..label], false)
+                    if markup {
+                        out.push("<a class='rich-file' href='$url' download>")
+                        if kind == "image" { out.push("<img loading='lazy' src='$url' alt='${html.escape_attr(caption)}'>") }
+                        out.push("<span>${html.escape_text(caption)}</span></a>")
+                    } else { out.push(caption) }
                 }
-                out.push(rich_inline(text[left+1..label], 0, markup, false))
-                if markup { out.push("</a>") }
                 start = end + 1
                 scan = start
             }
@@ -124,18 +134,18 @@ priv fn rich_inline(text: str, level: u64, markup: bool, links: bool = true) -> 
         let left = rich_marker(text, marker, start, links) ?? break
         let inner = left + marker.len()
         let right = rich_marker(text, marker, inner, links && level != 0) ?? break
-        out.push(rich_inline(text[start..left], level + 1, markup, links))
+        out.push(rich_inline(text[start..left], level + 1, markup, mut refs, links))
         if markup { out.push("<$tag>") }
         if level == 0 { out.push(rich_literal(text[inner..right], markup)) }
-        else { out.push(rich_inline(text[inner..right], level + 1, markup, links)) }
+        else { out.push(rich_inline(text[inner..right], level + 1, markup, mut refs, links)) }
         if markup { out.push("</$tag>") }
         start = right + marker.len()
     }
-    out.push(rich_inline(text[start..text.len()], level + 1, markup, links))
+    out.push(rich_inline(text[start..text.len()], level + 1, markup, mut refs, links))
     move out
 }
 
-priv fn rich_content(text: str, markup: bool) -> str {
+priv fn rich_content(text: str, markup: bool, mut refs: Vec<str>) -> str {
     let out = ""
     let list = false
     let previous_text = false
@@ -152,7 +162,7 @@ priv fn rich_content(text: str, markup: bool) -> str {
                 if previous_text { out.push("<br>") }
             } else { out.push("<$tag>") }
         } else if previous_text { out.push("\n") }
-        out.push(rich_inline(line[prefix..line.len()], 0, markup))
+        out.push(rich_inline(line[prefix..line.len()], 0, markup, mut refs))
         if markup && !tag.is_empty() { out.push("</$tag>") }
         previous_text = !markup || tag.is_empty()
     }
@@ -161,11 +171,13 @@ priv fn rich_content(text: str, markup: bool) -> str {
 }
 
 pub fn rich_text(text: str) -> str {
-    rich_content(text, true)
+    let refs: Vec<str> = []
+    rich_content(text, true, mut refs)
 }
 
 // Escape the result for the destination when using plain text in a view.
 pub fn rich_text_plain(text: str) -> str {
-    rich_content(text, false)
+    let refs: Vec<str> = []
+    rich_content(text, false, mut refs)
 }
 "###

@@ -130,6 +130,13 @@ def file_request(
         response = client.getresponse()
         raw = response.read()
         assert response.status == expected, (method, response.status, raw[:100])
+        if method == "GET" and expected == 200 and path.startswith("/_leaves/embeds/"):
+            assert response.getheader("X-Content-Type-Options") == "nosniff"
+            assert response.getheader("Cache-Control") == "private, no-store"
+            assert (
+                response.getheader("Content-Security-Policy")
+                == "default-src 'none'; sandbox"
+            )
         return raw, response.getheader("ETag")
     finally:
         client.close()
@@ -1892,7 +1899,7 @@ def check_nested_paths(app, port):
 def check_join_models(app):
     subprocess.run([CLI, "new", app], check=True)
     for model in (
-        ["Post", "title:string", "body:text"],
+        ["Post", "title:string", "body:rich_text"],
         ["Topic", "name:string"],
         ["Tagging", "post:references", "topic:references", "--join"],
         [
@@ -1933,7 +1940,13 @@ def check_join_models(app):
             "count:decimal:5:0",
         ],
         ["scaffold", "Project", "name:string", "--lock"],
-        ["scaffold", "Brief", "project:references:unique", "summary:string", "--lock"],
+        [
+            "scaffold",
+            "Brief",
+            "project:references:unique",
+            "summary:rich_text",
+            "--lock",
+        ],
         ["routes", "Project", "Brief", "--singular"],
         ["nested", "Project", "Brief", "--replace=explicit", "--allow-destroy"],
         ["scaffold", "Mark", "title:string", "subject:polymorphic:Project,Brief"],

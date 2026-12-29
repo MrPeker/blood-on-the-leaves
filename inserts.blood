@@ -114,7 +114,7 @@ priv fn insert_rows(mut tx: app.Transaction, rows: [Input], conflict: app.Confli
                 cursor += 1
             }
             let statement = "INSERT INTO \"@name\" (@insert_columns) VALUES ${std.text.join(marks, ", ")}${plan.clause} RETURNING id, @columns"
-            for row in sql.returning_all<Record>(statement, params)? { results.push(row.clone()) }
+            for row in sql.returning_all<Record>(statement, params)? {@insert_syncresults.push(row.clone())@insert_end}
         }
     }
     move results

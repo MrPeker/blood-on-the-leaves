@@ -7,6 +7,12 @@ test "rich text validation uses the renderer only when the application has it" {
     let current = render("entries", fields, Features { rich_editor: true })
     assert current.model.contains("app.rich_text_plain(input.r#body)")
     assert current.model.contains("app.rich_text_plain(value)")
+    assert !current.model.contains("sync_rich_files")
+    let enabled = render("entries", fields, Features { rich_editor: true, rich_files: true, callbacks: true, bulk: true, inserts: true })
+    assert enabled.model.contains("app.sync_rich_files(")
+    assert enabled.model.contains("q.apply_update(input)?")
+    assert enabled.model.contains("row.r#body)?")
+    assert enabled.view.contains("rich_text:entries")
 }
 
 test "resource and field names stay inside their SQL and Blood identifiers" {

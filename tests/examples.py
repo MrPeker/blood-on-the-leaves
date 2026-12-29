@@ -17,7 +17,15 @@ from http.client import HTTPConnection
 from pathlib import Path
 from urllib.parse import urlencode
 
-from integration import CLI, ENV, channel_revisions, record_revision, request, server
+from integration import (
+    CLI,
+    ENV,
+    channel_revisions,
+    file_request,
+    record_revision,
+    request,
+    server,
+)
 from outgoing import verify_receipt
 
 
@@ -970,6 +978,93 @@ def check_rich_text(app, options):
         assert request(port, "PATCH", detail, 200, {field: saved[field]}) == saved
     print(
         f"{app.name} links, formatting, literal HTML, empty marks, nested validation and restart passed"
+    )
+
+
+def check_rich_files(app, options):
+    journal = app.name == "journal"
+    table, detail, field, feed = (
+        ("posts", "/posts/1", "body", "/read")
+        if journal
+        else ("briefs", "/projects/1/brief", "summary", "/board")
+    )
+    endpoint = f"/_leaves/embeds/{table}?name="
+    content = bytes(range(256)) * 2048
+    image = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    )
+    with server(app, **options) as port:
+        saved = request(port, "GET", detail, 200)
+        for name, status, body in (
+            ("empty.txt", 422, b""),
+            ("big.bin", 413, content + b"!"),
+            ("bad.png", 415, b"<html>not an image</html>"),
+            ("unsafe.svg", 415, b"<svg/>"),
+            ("..%2Fevil.txt", 422, image),
+            ("a.txt&name=b.txt", 422, image),
+        ):
+            file_request(port, "POST", status, body, path=endpoint + name)
+        file_request(
+            port,
+            "POST",
+            403,
+            content[:2],
+            path=endpoint + "n.txt",
+            Origin="https://elsewhere.invalid",
+        )
+        file_request(
+            port,
+            "POST",
+            415,
+            image,
+            path=endpoint + "map.png",
+            **{"Content-Type": "image/png"},
+        )
+
+        def stage(name, data):
+            raw, _ = file_request(port, "POST", 201, data, path=endpoint + name)
+            result = json.loads(raw)
+            assert result["filename"] == name
+            return result["url"]
+
+        photo = stage("map.png", image)
+        target = stage("book.bin", content)
+        assert file_request(port, "GET", 200, path=photo)[0] == image
+        draft = f"**Index** ![Plan & map]({photo})\n![Book]({target})"
+        missing = f"/_leaves/embeds/{table}/f" + "0" * 64
+        bad = draft + f" ![Lost]({missing})"
+        request(port, "PATCH", detail, 409, {field: bad})
+        assert request(port, "GET", detail, 200) == saved
+        assert file_request(port, "GET", 200, path=target)[0] == content
+        request(port, "PATCH", detail, 409, {field: f"![Book]({target})" * 33})
+        assert request(port, "GET", detail, 200) == saved
+        if journal:
+            result = request(port, "PATCH", detail, 200, {field: draft})
+            assert result[field] == draft
+        else:
+            request(
+                port,
+                "PATCH",
+                "/projects/1",
+                200,
+                {"brief_attributes": {"id": saved["id"], field: draft}},
+            )
+        assert request(port, "GET", detail, 200) == {**saved, field: draft}
+    with server(app, **options) as port:
+        for url in (feed, detail):
+            markup = page(port, url)
+            assert f"<a class='rich-file' href='{photo}' download>" in markup
+            assert f"src='{photo}' alt='Plan &amp; map'" in markup
+            assert f"href='{target}' download><span>Book</span>" in markup
+        assert file_request(port, "GET", 200, path=target)[0] == content
+        request(port, "PATCH", detail, 409, {field: f"![Missing]({missing})"})
+        assert request(port, "GET", detail, 200)[field] == draft
+        assert file_request(port, "GET", 200, path=photo)[0] == image
+        assert request(port, "PATCH", detail, 200, {field: saved[field]}) == saved
+        file_request(port, "GET", 404, path=target)
+        file_request(port, "GET", 404, path=photo)
+    print(
+        f"{app.name} embedded image, file limits, retries, rollback, restart and cleanup passed"
     )
 
 
@@ -3512,6 +3607,8 @@ def verify(base, databases=None):
     options = databases["board"] if databases else {}
     check_rich_text(base / "journal", journal_options)
     check_rich_text(base / "board", options)
+    check_rich_files(base / "journal", journal_options)
+    check_rich_files(base / "board", options)
     check_link_import(base / "journal", journal_options)
     check_link_import(base / "board", options)
     check_assignment(base / "journal", journal_options)

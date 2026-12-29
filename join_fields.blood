@@ -27,12 +27,13 @@ priv fn extend_join(fileset: Vec<JoinUpdate>, pending: Vec<(str, str)>, config: 
     install(pending, config)?
 }
 
-priv fn join_migration(key: str, version: u64, table: str, field: Field, verify: bool) -> str {
+priv fn join_migration(key: str, version: u64, table: str, field: Field, verify: bool, rich_files: bool) -> str {
     let pg_type = match field.kind { "bool" => "BOOLEAN", "i64" => "BIGINT", _ => "TEXT" }
     let add = "ALTER TABLE \"$table\" ADD COLUMN \"${field.key}\""
     let up = "$add ${field.storage} NOT NULL DEFAULT ${join_sql_default(field, false)}"
     let pg_up = "$add $pg_type NOT NULL DEFAULT ${join_sql_default(field, true)}"
     let down = "ALTER TABLE \"$table\" DROP COLUMN \"${field.key}\""
     let check = if verify { "        join_columns: [(\"$table\", \"${field.key}\")],\n" } else { "" }
+    if rich_files && field.widget == "rich_text" { check.push("        rich_table: \"$table\",\n") }
     "namespace app\n\npriv fn $key() -> Change {\n    Change {\n        version: $version,\n        name: \"add_${field.key}_to_$table\",\n        link_table: \"$table\",\n${check}        up: ${literal(up)},\n        pg_up: ${literal(pg_up)},\n        down: ${literal(down)},\n        pg_down: ${literal(down)},\n    }\n}\n"
 }

@@ -276,6 +276,89 @@ test('links in a nested record survive parent submission and source changes', as
   });
 });
 
+test('insert an image and a file, retry a failed save and detach with undo', async ({page}) => {
+  await run(page, async base => {
+    await page.goto(base + '/posts/new');
+    const box = page.locator('.rich-input').first();
+    const field = page.locator('textarea[name=body]');
+    const title = page.locator('[name=title]');
+    const save = () => page.getByRole('button',{name:'Save',exact:true}).click();
+    const file = {name:'guide.txt', mimeType:'text/plain', buffer:Buffer.from('Draft instructions')};
+    const image = {name:'pond.png', mimeType:'image/png', buffer:Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')};
+    const choose = async files => {
+      const chooser = page.waitForEvent('filechooser');
+      await page.getByRole('button',{name:'Attach files'}).first().click();
+      await (await chooser).setFiles(files);
+    };
+    await box.click();
+    await page.keyboard.insertText('Report ');
+    await choose([{...file,buffer:Buffer.alloc(524289)}]);
+    await expect(page.getByRole('alert')).toContainText('512 KiB');
+    await expect(field).toHaveValue('Report ');
+    await choose([image,file]);
+    await expect(box.locator('.rich-attachment')).toHaveCount(2);
+    await expect(box.getByRole('img',{name:'pond.png'})).toBeVisible();
+    await expect.poll(() => box.locator('img').evaluate(el => el.naturalWidth)).toBe(1);
+    await page.keyboard.insertText(' End');
+    const source = await field.inputValue();
+    expect(source).toMatch(/^Report !\[pond\.png\]\(\/_leaves\/embeds\/posts\/i[a-f0-9]{64}\)!\[guide\.txt\]\(\/_leaves\/embeds\/posts\/f[a-f0-9]{64}\) End$/);
+    await title.fill('   ');
+    await save();
+    await expect(page.getByRole('alert').first()).toBeVisible();
+    await expect(field).toHaveValue(source);
+    await expect(box.locator('.rich-attachment')).toHaveCount(2);
+    await title.fill('Lake');
+    await save();
+    await expect(page).toHaveURL(base + '/posts/1');
+    await expect(page.locator('dd .rich-file span')).toHaveText(['pond.png','guide.txt']);
+    await expect(page.locator('dd img')).toHaveAttribute('alt','pond.png');
+    const target = await page.locator('dd a.rich-file').last().getAttribute('href');
+    const download = page.waitForEvent('download');
+    await page.locator('dd a.rich-file').last().click();
+    const result = await download;
+    expect(result.suggestedFilename()).toBe(file.name);
+    expect(fs.readFileSync(await result.path())).toEqual(file.buffer);
+    await page.goto(base + '/posts/1/edit');
+    await page.getByRole('button',{name:'Source'}).first().click();
+    await expect(field).toHaveValue(source);
+    await page.getByRole('button',{name:'Source'}).first().click();
+    await box.getByRole('button',{name:'Remove file guide.txt'}).click();
+    await expect(box.locator('.rich-attachment')).toHaveCount(1);
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(field).toHaveValue(source);
+    await page.keyboard.press('ControlOrMeta+Shift+z');
+    expect((await page.request.get(base+target)).status()).toBe(200);
+    await save();
+    await expect(page.locator('dd .rich-file')).toHaveCount(1);
+    expect((await page.request.get(base+target)).status()).toBe(404);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  });
+});
+
+test('nested rich files survive source mode and submit with their own record', async ({page}) => {
+  await run(page, async base => {
+    await page.goto(base + '/posts/new');
+    await page.locator('[name=title]').fill('Field trip');
+    await page.locator('.rich-input').first().fill('Rain');
+    await page.locator('[data-add]').click();
+    const child = page.locator('fieldset');
+    await child.locator('input[type=file]').setInputFiles({name:'log.txt',mimeType:'text/plain',buffer:Buffer.from('dawn')});
+    await expect(child.locator('.rich-attachment')).toHaveCount(1);
+    await child.getByRole('button',{name:'Source'}).click();
+    const value = await child.locator('textarea').inputValue();
+    expect(value).toMatch(/^!\[log\.txt\]\(\/_leaves\/embeds\/comments\/f[a-f0-9]{64}\)$/);
+    await child.getByRole('button',{name:'Source'}).click();
+    await page.getByRole('button',{name:'Save',exact:true}).click();
+    await expect(page).toHaveURL(base + '/posts/1');
+    await page.goto(base + '/posts/1/comments/1');
+    await expect(page.locator('dd a.rich-file')).toHaveText('log.txt');
+    await page.goto(base + '/posts/1/comments/1/edit');
+    await expect(page.locator('.rich-attachment')).toHaveCount(1);
+    await expect(page.locator('textarea')).toHaveValue(value);
+  });
+});
+
 test.describe('Turkish controls', () => {
   test.use({locale: 'tr-TR'});
   test('select and format text', async ({page}) => {

@@ -199,6 +199,8 @@ func newGateway(host, key string, target *url.URL, auth *accounts) *gateway {
 		ModifyResponse: func(res *http.Response) error {
 			captureRoute(res)
 			res.Header.Del("Set-Cookie")
+			// ServeHTTP already sets nosniff on every gateway response.
+			res.Header.Del("X-Content-Type-Options")
 			res.Header.Set("Cache-Control", proxyCache(res))
 			if res.StatusCode == 303 && res.Request.Method == "POST" {
 				s := res.Request.Context().Value(identity{}).(*session)

@@ -26,10 +26,10 @@ priv fn write_scope(mut q: Scope, change: str, values: [sql.Val]) -> i64 needs {
     let params: Vec<sql.Val> = []
     for value in values { params.push(value.clone()) }
     for value in q.params { params.push(value.clone()) }
-    sql.exec("$change $predicate", params)?
+@bulk_sync    sql.exec("$change $predicate", params)?
 }
 
-pub fn Scope.update_all(q: Scope, input: Patch) -> i64 needs { sql.Db } fails { sql.Error } {
+@bulk_entryfn Scope.@bulk_update(q: Scope, input: Patch) -> i64 needs { sql.Db } fails { sql.Error } {
     let sets: Vec<str> = []
     let values: Vec<sql.Val> = []
 @bulk_fields    if sets.is_empty() { fail .Usage }
@@ -40,7 +40,7 @@ pub fn Scope.update_all(q: Scope, input: Patch) -> i64 needs { sql.Db } fails { 
 
 pub fn Scope.update_all_in(q: Scope, mut tx: app.Transaction, input: Patch) -> i64 needs { sql.Db } fails { sql.Error } {
     errdefer { tx.cancel() }
-    provide { sql.InTx(tx.id()) } { q.update_all(input)? }
+    provide { sql.InTx(tx.id()) } { q.@bulk_update(input)? }
 }
 
 pub fn Scope.delete_all(q: Scope) -> i64 needs { sql.Db } fails { sql.Error } {
@@ -70,7 +70,7 @@ pub fn Scope.destroy_all_in(q: Scope, mut tx: app.Transaction) -> Vec<Record> ne
 
 "###
 
-priv fn bulk_methods(fields: Vec<Field>, versioned: bool) -> str {
+priv fn bulk_methods(fields: Vec<Field>, versioned: bool, sync: str = "") -> str {
     let bindings = ""
     for field in fields {
         let key = field.key
@@ -83,7 +83,16 @@ priv fn bulk_methods(fields: Vec<Field>, versioned: bool) -> str {
         }
         bindings.push("        sets.push(\"\\\"$key\\\" = ?\")\n        values.push(value)\n    }\n")
     }
+    let entry = if sync.is_empty() { "pub " } else {
+        "pub fn Scope.update_all(q: Scope, input: Patch) -> i64 needs { sql.Db } fails { sql.Error } {\n    app.transaction(|mut tx: app.Transaction| -> i64 { q.update_all_in(mut tx, input)? })?\n}\n\npriv "
+    }
+    let after = if sync.is_empty() { "" } else {
+        "    if values.len > 0 {\n        let rows = sql.returning_all<Record>(\"$$change $$predicate RETURNING id, @columns\", params)?\n        for saved in rows {\n${sync.replace("    app.", "            app.")}        }\n        return rows.len().to_i64()\n    }\n"
+    }
     BULK_MODEL.replace("@bulk_fields", bindings)
+        .replace("@bulk_entry", entry)
+        .replace("@bulk_update", if sync.is_empty() { "update_all" } else { "apply_update" })
+        .replace("@bulk_sync", after)
         .replace("@bulk_version", if versioned { "    sets.push(\"lock_version = lock_version + 1\")\n" } else { "" })
         .replace("@bulk_stale", if versioned { ", app.StaleRecord" } else { "" })
         .replace("@bulk_expected", if versioned { ", row.lock_version" } else { "" })

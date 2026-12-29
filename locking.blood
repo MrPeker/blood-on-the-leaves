@@ -76,7 +76,7 @@ priv const LOCKED_WRITES: str = r###"priv fn insert(mut tx: app.Transaction, inp
     let saved = sql.returning_one<Record>(
         "INSERT INTO \"@name\" (@insert_columns) VALUES (@params) RETURNING id, @columns", [@bindings],
     )?
-    tx.remember("@name:${saved.id}", .Create, .Row_@name { row: saved.clone() })
+@rich_sync    tx.remember("@name:${saved.id}", .Create, .Row_@name { row: saved.clone() })
     on_change(.AfterCreate, saved)?
     on_change(.AfterSave, saved)?
     saved
@@ -107,7 +107,7 @@ priv fn write_update(mut tx: app.Transaction, id: i64, input: Input, expected: i
         fail app.StaleRecord { id, expected }
     }
     let saved = find(id)?
-@changed    on_change(.AfterUpdate, saved)?
+@rich_sync@changed    on_change(.AfterUpdate, saved)?
     on_change(.AfterSave, saved)?
     saved
 }

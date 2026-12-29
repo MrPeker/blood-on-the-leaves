@@ -53,6 +53,9 @@ func checkAssets(t *testing.T, client *http.Client, origin, cookie, page string)
 			t.Fatal("invalid revalidation")
 		}
 		for _, h := range []http.Header{headers, validation} {
+			if values := h.Values("X-Content-Type-Options"); len(values) != 1 || values[0] != "nosniff" {
+				t.Fatalf("content type protection: %v", values)
+			}
 			if len(h.Values("Cache-Control")) != 1 || h.Get("Cache-Control") != "private, max-age=31536000, immutable" {
 				t.Fatalf("cache headers: %v", h.Values("Cache-Control"))
 			}

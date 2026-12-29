@@ -1,6 +1,6 @@
 # Project board
 
-An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.61 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
+An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.62 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
 Run these commands from this directory.
 
@@ -34,6 +34,10 @@ Use local test data only in development. The server listens on loopback. The def
 Open the [first record](http://127.0.0.1:3000/projects/1/edit). Select a word in the brief summary. Choose **Bold**. Start another line and select **Bulleted list**. Enter two items. Press Enter twice to end the list. Save the form and return to the home page.
 
 Select a word and press Ctrl+K (Command+K on a Mac). Enter `/board` and choose **Apply**. Save and follow the link to Board. To remove it, edit the record. Put the cursor inside the link and choose **Link**, then **Remove link**.
+
+In the brief editor, choose **Attach files**. Select a small PNG image and a text file. Save and open the home page. Check the image and download the text file. Edit the brief again. Remove one file and choose **Undo** to restore it before saving.
+
+Each file can use up to 512 KiB. A failed save keeps the draft files for a retry within 24 hours. A successful save deletes files you removed from the brief. The [upload API](https://leaves.mrpeker.com/docs#rich-text) uses `POST /_leaves/embeds/briefs?name=notes.txt`.
 
 Open [the saved record](http://127.0.0.1:3000/projects/1/brief). Check the formatting. Edit it again and choose **Source** to see the stored text. Use **Source** again to return to the [visual editor](https://leaves.mrpeker.com/docs#rich-text).
 
@@ -726,7 +730,7 @@ The browser resumes the same subscription within the same session. The database 
 
 ### Upgrade the application
 
-Stop workers. Back up the database. Update the application, launcher and gateway together to 0.61. Review existing text for links. Escape the opening bracket in `\[text](/path)` to display the markup literally. Keep existing migrations. The schema stays the same from 0.54. Rebuild the application and run `./app-server db:verify` before restart.
+Stop workers. Back up the database. Update the application, launcher and gateway together to 0.62. Review existing text for links. Escape the opening bracket in `\[text](/path)` to display the markup literally. Keep the original migration SQL. Include the new `rich_table` setting in the migration that creates `briefs`. Rebuild and run `./app-server db:migrate` to create `leaves_rich_briefs`. Run `./app-server db:verify` before restart.
 
 Version 0.54 adds two migrations to create `shifts` and its lock version. Run `./app-server db:migrate` and `./app-server db:verify` on every writer. Skip the seed step. Add a record from the home page to test the new report.
 

@@ -392,6 +392,7 @@ priv fn describe(endpoint: Endpoint) -> str {
 
 priv fn endpoints() -> Vec<Endpoint> {
     let entries = custom_routes()
+    let embeds = rich_tables()
     let routes: Vec<Mount> = []
     for path in paths() { routes.push(standard(path[1..path.len()].clone())) }
     let count = routes.len()
@@ -428,6 +429,16 @@ priv fn endpoints() -> Vec<Endpoint> {
                 entries.push(Endpoint { method: .Post, path: path.clone(), id: start+8 })
             }
             if slot < RESOURCE_COUNT && route.allows(.Attachment) {
+                if embeds.contains(route.resource) {
+                    let upload = "/_leaves/embeds/${route.resource}"
+                    let key = EMBED_BASE + slot * 2
+                    if route.allows(.Create) || route.allows(.Update) {
+                        entries.push(Endpoint { method: .Post, path: upload.clone(), id: key })
+                    }
+                    if route.allows(.Show) || route.allows(.Edit) {
+                        entries.push(Endpoint { method: .Get, path: "$upload/{id}", id: key+1 })
+                    }
+                }
                 let file_id = FILE_BASE + slot * 3
                 entries.push(Endpoint { method: .Put, path: "$path/attachment", id: file_id })
                 entries.push(Endpoint { method: .Get, path: "$path/attachment", id: file_id+1 })
@@ -436,7 +447,7 @@ priv fn endpoints() -> Vec<Endpoint> {
         }
         for i in first..entries.len() {
             if route.rule.restricted() { entries[i].rule = route.rule.clone() }
-            if entries[i].method == .Get { entries[i].replica = true }
+            if entries[i].method == .Get && entries[i].id < EMBED_BASE { entries[i].replica = true }
         }
         slot += 1
     }

@@ -149,6 +149,7 @@ priv fn handle_request(mut req: http.Request, auth: str, dev: str, entries: Vec<
         }
         if req.route_id >= CUSTOM_BASE { return custom_action(req)? }
         if req.route_id == LOGIN || req.route_id == LOGOUT { return http.Response.status_json(404) }
+        if req.route_id >= EMBED_BASE { return rich_file(req, auth.starts_with("Gateway "))? }
         if req.route_id >= FILE_BASE { return attachment(req)? }
         let zone = resolved ?? request_zone(zones, req, auth)?
         dispatch(controller_index((req.route_id - 3) / ACTIONS)?, req, zone)?
@@ -314,6 +315,7 @@ priv struct Change {
     unique_links: Vec<(str, str)> = [],
     unique_pairs: Vec<(str, str, str)> = [],
     join_columns: Vec<(str, str)> = [],
+    rich_table: str = "",
 }
 
 priv fn postgres() -> bool needs { sql.Db } { sql.Db.dialect() is .Postgres }
@@ -371,6 +373,7 @@ priv fn apply_until(target: u64) -> u64 needs { sql.Db } fails { sql.Error } {
     prepare_services()?
     if has_mailboxes() { prepare_inbound()? }
     prepare_attachments()?
+    prepare_rich_files()?
     prepare_live()?
     total
 }
@@ -473,6 +476,7 @@ priv fn verify_schema() needs { sql.Db } fails { sql.Error } {
         required.push("leaves_files_$name")
         index += 1
     }
+    for table in rich_tables() { required.push("leaves_rich_$table") }
     for table in required {
         if !has_table(table)? { fail .Usage }
     }
@@ -511,6 +515,19 @@ priv fn undo_columns(change: Change, table: str) needs { sql.Db } fails { sql.Er
 priv fn undo_change(change: Change) needs { sql.Db } fails { sql.Error } {
     let removed = sql.exec("DELETE FROM schema_migrations WHERE version = ? AND version = (SELECT max(version) FROM schema_migrations)", [sql.int(change.version)])?
     if removed != 1 { fail sql.Error.Usage }
+    if !change.rich_table.is_empty() {
+        let table = "leaves_rich_${change.rich_table}"
+        let shared = for prior in history() {
+            if prior.version < change.version && prior.rich_table == change.rich_table { break true }
+        } else { false }
+        if !shared {
+            let _ = sql.exec("DROP TABLE IF EXISTS $table", [])?
+        } else if has_table(table)? {
+            for field in change.join_columns {
+                let _ = sql.exec("DELETE FROM $table WHERE field=?", [sql.text(field.1)])?
+            }
+        }
+    }
     for path in paths() {
         let name = path[1..path.len()]
         if change.down == "DROP TABLE [$name]" {
@@ -770,7 +787,7 @@ priv const REPLICA_GUARD: str = r###"        let clusters = for pair in std.sys.
 
 priv const SQLITE: str = r###"        let file = std.sys.Env.var("LEAVES_DATABASE") ?? "$env.sqlite3"
         if action == "about" {
-            std.sys.Stdio.write_out("Leaves 0.61.0\nEnvironment: $env\nDatabase: $file\n")?
+            std.sys.Stdio.write_out("Leaves 0.62.0\nEnvironment: $env\nDatabase: $file\n")?
             return
         }
         if production {
@@ -785,7 +802,7 @@ priv const SQLITE: str = r###"        let file = std.sys.Env.var("LEAVES_DATABAS
 "###
 
 priv const POSTGRES: str = r###"        if action == "about" {
-            std.sys.Stdio.write_out("Leaves 0.61.0\nEnvironment: $env\nDatabase: PostgreSQL\n")?
+            std.sys.Stdio.write_out("Leaves 0.62.0\nEnvironment: $env\nDatabase: PostgreSQL\n")?
             return
         }
         if production {

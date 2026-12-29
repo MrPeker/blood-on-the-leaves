@@ -4,6 +4,14 @@ priv const RICH_CSS: str = r###"
 .rich-content,.rich-field{overflow-wrap:anywhere}
 .rich-content{margin:1em 0;white-space:pre-wrap}
 .rich-field{margin-bottom:20px}
+.rich-file{display:inline-flex;flex-direction:column;vertical-align:middle;max-width:100%;margin:4px 0;gap:3px}
+.rich-file img,.rich-attachment img{display:block;object-fit:contain;max-width:100%;max-height:360px;border-radius:4px}
+.rich-attachment{display:inline-grid;vertical-align:middle;max-width:100%;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px;padding:4px 6px;margin:2px;background:#f2f2ee;border-radius:5px;color:#282823;font:15px/1.35 system-ui}
+.rich-attachment img{grid-column:1/-1;max-height:210px}
+.rich-attachment::after{content:attr(data-caption);grid-column:1;grid-row:2;overflow-wrap:anywhere}
+.rich-attachment button{grid-column:2;grid-row:2;font-size:19px;line-height:1;width:32px;height:32px;padding:0;background:#fff;color:inherit}
+.rich-attachment button:hover{color:#ae160f}
+.rich-field [role=status]{font-size:15px;margin:6px 0}
 .rich-field textarea{margin-bottom:0}
 .rich-field [hidden]{display:none}
 .rich-editor{background:#fff;color:#181817;border:1px solid #aaa;border-radius:6px;margin-top:6px;overflow:hidden}
@@ -47,6 +55,7 @@ const activateRichFields = (() => {
     strike: 'M17 6c-1-4-10-4-10 1 0 2 2 3 5 4M3 12h18M7 17c1 5 11 5 11 0 0-2-2-3-4-4',
     code: 'M7 7l-5 5 5 5M17 7l5 5-5 5M14 4l-4 16',
     link: 'M10 13a5 5 0 0 0 7 .1l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7-.1l-3 3a5 5 0 0 0 7 7l2-2',
+    attach: 'M21 11l-8.5 8.5a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7L10 16.4a2 2 0 0 1-2.8-2.8L15 5.8',
     heading: 'M5 4v16M19 4v16M5 12h14',
     quote: 'M3 14q0-8 7-9M3 14h6v6H3zM14 14q0-8 7-9M14 14h6v6h-6z',
     list: 'M3 6h1M3 12h1M3 18h1M9 6h12M9 12h12M9 18h12',
@@ -98,6 +107,9 @@ const activateRichFields = (() => {
     }
   }
 
+  const filePath = /^\/_leaves\/embeds\/[a-z0-9_]+\/([if])[a-f0-9]{64}$/;
+  const isFile = value => !!value && typeof value === 'object';
+
   // Text and style offsets use the same UTF-16 units as browser selections.
   // Split at unescaped pairs in the same order as rich_inline on the server.
   function parse(raw) {
@@ -121,8 +133,14 @@ const activateRichFields = (() => {
           const link = linkAt(value, i);
           if (link) {
             if (!marker) {
-              append(value.slice(start, i), style);
-              read(value.slice(i + 1, link.label), 0, style, link.url);
+              if (i > start && value[i - 1] === '!' && filePath.test(link.url)) {
+                append(value.slice(start, i - 1), style);
+                const caption = value.slice(i + 1, link.label).replace(escaped, '$1');
+                append('×', 0, {url:link.url, caption});
+              } else {
+                append(value.slice(start, i), style);
+                read(value.slice(i + 1, link.label), 0, style, link.url);
+              }
               start = link.end + 1;
             }
             i = link.end;
@@ -178,6 +196,12 @@ const activateRichFields = (() => {
         let next = start + 1;
         const url = doc.links[start];
         while (next < end && doc.links[next] === url) next++;
+        if (isFile(url)) {
+          const caption = url.caption.replace(/[\\\[\]]/g, '\\$&');
+          line += '![' + caption + '](' + url.url + ')';
+          start++;
+          continue;
+        }
         const label = span(start, next, 0);
         line += url ? '[' + label + '](' + url + ')' : label;
         start = next;
@@ -196,6 +220,17 @@ const activateRichFields = (() => {
     const surface = element('div', 'rich-input');
     const alert = element('div');
     const buttons = {};
+    const picker = element('input');
+    picker.type = 'file';
+    picker.multiple = true;
+    picker.accept = '.png,.jpg,.jpeg,.gif,.webp,.txt,.csv,.json,.pdf,.zip,.bin';
+    picker.hidden = true;
+    picker.dataset.optional = '';
+    picker.setAttribute('aria-label', ui('attach'));
+    const progress = element('div');
+    progress.setAttribute('role', 'status');
+    progress.hidden = true;
+    let uploading = false, generation = 0;
     bar.setAttribute('role', 'group');
     bar.setAttribute('aria-label', ui('format'));
     surface.setAttribute('contenteditable', 'plaintext-only');
@@ -209,7 +244,8 @@ const activateRichFields = (() => {
     surface.setAttribute('aria-describedby', alert.id);
     wrapper.insertBefore(panel, field);
     panel.append(bar, surface, field);
-    wrapper.append(alert);
+    wrapper.append(alert, progress);
+    if (field.dataset.upload) wrapper.append(picker);
     field.classList.add('rich-source');
     let doc = parse(field.value);
     let cursor = [0, 0], pending = null, composing = false;
@@ -225,9 +261,10 @@ const activateRichFields = (() => {
     }
     function refresh() {
       for (const [key, button] of Object.entries(buttons)) {
-        button.disabled = !field.hidden && key !== 'source';
+        button.disabled = uploading || (!field.hidden && key !== 'source');
+        if (key === 'attach') continue;
         if (key === 'link') {
-          button.disabled ||= doc.text.slice(...cursor).includes('\n');
+          button.disabled ||= doc.links.slice(...cursor).some(isFile) || doc.text.slice(...cursor).includes('\n');
           button.setAttribute('aria-pressed', String(!!linkRange().url));
         } else if (key === 'undo' || key === 'redo') button.disabled ||= !(key === 'undo' ? undo : redo).length;
         else {
@@ -245,7 +282,7 @@ const activateRichFields = (() => {
     }
     function remember() {
       const sel = getSelection();
-      if (composing || !sel.rangeCount || !surface.contains(sel.anchorNode) || !surface.contains(sel.focusNode)) return;
+      if (uploading || composing || !sel.rangeCount || !surface.contains(sel.anchorNode) || !surface.contains(sel.focusNode)) return;
       const range = sel.getRangeAt(0);
       const a = offset(range.startContainer, range.startOffset);
       const b = range.collapsed ? a : offset(range.endContainer, range.endOffset);
@@ -260,7 +297,12 @@ const activateRichFields = (() => {
         walker.currentNode = surface;
         let node;
         while ((node = walker.nextNode())) {
-          if (index <= node.length) return [node, index];
+          if (index <= node.length) {
+            const file = node.parentElement.closest('.rich-attachment');
+            if (!file) return [node, index];
+            const at = Array.prototype.indexOf.call(file.parentNode.childNodes, file);
+            return [file.parentNode, at + (index ? 1 : 0)];
+          }
           index -= node.length;
         }
         return [surface, 0];
@@ -289,6 +331,30 @@ const activateRichFields = (() => {
           let next = index + 1;
           const url = doc.links[index];
           while (next < end && doc.styles[next] === style && doc.links[next] === url) next++;
+          if (isFile(url)) {
+            // The remove button contributes one text unit to the selection.
+            // The caption and image stay together during edits and undo.
+            const file = element('span', 'rich-attachment');
+            file.contentEditable = 'false';
+            file.dataset.caption = url.caption;
+            if (filePath.exec(url.url)[1] === 'i') {
+              const image = element('img');
+              image.alt = url.caption;
+              image.src = url.url;
+              file.append(image);
+            }
+            const remove = element('button');
+            remove.type = 'button';
+            remove.textContent = '×';
+            remove.setAttribute('aria-label', ui('detach') + ' ' + url.caption);
+            remove.disabled = uploading;
+            const at = index;
+            remove.addEventListener('click', () => { if (!uploading) insert('', at, at + 1); });
+            file.append(remove);
+            row.append(file);
+            index++;
+            continue;
+          }
           let node = row;
           if (url) {
             node = element('span', 'rich-target');
@@ -314,7 +380,7 @@ const activateRichFields = (() => {
     }
     function validity() {
       const empty = field.required && !doc.text.trim();
-      field.setCustomValidity(empty ? ui('required') : '');
+      field.setCustomValidity(uploading ? ui('sending') : empty ? ui('required') : '');
       surface.setAttribute('aria-required', String(field.required));
       if (!empty) { alert.hidden = true; surface.removeAttribute('aria-invalid'); }
     }
@@ -357,7 +423,7 @@ const activateRichFields = (() => {
       doc.lines = doc.lines.slice(0, first + 1).concat(
         Array(lines.length - 1).fill(next), doc.lines.slice(last + 1));
       // Retain the destination inside a link, but let typing at its edge leave it.
-      if (url === undefined) {
+      if (url === undefined && !isFile(doc.links[a])) {
         url = a === b ? (doc.links[a] === doc.links[a - 1] && doc.links[a]) :
           (doc.links[a] && doc.links.slice(a,b).every(x => x === doc.links[a]) && doc.links[a]);
       }
@@ -397,7 +463,8 @@ const activateRichFields = (() => {
     }
     function linkRange() {
       let [a,b] = cursor;
-      const url = doc.links[a] || (a === b && doc.links[a - 1]) || '';
+      const item = doc.links[a] || (a === b && doc.links[a - 1]);
+      const url = isFile(item) ? '' : item || '';
       if (url && a === b) {
         while (a && doc.links[a - 1] === url) a--;
         while (doc.links[b] === url) b++;
@@ -465,7 +532,59 @@ const activateRichFields = (() => {
       dialog.showModal();
       input.select();
     }
+    function setUploading(active) {
+      uploading = active;
+      surface.contentEditable = active ? 'false' : 'plaintext-only';
+      surface.setAttribute('aria-busy', String(active));
+      progress.textContent = ui('sending');
+      progress.hidden = !active;
+      validity();
+      refresh();
+    }
+    async function attach(files) {
+      if (!field.dataset.upload || !files.length || uploading || !field.hidden) return;
+      const ticket = ++generation;
+      const selection = cursor.slice();
+      const batch = Array.from(files);
+      picker.value = '';
+      let message = '';
+      alert.hidden = true;
+      setUploading(true);
+      try {
+        for (const file of batch) {
+          if (!file.size || file.size > 524288) { message = 'size'; break; }
+          const res = await fetch(field.dataset.upload + '?name=' + encodeURIComponent(file.name), {
+            method:'POST', headers:{'Content-Type':'application/octet-stream'}, body:file
+          });
+          if (ticket !== generation || !field.isConnected) return;
+          if (res.status !== 201) {
+            message = ({401:'denied',403:'denied',413:'size',415:'unsupported',422:'unsupported'})[res.status] || 'failed';
+            break;
+          }
+          const data = await res.json();
+          if (ticket !== generation || !field.isConnected) return;
+          if (!filePath.test(data.url) || data.filename !== file.name) { message = 'failed'; break; }
+          cursor = selection.slice();
+          insert('×', ...selection, {url:data.url, caption:data.filename});
+          selection[0] = selection[1] = cursor[0];
+        }
+      } catch {
+        message = 'failed';
+      } finally {
+        if (ticket === generation && field.isConnected) {
+          setUploading(false);
+          draw();
+          if (message) {
+            alert.textContent = ui(message);
+            alert.hidden = false;
+          }
+        }
+      }
+    }
+    picker.addEventListener('change', () => attach(picker.files));
     function action(key) {
+      if (uploading) return;
+      if (key === 'attach') return picker.click();
       if (key === 'link') return editLink();
       if (key === 'source') return mode(field.hidden);
       if (key === 'undo') return travel(undo, redo);
@@ -492,6 +611,7 @@ const activateRichFields = (() => {
     }
 
     for (const [name, path] of Object.entries(tools)) {
+      if (name === 'attach' && !field.dataset.upload) continue;
       const button = element('button');
       button.type = 'button';
       button.title = ui(name);
@@ -522,10 +642,17 @@ const activateRichFields = (() => {
     });
     surface.addEventListener('paste', event => {
       event.preventDefault();
+      if (uploading) return;
+      if (event.clipboardData.files.length) { remember(); return attach(event.clipboardData.files); }
       const text = event.clipboardData.getData('text/plain');
       if (text) { remember(); insert(text.replace(/\r\n?/g, '\n')); }
     });
-    surface.addEventListener('drop', event => event.preventDefault());
+    surface.addEventListener('dragover', event => event.preventDefault());
+    surface.addEventListener('drop', event => {
+      event.preventDefault();
+      remember();
+      attach(event.dataTransfer.files);
+    });
     surface.addEventListener('beforeinput', event => {
       if (composing || event.isComposing || !event.cancelable) return;
       remember();
@@ -587,6 +714,8 @@ const activateRichFields = (() => {
       if (field.hidden) { event.preventDefault(); surface.focus(); }
     });
     editors.set(surface, {remember, validity, reset() {
+      generation++;
+      setUploading(false);
       undo.length = redo.length = 0;
       mode(false, false);
     }});

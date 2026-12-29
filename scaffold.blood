@@ -257,6 +257,7 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
             batches: std.sys.Fs.exists("app/batches.blood")?,
             bulk: std.sys.Fs.exists("app/bulk.blood")?,
             inserts: std.sys.Fs.exists("app/inserts.blood")?,
+            rich_files: std.sys.Fs.exists("app/rich_files.blood")?,
             rich_editor: std.sys.Fs.exists("app/views/layout.blood")? && std.sys.Fs.read_text("app/views/layout.blood")?.contains("pub fn rich_text_plain("),
             deep_routes: routing && std.sys.Fs.read_text("app/routing.blood")?.contains("pub fn Links.check_ancestors("),
         }
@@ -285,7 +286,7 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
                 let version = changes.len() + 1
                 let key = "m${100000 + version}_add_join_field"
                 changes.push(key.clone())
-                pending.push(("db/migrate/$key.blood", join_migration(key, version, name, field, verify_join)))
+                pending.push(("db/migrate/$key.blood", join_migration(key, version, name, field, verify_join, features.rich_files)))
             }
             let config = callback_registry(routes(resources, pages, changes, jobs, localized, zoned), models, callbacks)
             extend_join(fileset, pending, config)?
@@ -300,6 +301,14 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
                 if field.widget == "rich_text" {
                     std.sys.Stdio.eprintln("Upgrade the app layout to Leaves 0.4 before using rich_text.")
                     return 1
+                }
+            }
+        }
+        if features.rich_files {
+            for field in fields {
+                if field.widget == "rich_text" {
+                    extra.push("        rich_table: \"$name\",\n")
+                    break
                 }
             }
         }

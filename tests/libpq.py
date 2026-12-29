@@ -511,7 +511,11 @@ def verify_service(base, options):
         try:
             login = method == "POST" and path == "/session"
             mime = "application/x-www-form-urlencoded" if login else "application/json"
-            body = urlencode(data) if login else json.dumps(data) if data else None
+            if isinstance(data, bytes):
+                mime = "application/octet-stream"
+                body = data
+            else:
+                body = urlencode(data) if login else json.dumps(data) if data else None
             client.request(
                 method,
                 path,
@@ -534,6 +538,12 @@ def verify_service(base, options):
             assert reply.status in expected, (method, path, reply.status)
             assert reply.getheader("X-Request-Id") not in (None, "", "forged")
             assert reply.getheader("X-Leaves-Route") is None
+            if status == 200 and path.startswith("/_leaves/embeds/"):
+                assert reply.getheader("Cache-Control") == "private, no-store"
+                assert reply.getheader("Content-Type") == "application/octet-stream"
+                assert reply.getheader("X-Content-Type-Options") == "nosniff"
+                assert reply.getheader("Content-Disposition").startswith("attachment;")
+                return raw
             if isinstance(status, tuple):
                 return reply.status
             if login and status == 303:
@@ -755,6 +765,47 @@ def verify_service(base, options):
         assert new_brief["id"] != brief["id"]
         assert new_brief == {**brief, **patch, "id": new_brief["id"]}
         brief = new_brief
+        upload = "/_leaves/embeds/briefs?name=confidential.txt"
+        payload = b"Private attachment contents"
+        call("POST", upload, 401, data=payload)
+        call("POST", upload, 403, reader, payload)
+        staged = call("POST", upload, 201, editor, payload)["url"]
+        call("GET", staged, 401)
+        call("GET", staged, 404, reader)
+        assert call("GET", staged, 200, editor) == payload
+        contenders = [
+            call("POST", "/projects", 201, editor, {"name": f"Upload {i}"})
+            for i in (1, 2)
+        ]
+        claim = {"summary": f"![Report]({staged})"}
+        with ThreadPoolExecutor(2) as clients:
+            results = list(
+                clients.map(
+                    lambda project: call(
+                        "POST",
+                        f"/projects/{project['id']}/brief",
+                        (201, 409),
+                        editor,
+                        claim,
+                    ),
+                    contenders,
+                )
+            )
+        assert sorted(results) == [201, 409]
+        assert call("GET", staged, 200, reader) == payload
+        for contender in contenders:
+            url = f"/projects/{contender['id']}"
+            if call("GET", url + "/brief", (200, 404), reader) == 200:
+                call("DELETE", url + "/brief", 204, editor)
+            call("DELETE", url, 204, editor)
+        call("GET", staged, 404, editor)
+        attached = call("POST", upload, 201, editor, payload)["url"]
+        patch = {"summary": f"Run release checks ![Notes]({attached})"}
+        call("PATCH", singular, 200, editor, patch)
+        assert call("GET", attached, 200, reader) == payload
+        print(
+            "HTTPS staged file access, competing claims, committed reads and cascade passed"
+        )
         contact_path = path + "/contact"
         person = {"person": "Rana"}
         call("POST", contact_path, 403, reader, person)
@@ -954,6 +1005,10 @@ def verify_service(base, options):
         mailbox_key.read_text(),
         "Relay test",
         "Sensitive note",
+        "confidential.txt",
+        staged,
+        attached,
+        payload.decode(),
         notes,
     ):
         assert secret not in logs and secret not in report
@@ -1034,6 +1089,7 @@ def verify_service(base, options):
         restored = call("GET", channels, 200, login("editor"))
         assert private in restored
         assert call("GET", singular, 200, session) == {**brief, **patch}
+        assert call("GET", attached, 200, session) == payload
         assert call("GET", contact_path, 200, session) == contact
         assert call("GET", membership_path, 200, session) == [final_link]
         assert (
