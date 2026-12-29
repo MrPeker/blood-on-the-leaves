@@ -2,7 +2,7 @@
 
 Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite by default. You can generate a PostgreSQL application for development and testing.
 
-[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.20.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.20.0/leaves-0.20.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
+[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.21.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.21.0/leaves-0.21.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
 
 ## Run a blog
 
@@ -21,7 +21,15 @@ leaves routes
 leaves server
 ```
 
-Open <http://127.0.0.1:3000/posts> and create a post. Run `curl http://127.0.0.1:3000/posts` in another terminal to see the same data. Stop the server with Ctrl+C. Restart after editing source files. Commit the generated package.lock file with your app.
+Open <http://127.0.0.1:3000/posts> and create a post. Run `curl http://127.0.0.1:3000/posts` in another terminal to see the same data. Commit the generated `package.lock` file with your app.
+
+## Edit a running application
+
+In new projects, `leaves server` watches source files and browser assets in development. Change `app/assets/stylesheets/application.css` while typing a post. The standard layout updates the stylesheet without clearing your fields. After a code change, the page refreshes when there are no unsaved form values.
+
+A failed build leaves the current server running. Fix the error and save the file again. A successful build replaces the server process. Connections can fail briefly. Startup applies pending development migrations. A previous build cannot undo database changes.
+
+Stop the server with Ctrl+C before running generators or changing the schema. Use `leaves server --no-reload` to build once. See [Development server](https://leaves.mrpeker.com/docs#development) for watched paths, browser behavior and older applications.
 
 ## Route comments through a post
 
@@ -177,19 +185,20 @@ See the [guides and HTTP reference](https://leaves.mrpeker.com/docs) for command
 
 The CLI compiles files under `app/assets` and embeds them in the application. The layout loads `application.css`, `leaves.js` and an optional `application.js`. Use `app.asset_path("icons/mark.svg")` for a file under `app/assets/images/icons`. Use a CSS `url()` or the JavaScript helper `LEAVES_ASSET_URL("icons/mark.svg")` to reference the same file.
 
-Run `leaves assets:precompile` to export the files and inspect `public/assets/.manifest.json`. Rebuild and restart the app after changes. The HTTPS gateway requires sign-in. Keep exports private. See the [asset guide](https://leaves.mrpeker.com/docs#assets) for supported types, view helpers, caching and cleanup.
+Run `leaves assets:precompile` to export the files and inspect `public/assets/.manifest.json`. For deployment, rebuild and restart the app after changes. The HTTPS gateway requires sign-in. Keep exports private. See the [asset guide](https://leaves.mrpeker.com/docs#assets) for supported types, view helpers, caching and cleanup.
 
 ## Development
 
 - `make check` checks the CLI, runs the linter and executes unit tests.
 - `make test` also uses Python 3 to generate a project, compile the server and test it over HTTP. The first run needs network access to fetch Blood packages.
+- Run `make test-reload` to test the development server, failed builds, startup recovery and shutdown.
 - Run `make test-postgres` with PostgreSQL 15 tools on PATH as a non-root user. It starts a temporary cluster on loopback and runs the HTTP suite and both examples.
 - Run `make test-examples` to generate, build and test both applications over HTTP.
 - Run `make test-libpq` with the PostgreSQL development files, OpenSSL 3 and the gateway build tools. It checks TLS, concurrent requests, overload, session cleanup, both examples, the production launcher and a database restore.
 - `make dist` rebuilds the downloadable source archive from the project. No local databases, executables or credentials are packaged.
 - Run `leaves test` and `leaves build` inside a generated application. The executable is named `app-server`.
 
-The CLI renders application files from the templates in models.blood, transactions.blood, nested.blood, routing.blood, scoped.blood, controllers.blood, views.blood, jobs.blood, channels.blood, records.blood, actions.blood, messages.blood, live.blood, services.blood, delivery.blood, libpq.blood and server.blood. The original 0.1 generator remains available to existing projects through `leaves generate RESOURCE FIELD:TYPE ...`. Back up existing data before migrating manually. New applications reject blank text fields.
+The CLI renders application files from the templates in models.blood, transactions.blood, nested.blood, routing.blood, scoped.blood, controllers.blood, views.blood, jobs.blood, channels.blood, records.blood, actions.blood, messages.blood, live.blood, services.blood, delivery.blood, dev_client.blood, libpq.blood and server.blood. The original 0.1 generator remains available to existing projects through `leaves generate RESOURCE FIELD:TYPE ...`. Back up existing data before migrating manually. New applications reject blank text fields.
 
 ## Run behind HTTPS
 
@@ -268,9 +277,9 @@ Leaves and the two examples use the [MIT + No Capture License, version 1.1](LICE
 
 ## Upgrading
 
-Install 0.20 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged.
+Install 0.21 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged.
 
-Back up the database. Rehearse the upgrade on a copy. Move custom scripts to `app/assets/javascripts`. Run `leaves assets:precompile` and rebuild. This release adds no database tables to 0.19. Apply any pending migrations. Run `leaves db:verify` before starting the new server. Skip the seed script. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for earlier releases.
+Back up the database. Rehearse the upgrade on a copy. Move custom scripts to `app/assets/javascripts`. Run `leaves assets:precompile` and rebuild. This release adds no database tables to 0.20. Apply any pending migrations. Run `leaves db:verify` before starting the new server. Skip the seed script. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for earlier releases.
 
 ## Scope and limits
 
@@ -281,8 +290,8 @@ The design draws on the [Rails guides](https://guides.rubyonrails.org/). Leaves 
 | Area | Available now | Remaining work |
 | --- | --- | --- |
 | Models | Typed CRUD, filters, association preloading, polymorphic references with explicit parent types, one-to-one and collection writes, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination and constraints | Adding parent types without a schema change, automatic replacement of a single child, routing across databases and replicas |
-| Controllers and views | Singular, nested and shallow resource routes, prefixes, action filters, named paths, standalone pages, HTML forms, JSON, PATCH, custom routes, local and shared HTTPS sessions, origin checks, one-time notices | Polymorphic URL helpers, host constraints, full localization, hot reload |
+| Controllers and views | Singular, nested and shallow resource routes, prefixes, action filters, named paths, standalone pages, HTML forms, JSON, PATCH, custom routes, local and shared HTTPS sessions, origin checks, one-time notices and development page refresh | Polymorphic URL helpers, host constraints, full localization and code reload within a running process |
 | Operations | SQLite and PostgreSQL migrations, pooled PostgreSQL connections with verified TLS, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery and a service launcher | Multi-node orchestration, monitoring, disaster recovery drills at scale |
-| Other Rails components | Shared layout, fingerprinted assets, CSS and script references, binary attachments, outgoing mail queue, sendmail adapter, cache, inline formatting, named and per-record WebSocket subscriptions, ordered JSON broadcasts, transactional channel actions and reader/editor roles | Automatic asset reload, inbound mail, visual editor, durable event delivery and replay, account recovery, per-record permissions |
+| Other Rails components | Shared layout, fingerprinted assets, automatic stylesheet updates, CSS and script references, binary attachments, outgoing mail queue, sendmail adapter, cache, inline formatting, named and per-record WebSocket subscriptions, ordered JSON broadcasts, transactional channel actions and reader/editor roles | Inbound mail, visual editor, durable event delivery and replay, account recovery, per-record permissions |
 
 This release is experimental. It has no independent security audit, load certification or high-availability guarantee. Only the tested compiler version is supported. The Blood project describes its runtime as pre-alpha. See the [upstream notes](https://github.com/anomalyco/blood/tree/v0.0.26) before using it.

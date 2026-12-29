@@ -1,0 +1,120 @@
+namespace leaves
+
+priv const DEVELOPMENT: str = r###"namespace app
+
+priv const DEV_STATUS: u32 = 2000006
+priv const DEV_SCRIPT: u32 = 2000007
+
+priv fn development_id(env: str) -> str needs { std.sys.Env } {
+    if env != "development" { return "" }
+    let value = std.sys.Env.var("LEAVES_DEV_REVISION") ?? ""
+    if value.len() != 128 { return "" }
+    for i in 0..value.len() {
+        if !std.text.is_ascii_hexdigit(value.byte(i)) { return "" }
+    }
+    value
+}
+
+priv fn development_asset(id: u32, revision: str) -> http.Response {
+    if revision.is_empty() { return http.Response.status_json(404) }
+    if id == DEV_SCRIPT {
+        return http.Response.text(200, DEV_CLIENT.clone()).with_content_type("text/javascript; charset=utf-8")
+            .with_header("Cache-Control", "no-store")
+    }
+    let state: Vec<str> = [revision.clone(), CSS_PATH.clone()]
+    http.Response.json(200, state).with_header("Cache-Control", "no-store")
+}
+
+// Limit refresh to GET pages from the standard layout. A failed form POST
+// must remain visible and must never be replayed by the browser.
+priv fn development_page(move response: http.Response, revision: str) -> http.Response {
+    if response.status != 200 || !response.content_type.starts_with("text/html") { return move response }
+    if response.body is .Text(page) && page.starts_with("<!doctype html><html lang='en'><head>") {
+        let index = page.find("</head>") ?? return move response
+        let script = "<script defer data-leaves-build='$revision' src='/_leaves/development.js'></script>"
+        let updated = "${page[0..index]}$script${page[index..page.len()]}"
+        response.body = .Text(updated)
+        return response.with_header("Cache-Control", "no-store")
+    }
+    move response
+}
+
+priv const DEV_CLIENT: str = r#"
+(() => {
+  const script = document.currentScript;
+  let current = script.dataset.leavesBuild;
+  let active = true, timer, pending, editing = false;
+  let style = document.querySelector("link[rel=stylesheet]");
+  const dirty = () => editing || [...document.querySelectorAll('input,select,textarea')].some(field => {
+    if (field.type === 'radio' || field.type === 'checkbox') return field.checked !== field.defaultChecked;
+    if (field.tagName === 'SELECT') {
+      const options = [...field.options];
+      if (!field.multiple && !options.some(o => o.defaultSelected)) return field.selectedIndex > 0;
+      return options.some(o => o.selected !== o.defaultSelected);
+    }
+    return field.value !== field.defaultValue;
+  });
+  document.addEventListener('input', event => {
+    if (event.target.isContentEditable) editing = true;
+  });
+  async function replaceStyle(path) {
+    if (!style || style.getAttribute('href') === path) return true;
+    const next = style.cloneNode(false);
+    next.href = path;
+    const loaded = await new Promise(resolve => {
+      next.onload = () => resolve(true);
+      next.onerror = () => resolve(false);
+      style.after(next);
+    });
+    if (!loaded) {
+      next.remove();
+      return false;
+    }
+    style.remove();
+    style = next;
+    return true;
+  }
+  async function check() {
+    if (!active || pending) return;
+    pending = new AbortController();
+    const limit = setTimeout(() => pending.abort(), 5000);
+    try {
+      const response = await fetch('/_leaves/development', {
+        cache: 'no-store', signal: pending.signal, headers: {Accept:'application/json'}
+      });
+      if (response.status === 401 || response.status === 404) {
+        active = false;
+        return;
+      }
+      if (!response.ok) return;
+      const [version, path] = await response.json();
+      if (!active || version === current || !/^([0-9a-f]{128})$/.test(version)
+          || !/^\/assets\/application-[0-9a-f]{64}\.css$/.test(path)) return;
+      if (!await replaceStyle(path) || !active) return;
+      if (version.slice(0,64) === current.slice(0,64) &&
+          document.querySelectorAll('link[rel=stylesheet]').length === 1) {
+        current = version;
+      } else if (!dirty()) {
+        active = false;
+        location.reload();
+      }
+    } catch {
+      // The local listener can be unavailable while the next build starts.
+    } finally {
+      clearTimeout(limit);
+      pending = null;
+      if (active) timer = setTimeout(check, 1000);
+    }
+  }
+  addEventListener('pagehide', () => {
+    active = false;
+    clearTimeout(timer);
+    pending?.abort();
+  });
+  addEventListener('pageshow', event => {
+    if (event.persisted) { active = true; check(); }
+  });
+  check();
+})();
+"#
+"###

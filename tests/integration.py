@@ -208,6 +208,8 @@ def exercise(directory, **options):
     post = {"title": "İlk 'yaprak' 🍂", "views": 0, "published": False}
     with server(directory, **options) as port:
         check_assets(directory, port)
+        request(port, "GET", "/_leaves/development", 404)
+        request(port, "GET", "/_leaves/development.js", 404)
         request(
             port,
             "POST",

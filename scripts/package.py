@@ -29,6 +29,7 @@ paths = [
     "gateway/go.sum",
     "cloudflare.config.ts",
     "tests/integration.py",
+    "tests/reload.py",
     "tests/asset_pipeline.py",
     "tests/savepoints.in",
     "tests/examples.py",

@@ -237,6 +237,7 @@ def verify_service(base, options):
         **ENV,
         **options,
         "LEAVES_ENV": "production",
+        "LEAVES_DEV_REVISION": "a" * 128,
         "LEAVES_DB_POOL": "2",
         "LEAVES_GATE_FILE": str(gate),
         "LEAVES_USERS": str(users),
@@ -316,6 +317,8 @@ def verify_service(base, options):
             raise AssertionError("Unexpected gateway traffic on the occupied port")
     with service(app, env, call):
         reader, editor = login("reader"), login("editor")
+        call("GET", "/_leaves/development", 404, editor)
+        call("GET", "/_leaves/development.js", 404, editor)
         channels = "/_leaves/channels"
         assert {row["name"] for row in call("GET", channels, 200, reader)} == {
             "BoardChannel",

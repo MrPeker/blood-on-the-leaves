@@ -427,7 +427,7 @@ test "PostgreSQL placeholders preserve literals and comments" {
 "###
 
 priv const LIBPQ: str = r###"        if action == "about" {
-            std.sys.Stdio.write_out("Leaves 0.20.0\nEnvironment: $env\nDatabase: PostgreSQL (libpq)\n")?
+            std.sys.Stdio.write_out("Leaves 0.21.0\nEnvironment: $env\nDatabase: PostgreSQL (libpq)\n")?
             return
         }
         let host = std.sys.Env.var("PGHOST") ?? ""
@@ -466,7 +466,7 @@ priv const LIBPQ: str = r###"        if action == "about" {
                 prepare(action, production)?
             }
             if port is .Some(number) {
-                provide { DatabaseWorker(connections, auth) } {
+                provide { DatabaseWorker(connections, auth, dev) } {
                     serve(number, capacity)?
                 }
             }
@@ -486,11 +486,11 @@ priv const PQ_SERVER: str = r###"priv fn pool_size() -> u64 needs { std.sys.Env,
     if limit < 4 { limit } else { 4u64 }
 }
 
-priv layer DatabaseWorker(connections: ConnectionPool, auth: str): http.WorkerHandler needs { Pq, std.sys.Random } {
+priv layer DatabaseWorker(connections: ConnectionPool, auth: str, dev: str): http.WorkerHandler needs { Pq, std.sys.Random } {
     fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         if Pq.checkout(connections) is .Some(db) {
             defer Pq.release(connections, db)
-            provide { NativePg(db), Web(auth) } {
+            provide { NativePg(db), Web(auth, dev) } {
                 return http.Outcome.Reply(http.App.handle(mut req))
             }
         }

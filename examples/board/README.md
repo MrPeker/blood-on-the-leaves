@@ -1,6 +1,6 @@
 # Project board
 
-An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
+An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.21 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
 Run these commands from this directory. Seed a new database once.
 
@@ -31,7 +31,9 @@ Use local test data only in development. The server listens on loopback. The def
 
 Edit `app/assets/stylesheets/board.css` for the board. The main stylesheet imports the shared defaults first. Replace `app/assets/images/favicon.svg` to change the browser tab icon.
 
-Run `leaves assets:precompile`. Check `public/assets/.manifest.json` for the new filenames. Run `leaves build` and restart the service. The app embeds these files in its executable. Keep the exported files out of Git. See [Assets](https://leaves.mrpeker.com/docs#assets) for the cleanup commands.
+Keep `/board` open with the [development server](https://leaves.mrpeker.com/docs#development) running. Edit a color in `board.css` and save it. The browser replaces the stylesheet after the build. Edit a heading in `app/controllers/board_page.blood`. The page refreshes if the form has no unsaved changes. Use `leaves server --no-reload` for a single build.
+
+For deployment, run `leaves assets:precompile`. Check `public/assets/.manifest.json` for the new filenames. Run `leaves build` and restart the service. The app embeds these files in its executable. Keep the exported files out of Git. See [Assets](https://leaves.mrpeker.com/docs#assets) for the cleanup commands.
 
 ## Write a project or task note
 
@@ -163,7 +165,7 @@ The first notice appears on the board. The second appears only on the page for t
 
 A notice appears as plain text. It does not reload the page. New subscribers receive future messages only. The database retains up to 256 messages across all channels. Keep sensitive data out of messages and shell arguments. See [live updates](https://leaves.mrpeker.com/docs#access).
 
-Back up the database. Update the application and gateway together to 0.20. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
+Back up the database. Update the application and gateway together to 0.21. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
 
 Open `/board` over HTTPS. Run `./app-server broadcast BoardChannel` in the same database environment to refresh connected pages. Run `./app-server broadcast ReviewChannel` to notify subscribers to the editor-only channel. The board does not subscribe to that channel.
 

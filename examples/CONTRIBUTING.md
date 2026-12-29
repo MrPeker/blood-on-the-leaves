@@ -2,6 +2,8 @@
 
 Use [the setup instructions](README.md) in a fresh checkout. Run `leaves test`. Start the app with sample data. Check your change in a browser and through the related JSON route. Restart the app and check the saved record.
 
+Run `leaves server` during development. Enter text in a form, then save a stylesheet change. Check that the style changes and the text stays in the field. Stop the server before you run generators or change the schema.
+
 ## Keep the example reproducible
 
 The [framework repository](https://github.com/MrPeker/blood-on-the-leaves/tree/main/examples) contains the files that generate this project.

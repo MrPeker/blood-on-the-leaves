@@ -712,6 +712,7 @@ def verify_assets(port, app, route):
     output = app / "public/assets"
     manifest = json.loads((output / ".manifest.json").read_text())
     markup = page(port, route)
+    assert "data-leaves-build" not in markup
     for name in ("application.css", "favicon.svg", "leaves.js"):
         assert "/assets/" + manifest[name] in markup
     for name, file in manifest.items():

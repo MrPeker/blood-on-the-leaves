@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.20.0/leaves-0.20.0.zip">Leaves 0.20.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.20.0.zip
-cd leaves-0.20.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.21.0/leaves-0.21.0.zip">Leaves 0.21.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.21.0.zip
+cd leaves-0.21.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -49,7 +49,7 @@ leaves server</pre>
       <h2>3. Write your first post</h2>
       <p>Open <a href="http://127.0.0.1:3000/posts">/posts</a>. Select <strong>New record</strong>, fill both fields and save. Run the following command in another terminal to read the same post.</p>
       <pre>curl http://127.0.0.1:3000/posts</pre>
-      <p>Stop the server with Ctrl+C before you change the app. Restart it to compile changes. Use Leaves locally. Blood is in pre-alpha.</p>
+      <p>The <a href="#development">development server</a> rebuilds the app when you save a file. Use Ctrl+C to stop it before running generators. Use Leaves locally. Blood is in pre-alpha.</p>
     </article>
     <article id="models">
       <h1>Models</h1>
@@ -134,7 +134,7 @@ for post in posts {
       <h1>Nested writes</h1>
       <p>Save a post and its comments in one transaction. If any change fails, the database rolls back the entire request.</p>
       <h2>Enable a collection</h2>
-      <p>Start in a new directory with Leaves 0.20. Generate the parent first. The child needs a reference to the parent.</p>
+      <p>Start in a new directory with Leaves 0.21. Generate the parent first. The child needs a reference to the parent.</p>
       <pre>leaves new notebook
 cd notebook
 leaves g scaffold Post title:string body:text
@@ -481,11 +481,32 @@ let script = app.javascript_include_tag("leaves.js")</pre>
 cat public/assets/.manifest.json
 leaves routes
 leaves build</pre>
-      <p>The manifest maps each logical path to a filename under <code>public/assets</code>. The server uses the copy embedded in its executable. The check, test, build and server commands refresh the embedded copy automatically. Restart after edits. A missing local reference or circular dependency stops the build.</p>
+      <p>The manifest maps each logical path to a filename under <code>public/assets</code>. The server uses the copy embedded in its executable. The check, test, build and server commands refresh the embedded copy automatically. For deployment, rebuild the executable and restart the service after edits. A missing local reference or circular dependency stops the build.</p>
       <p>The gateway requires sign-in for assets. A browser can keep fingerprinted files in its private cache for one year. A matching <code>If-None-Match</code> header returns 304. The old <code>/assets/leaves.js</code> path still works. The server does not keep older fingerprints across builds.</p>
       <p>Keep the exported directory private if asset access requires sign-in. Do not map it to a public server without checking its contents. Compile Sass or TypeScript separately before running Leaves.</p>
       <h2>Remove old files</h2>
       <p>Use <code>leaves assets:clean</code> to remove obsolete exports after the current deployment no longer needs them. Use <code>leaves assets:clobber</code> to remove all managed exports and the manifest. Both commands check the contents of each file before removal. They preserve unrelated files, source files and the embedded copy.</p>
+    </article>
+    <article id="development">
+      <h1>Development server</h1>
+      <p>Run <code>leaves server</code> in a new project. Keep the terminal open to see compiler messages. Use Ctrl+C to stop the server and remove the temporary builds.</p>
+      <pre>leaves server -p 3100</pre>
+      <h2>Try an edit</h2>
+      <p>In the <a href="#start">blog</a>, open <a href="http://127.0.0.1:3100/posts/new">the new post form</a>. Type a title. Add this rule to <code>app/assets/stylesheets/application.css</code> and save the file.</p>
+      <pre>body { background-color: #f1e9d4 }</pre>
+      <p>After the build, the page changes color. The standard layout replaces the stylesheet in place. Your text and keyboard focus stay in the form.</p>
+      <p>Change a heading in <code>app/views/posts.blood</code>. A page with no edits refreshes after the new server starts. If a field still has an unsaved value, save or clear the change first. For an editable text region, refresh manually after saving.</p>
+      <p>Automatic refresh applies to successful GET pages that use the standard layout. It skips JSON, error pages and form submissions. It never submits a form.</p>
+      <h2>What triggers a build</h2>
+      <p>Leaves checks Blood and C source files and headers at the project root and under <code>app</code>, <code>config</code>, <code>db</code>, <code>lib</code> and <code>src</code>. It also checks <a href="#assets">supported assets</a>, <code>config/database</code> and <code>package.lock</code>. It skips hidden files, test files ending in <code>_tests.blood</code> and the generated <code>config/assets.blood</code>.</p>
+      <p>The current server handles requests during compilation. If the build fails, read the terminal output. Fix the file and save it to try again. If the replacement fails before it starts listening, Leaves tries to start the previous build.</p>
+      <p>Each successful build starts a new process. Requests can fail briefly during the switch. In-memory state resets. The database keeps saved records. Startup applies pending development migrations. Restarting an older build does not reverse them.</p>
+      <h2>Control reloading</h2>
+      <p>Stop the server before running generators, changing the schema or updating dependencies. Restart it to pick up environment changes. Restart separate job workers yourself.</p>
+      <pre>leaves server --no-reload
+leaves server --reload
+leaves dev -p 3100</pre>
+      <p>Choose one command. The first builds once. The other two require a development app with reload support. Older projects keep the single build until you <a href="#changes">upgrade</a>. Test and production servers disable reloading.</p>
     </article>
     <article id="jobs">
       <h1>Background jobs</h1>
@@ -551,6 +572,7 @@ app.cache_delete("intro")?</pre>
     <article id="examples">
       <h1>Example projects</h1>
       <p>Install the CLI from <a href="#start">Getting started</a>. Each example has its own database. Load the seed data once.</p>
+      <p>With the <a href="#development">development server</a> running, change a color in <code>app/assets/stylesheets/journal.css</code> or <code>app/assets/stylesheets/board.css</code>. Check the open page after the build.</p>
       <h2>Field journal</h2>
       <p>Browse <a href="https://github.com/MrPeker/leaves-journal">the journal source</a>. The feed shows recent posts with their locations, labels and comments. Select <strong>Add label</strong> under a post or <strong>Labels</strong> below a comment.</p>
       <pre>git clone https://github.com/MrPeker/leaves-journal.git
@@ -825,8 +847,9 @@ leaves build</pre>
 cd blood-on-the-leaves
 git switch -c improve-journal
 make test
-make test-examples</pre>
-      <p>The first test builds a new application and sends HTTP requests to it. The second builds and checks both examples. For gateway changes, also run <a href="#deployment">the HTTPS tests</a>.</p>
+make test-examples
+make test-reload</pre>
+      <p>The first test builds a new application and sends HTTP requests to it. The second builds and checks both examples. The third tests file changes, failure recovery and shutdown. For gateway changes, also run <a href="#deployment">the HTTPS tests</a>.</p>
       <h2>Change an example</h2>
       <p>Edit <code>examples/journal/read.in</code> to change the journal feed. Generate the application in a new directory. Start it with sample records.</p>
       <pre>export PATH="$PWD:$PATH"
@@ -843,6 +866,9 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.21.0</h2>
+      <p>The <a href="#development">development server</a> rebuilds generated applications after source and asset changes. Both examples support page refresh and in-place stylesheet updates. Use <code>leaves server --no-reload</code> to build once.</p>
+      <p>Back up your data. Generate a fresh application and port your changes. Preserve migrations. Update the generated server, tests and <code>app/development.blood</code> together. Build the app and gateway. The upgrade from 0.20 requires no schema changes.</p>
       <h2>0.20.0</h2>
       <p>The new <a href="#assets">asset compiler</a> fingerprints scripts, stylesheets, images and fonts. The journal and board use separate stylesheets and browser icons. The gateway supports private caching of fingerprinted assets.</p>
       <p>Generate a fresh application and port your changes. Preserve the migrations. Move custom browser code to <code>app/assets/javascripts</code>. Keep the generated <code>leaves.js</code>. Run <code>leaves assets:precompile</code> and rebuild the app and gateway. No schema changes are required from 0.19.</p>
