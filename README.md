@@ -2,7 +2,7 @@
 
 Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite by default. You can generate a PostgreSQL application for development and testing.
 
-[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.60.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.60.0/leaves-0.60.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
+[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.61.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.61.0/leaves-0.61.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
 
 ## Run a blog
 
@@ -35,7 +35,11 @@ I saw **three** __small__ birds.
 > Check the north bank.
 ```
 
-Use `app.rich_text(post.body)` in an HTML block. The helper escapes submitted HTML. Use `app.rich_text_plain(post.body)` for plain text. Escape the plain result before inserting it into HTML.
+Select text on one line. Choose **Link** or press Ctrl+K (Command+K on a Mac). Enter an address and choose **Apply**. Without a selection, the editor inserts the address as text. Place the cursor inside a link to change or remove it.
+
+In source mode, use `[**Read more**](/posts)`. Use a path starting with one slash or an `http://` or `https://` address. Unsupported targets stay as text. Escape the opening bracket with `\` to display the markup literally.
+
+Use `app.rich_text(post.body)` in an HTML block. Keep this block outside other links. The helper escapes submitted HTML. Use `app.rich_text_plain(post.body)` for plain text with link labels. Escape the plain result before inserting it into HTML.
 
 ## Prepare the database
 
@@ -795,7 +799,9 @@ Leaves and the two examples use the [MIT + No Capture License, version 1.1](LICE
 
 ## Upgrading
 
-Install 0.60 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
+Install 0.61 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
+
+Version 0.61 uses the 0.60 schema. Review existing text for link markup and escaped brackets. Merge the layout, translations, editor script and styles from a fresh app. Keep navigation links outside formatted content. Run `leaves assets:precompile` and rebuild.
 
 Version 0.60 keeps the 0.59 schema. Merge the layout, translations, nested form reader, browser script and styles from a fresh app. Update each rich text model and controller. Use a block container for formatted content. Review existing text for new formatting markers. Rebuild the assets and application. See the [upgrade steps](https://leaves.mrpeker.com/docs#rich-text).
 
@@ -872,6 +878,6 @@ The design draws on the [Rails guides](https://guides.rubyonrails.org/). Leaves 
 | Models | Typed CRUD, optimistic locking, filters, association preloading, read-only association chains, many-to-many links with extra fields and ID lists, optional links with deletion rules, polymorphic references with one or many children, one-to-one and collection writes, optional child replacement, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination, ID batches, bulk inserts and updates by unique fields, scoped updates and deletions, field selection, scoped counts, first and last records, decimal arithmetic, filtered decimal summaries, grouped counts, grouped statistics, independent sum filters and ordering, and constraints | Upserts by primary ID or custom index name, adding parent types without a schema change, cross-database associations, vertical partitioning and multiple replicas per primary |
 | Controllers and views | Singular, multi-level nested and shallow resource routes, host and subdomain rules, prefixes, action filters, named paths, polymorphic paths and URLs, standalone pages, HTML forms, JSON, PATCH, custom routes, local and shared HTTPS sessions, origin checks, one-time notices, English and Turkish pages, calendar dates, UTC timestamps with application and account time zones, exact decimals with configurable precision and scale, fixed-currency amounts, translation helpers and development page refresh | Mounted engines and code reload within a running process |
 | Operations | SQLite and PostgreSQL migrations, version targets, repeatable database setup, pooled PostgreSQL connections with verified TLS, host-based sharding across independent clusters and optional standby reads, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery, a service launcher, JSON access logs, health checks and local Prometheus metrics | Multi-node orchestration, distributed tracing, alerts and disaster recovery drills at scale |
-| Other Rails components | Shared layout, fingerprinted assets, automatic stylesheet updates, CSS and script references, binary attachments, inbound mailboxes, named mailers, action callbacks, editable layouts and development previews, plain text and HTML mail, multiple To, Cc and Bcc recipients, attachments and inline images, SMTP and sendmail delivery, preview and delivery interceptors, delivery observers, before, around and after delivery callbacks, optional mailbox receipts, cache, visual rich text editing and plain text extraction, named and per-record WebSocket subscriptions, ordered JSON broadcasts, reconnects with bounded replay, transactional channel actions and reader/editor roles | Provider-specific mail APIs, embedded rich text attachments and link editing, durable consumer acknowledgments and long-term event storage, account recovery, per-record permissions |
+| Other Rails components | Shared layout, fingerprinted assets, automatic stylesheet updates, CSS and script references, binary attachments, inbound mailboxes, named mailers, action callbacks, editable layouts and development previews, plain text and HTML mail, multiple To, Cc and Bcc recipients, attachments and inline images, SMTP and sendmail delivery, preview and delivery interceptors, delivery observers, before, around and after delivery callbacks, optional mailbox receipts, cache, visual rich text editing, links and plain text extraction, named and per-record WebSocket subscriptions, ordered JSON broadcasts, reconnects with bounded replay, transactional channel actions and reader/editor roles | Provider-specific mail APIs, embedded rich text attachments, durable consumer acknowledgments and long-term event storage, account recovery, per-record permissions |
 
 This release is experimental. It has no independent security audit, load certification or high-availability guarantee. Only the tested compiler version is supported. The Blood project describes its runtime as pre-alpha. See the [upstream notes](https://github.com/anomalyco/blood/tree/v0.0.26) before using it.

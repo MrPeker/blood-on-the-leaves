@@ -1,6 +1,6 @@
 # Project board
 
-An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.60 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
+An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.61 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
 Run these commands from this directory.
 
@@ -33,13 +33,15 @@ Use local test data only in development. The server listens on loopback. The def
 
 Open the [first record](http://127.0.0.1:3000/projects/1/edit). Select a word in the brief summary. Choose **Bold**. Start another line and select **Bulleted list**. Enter two items. Press Enter twice to end the list. Save the form and return to the home page.
 
+Select a word and press Ctrl+K (Command+K on a Mac). Enter `/board` and choose **Apply**. Save and follow the link to Board. To remove it, edit the record. Put the cursor inside the link and choose **Link**, then **Remove link**.
+
 Open [the saved record](http://127.0.0.1:3000/projects/1/brief). Check the formatting. Edit it again and choose **Source** to see the stored text. Use **Source** again to return to the [visual editor](https://leaves.mrpeker.com/docs#rich-text).
 
 ```sh
 curl -H 'Accept: application/json' http://127.0.0.1:3000/projects/1/brief
 ```
 
-The JSON field contains the original markup. The editor pastes plain text. The page displays HTML tags as text. Without JavaScript, enter markup in the text area.
+The JSON field contains the original markup, such as `[Board](/board)`. The editor pastes plain text. The page displays HTML tags as text. Without JavaScript, enter markup in the text area.
 
 ## Set member roles
 
@@ -551,7 +553,7 @@ If you upgrade from 0.13, back up the database. Run `leaves db:migrate` to add t
 
 Select the project name on the board. Edit the summary and save. Select **Add brief** on a project without a brief. Select **Delete brief** and save to remove it.
 
-To work on the brief separately, select its summary. The [singular route](https://leaves.mrpeker.com/docs#routing) uses only the project ID. Use POST for a new brief. Use PATCH to edit an existing brief.
+To work on the brief separately, select **View brief**. The [singular route](https://leaves.mrpeker.com/docs#routing) uses only the project ID. Use POST for a new brief. Use PATCH to edit an existing brief.
 
 ```sh
 curl -X PATCH http://127.0.0.1:3000/projects/1/brief \
@@ -724,7 +726,7 @@ The browser resumes the same subscription within the same session. The database 
 
 ### Upgrade the application
 
-Stop workers. Back up the database. Update the application, launcher and gateway together to 0.60. Keep existing migrations. The schema stays the same from 0.54. Rebuild the application and run `./app-server db:verify` before restart.
+Stop workers. Back up the database. Update the application, launcher and gateway together to 0.61. Review existing text for links. Escape the opening bracket in `\[text](/path)` to display the markup literally. Keep existing migrations. The schema stays the same from 0.54. Rebuild the application and run `./app-server db:verify` before restart.
 
 Version 0.54 adds two migrations to create `shifts` and its lock version. Run `./app-server db:migrate` and `./app-server db:verify` on every writer. Skip the seed step. Add a record from the home page to test the new report.
 

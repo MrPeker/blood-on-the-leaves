@@ -20,6 +20,15 @@ priv const RICH_CSS: str = r###"
 .rich-input [data-block=heading]{font-size:1.4em;font-weight:700}
 .rich-input [data-block=quote]{border-inline-start:3px solid #aaa;padding-inline-start:10px;color:#555}
 .rich-input [data-block=list]::before{content:"• ";color:#555}
+.rich-input .rich-target{color:#ae160f;text-decoration:underline;text-underline-offset:3px}
+.rich-link{border:1px solid #aaa;border-radius:8px;max-width:calc(100% - 28px);width:420px;padding:18px}
+.rich-link::backdrop{background:#0005}
+.rich-link label{text-transform:none}
+.rich-link input{margin-bottom:12px}
+.rich-link div{display:flex;flex-wrap:wrap;gap:6px}
+.rich-link button{padding:8px 12px}
+.rich-link button[type=button]{background:#eee;color:#181817}
+.rich-link [role=alert]{margin:0 0 12px}
 .rich-input code,.rich-content code,dd code{background:#eee;color:#282823;border-radius:3px}
 .rich-field textarea.rich-source{font:15px/1.6 ui-monospace,monospace;border:0;margin:0;padding:12px;outline:0}
 .rich-field small{display:block;padding:6px 0}
@@ -37,6 +46,7 @@ const activateRichFields = (() => {
     italic: 'M10 4h9M5 20h9M14.5 4l-5 16',
     strike: 'M17 6c-1-4-10-4-10 1 0 2 2 3 5 4M3 12h18M7 17c1 5 11 5 11 0 0-2-2-3-4-4',
     code: 'M7 7l-5 5 5 5M17 7l5 5-5 5M14 4l-4 16',
+    link: 'M10 13a5 5 0 0 0 7 .1l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7-.1l-3 3a5 5 0 0 0 7 7l2-2',
     heading: 'M5 4v16M19 4v16M5 12h14',
     quote: 'M3 14q0-8 7-9M3 14h6v6H3zM14 14q0-8 7-9M14 14h6v6h-6z',
     list: 'M3 6h1M3 12h1M3 18h1M9 6h12M9 12h12M9 18h12',
@@ -53,36 +63,86 @@ const activateRichFields = (() => {
     return node;
   };
 
+  // Keep the link grammar in sync with rich_link in the generated layout.
+  function validAddress(url) {
+    if (/[\x00-\x20\x7f"'<>\\\[\]`]/.test(url)) return false;
+    let depth = 0;
+    for (const c of url) {
+      if (c === '(') depth++;
+      if (c === ')' && --depth < 0) return false;
+    }
+    if (depth) return false;
+    if (url.startsWith('/')) return !url.startsWith('//');
+    const parts = /^https?:\/\/([a-zA-Z0-9.-]+)(?::([0-9]+))?(?:[/?#]|$)/.exec(url);
+    if (!parts || (parts[2] && (+parts[2] < 1 || +parts[2] > 65535))) return false;
+    const host = parts[1].replace(/\.$/, '');
+    return host.length <= 253 && host.split('.').every(s => s && s.length <= 63 && !s.startsWith('-') && !s.endsWith('-'));
+  }
+  function linkAt(value, open) {
+    let label = open + 1;
+    for (; label < value.length; label++) {
+      if (value[label] === '[') return;
+      if (value[label] === ']') break;
+      if (value[label] === '\\') label++;
+    }
+    if (label === open + 1 || value[label + 1] !== '(') return;
+    let depth = 0;
+    for (let end = label + 2; end < value.length; end++) {
+      if (value[end] === '[') return;
+      if (value[end] === '(') depth++;
+      if (value[end] === ')' && depth-- === 0) {
+        const url = value.slice(label + 2, end);
+        if (validAddress(url)) return {label, end, url};
+        return;
+      }
+    }
+  }
+
   // Text and style offsets use the same UTF-16 units as browser selections.
   // Split at unescaped pairs in the same order as rich_inline on the server.
   function parse(raw) {
-    const doc = {text: '', styles: [], lines: []};
-    const escaped = /\\([\\`*_~#>\-])/g;
-    function append(value, style) {
+    const doc = {text: '', styles: [], links: [], lines: []};
+    const escaped = /\\([\\`*_~#>\-\[\]])/g;
+    function append(value, style, url = '') {
       const text = value.replace(escaped, '$1');
       doc.text += text;
-      for (let i = 0; i < text.length; i++) doc.styles.push(style);
+      for (let i = 0; i < text.length; i++) {
+        doc.styles.push(style);
+        doc.links.push(url);
+      }
     }
-    function read(value, level, style) {
+    function read(value, level, style, url = '') {
       if (!value) return;
-      if (level === marks.length) return append(value, style);
-      const [,marker, bit] = marks[level];
+      const [,marker, bit] = marks[level] || [];
       let start = 0, left = -1;
       for (let i = 0; i < value.length; i++) {
         if (value[i] === '\\') { i++; continue; }
-        if (!value.startsWith(marker, i)) continue;
+        if (!url && value[i] === '[' && (bit !== 8 || left === -1)) {
+          const link = linkAt(value, i);
+          if (link) {
+            if (!marker) {
+              append(value.slice(start, i), style);
+              read(value.slice(i + 1, link.label), 0, style, link.url);
+              start = link.end + 1;
+            }
+            i = link.end;
+            continue;
+          }
+        }
+        if (!marker || !value.startsWith(marker, i)) continue;
         if (left === -1) left = i;
         else {
-          read(value.slice(start, left), level + 1, style);
+          read(value.slice(start, left), level + 1, style, url);
           const inner = value.slice(left + marker.length, i);
-          if (bit === 8) append(inner, bit);
-          else read(inner, level + 1, style | bit);
+          if (bit === 8) append(inner, bit, url);
+          else read(inner, level + 1, style | bit, url);
           left = -1;
           start = i + marker.length;
         }
         i += marker.length - 1;
       }
-      read(value.slice(start), level + 1, style);
+      if (!marker) append(value.slice(start), style, url);
+      else read(value.slice(start), level + 1, style, url);
     }
     for (const line of raw.split('\n')) {
       if (doc.lines.length) append('\n', 0);
@@ -97,7 +157,7 @@ const activateRichFields = (() => {
     const {text, styles} = doc;
     // Close inner marks before changing the containing mark.
     function span(start, end, level) {
-      if (level === marks.length) return text.slice(start, end).replace(/[\\`*_~]/g, '\\$&');
+      if (level === marks.length) return text.slice(start, end).replace(/[\\`*_~\[\]]/g, '\\$&');
       const [,marker, bit] = marks[level];
       let result = '';
       while (start < end) {
@@ -113,7 +173,15 @@ const activateRichFields = (() => {
     return doc.lines.map(kind => {
       const newline = text.indexOf('\n', start);
       const end = newline < 0 ? text.length : newline;
-      const line = span(start, end, 0);
+      let line = '';
+      while (start < end) {
+        let next = start + 1;
+        const url = doc.links[start];
+        while (next < end && doc.links[next] === url) next++;
+        const label = span(start, next, 0);
+        line += url ? '[' + label + '](' + url + ')' : label;
+        start = next;
+      }
       start = end + 1;
       return kind ? blocks[kind] + line : line.replace(/^(## |[->] )/, '\\$&');
     }).join('\n');
@@ -158,7 +226,10 @@ const activateRichFields = (() => {
     function refresh() {
       for (const [key, button] of Object.entries(buttons)) {
         button.disabled = !field.hidden && key !== 'source';
-        if (key === 'undo' || key === 'redo') button.disabled ||= !(key === 'undo' ? undo : redo).length;
+        if (key === 'link') {
+          button.disabled ||= doc.text.slice(...cursor).includes('\n');
+          button.setAttribute('aria-pressed', String(!!linkRange().url));
+        } else if (key === 'undo' || key === 'redo') button.disabled ||= !(key === 'undo' ? undo : redo).length;
         else {
           const on = key === 'source' ? !field.hidden :
             key in blocks ? doc.lines[lineAt(cursor[0])] === key : selected(modes[key]);
@@ -216,8 +287,14 @@ const activateRichFields = (() => {
         while (index < end) {
           const style = doc.styles[index];
           let next = index + 1;
-          while (next < end && doc.styles[next] === style) next++;
+          const url = doc.links[index];
+          while (next < end && doc.styles[next] === style && doc.links[next] === url) next++;
           let node = row;
+          if (url) {
+            node = element('span', 'rich-target');
+            node.title = url;
+            row.append(node);
+          }
           for (const [tag,,bit] of marks) {
             if (style & bit) {
               const child = element(tag);
@@ -271,7 +348,7 @@ const activateRichFields = (() => {
       draw();
       field.dispatchEvent(new Event('input', {bubbles:true}));
     }
-    function insert(text, a = cursor[0], b = cursor[1]) {
+    function insert(text, a = cursor[0], b = cursor[1], url) {
       record();
       const style = pending ?? (a < b ? doc.styles[a] : current());
       const first = lineAt(a), last = lineAt(b);
@@ -279,6 +356,14 @@ const activateRichFields = (() => {
       const next = doc.lines[first] === 'heading' ? '' : doc.lines[first];
       doc.lines = doc.lines.slice(0, first + 1).concat(
         Array(lines.length - 1).fill(next), doc.lines.slice(last + 1));
+      // Retain the destination inside a link, but let typing at its edge leave it.
+      if (url === undefined) {
+        url = a === b ? (doc.links[a] === doc.links[a - 1] && doc.links[a]) :
+          (doc.links[a] && doc.links.slice(a,b).every(x => x === doc.links[a]) && doc.links[a]);
+      }
+      const links = Array(text.length).fill(url || '');
+      for (let i = 0; i < text.length; i++) if (text[i] === '\n') links[i] = '';
+      doc.links = doc.links.slice(0,a).concat(links, doc.links.slice(b));
       doc.styles = doc.styles.slice(0, a).concat(Array(text.length).fill(style), doc.styles.slice(b));
       doc.text = doc.text.slice(0, a) + text + doc.text.slice(b);
       cursor = [a + text.length, a + text.length];
@@ -310,7 +395,78 @@ const activateRichFields = (() => {
       }
       validity();
     }
+    function linkRange() {
+      let [a,b] = cursor;
+      const url = doc.links[a] || (a === b && doc.links[a - 1]) || '';
+      if (url && a === b) {
+        while (a && doc.links[a - 1] === url) a--;
+        while (doc.links[b] === url) b++;
+      }
+      const selected = doc.links.slice(a,b);
+      return {a, b, url: url && selected.every(x => x === url) ? url : '', linked: selected.some(Boolean)};
+    }
+    function editLink() {
+      if (buttons.link.disabled) return;
+      const {a,b,url,linked} = linkRange();
+      const dialog = element('dialog', 'rich-link');
+      const form = element('form');
+      const label = element('label');
+      const input = element('input');
+      const error = element('p');
+      const actions = element('div');
+      dialog.setAttribute('aria-label', ui('link'));
+      input.value = url;
+      input.inputMode = 'url';
+      input.autocomplete = 'off';
+      input.spellcheck = false;
+      label.append(ui('address'), input);
+      error.setAttribute('role', 'alert');
+      error.hidden = true;
+      function control(name, type = 'button') {
+        const button = element('button');
+        button.type = type;
+        button.textContent = ui(name);
+        actions.append(button);
+        return button;
+      }
+      control('apply', 'submit');
+      function close() {
+        dialog.close();
+        dialog.remove();
+        restore();
+      }
+      function apply(target) {
+        close();
+        if (a === b) return insert(target, a, b, target);
+        record();
+        doc.links.fill(target, a, b);
+        save();
+      }
+      if (linked) control('unlink').addEventListener('click', () => apply(''));
+      control('cancel').addEventListener('click', close);
+      dialog.addEventListener('cancel', event => { event.preventDefault(); close(); });
+      form.addEventListener('submit', event => {
+        event.preventDefault();
+        const target = input.value.trim();
+        if (validAddress(target)) return apply(target);
+        input.setAttribute('aria-invalid', 'true');
+        error.textContent = ui('invalid');
+        error.hidden = false;
+        input.focus();
+      });
+      input.addEventListener('input', () => {
+        input.removeAttribute('aria-invalid');
+        error.hidden = true;
+      });
+      // The dialog has its own form. Enter must never submit the record.
+      form.append(label, error, actions);
+      dialog.append(form);
+      document.body.append(dialog);
+      dialog.showModal();
+      input.select();
+    }
     function action(key) {
+      if (key === 'link') return editLink();
       if (key === 'source') return mode(field.hidden);
       if (key === 'undo') return travel(undo, redo);
       if (key === 'redo') return travel(redo, undo);
@@ -357,7 +513,7 @@ const activateRichFields = (() => {
     }
     surface.addEventListener('keydown', event => {
       if (event.isComposing || event.altKey || !(event.ctrlKey || event.metaKey)) return;
-      const key = {b:'bold', i:'italic', z:event.shiftKey ? 'redo' : 'undo', y:'redo'}[event.key.toLowerCase()];
+      const key = {b:'bold', i:'italic', k:'link', z:event.shiftKey ? 'redo' : 'undo', y:'redo'}[event.key.toLowerCase()];
       if (key) {
         event.preventDefault();
         remember();

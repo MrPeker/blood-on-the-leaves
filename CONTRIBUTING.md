@@ -52,7 +52,7 @@ Start with an empty directory. Record the generator commands, the request and th
 | HTTPS, shared sessions, access control and live updates | `gateway/`, `gateway_sessions.blood`, `scripts/` | `make test-production` and `make test-libpq` |
 | Guides and landing page | `site/` | `make site` |
 
-To check the [visual editor](https://leaves.mrpeker.com/docs#rich-text), build the CLI with `make leaves`. Use a development checkout with Playwright and its Chromium browser installed. Run `npx playwright test tests/rich_editor.spec.cjs --workers=1`. The test generates an application in a temporary directory. It checks keyboard selection, formatting, nested fields, form errors, Turkish labels and the plain form.
+To check the [visual editor](https://leaves.mrpeker.com/docs#rich-text), build the CLI with `make leaves`. Use a development checkout with Playwright and its Chromium browser installed. Run `npx playwright test tests/rich_editor.spec.cjs --workers=1`. The test generates an application in a temporary directory. It checks keyboard selection, link editing, address rejection, formatting, nested fields, form errors, Turkish labels and the plain form.
 
 The PostgreSQL test requires a non-root account and PostgreSQL 15 server and client programs on PATH. It creates a temporary cluster with separate databases for each application. The native test also requires PostgreSQL client headers, libpq, OpenSSL 3 and the gateway build tools. It creates its own certificates and password file. The replica and shard tests also need `pg_basebackup`. Each starts a primary and a standby on separate loopback ports. The cluster test uses the same tools and starts two primary servers and two standbys.
 

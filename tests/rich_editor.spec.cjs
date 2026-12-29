@@ -181,6 +181,101 @@ test('partial selections, literal delimiters, line breaks and clipboard history'
   });
 });
 
+test('create, edit and remove links without submitting the record from the dialog', async ({page}) => {
+  await run(page, async base => {
+    await page.goto(base + '/posts/new');
+    await page.locator('[name=title]').fill('Directions');
+    const box = page.locator('.rich-input').first();
+    const source = page.locator('textarea[name=body]');
+    const tool = name => page.getByRole('button',{name,exact:true}).first().click();
+    const address = page.getByRole('textbox',{name:'Link address'});
+    const target = 'https://example.org:8443/a_(b)?x=1&y=2#map';
+    await box.click();
+    await page.keyboard.insertText('İz [1]');
+    await page.keyboard.press('ControlOrMeta+a');
+    await tool('Bold');
+    await page.keyboard.press('ControlOrMeta+k');
+    for (const invalid of ['javascript:alert(1)', '//example.com', '/\\other', 'https://', 'http://user@host', '/a b', 'https://host:65536', '/unclosed(']) {
+      await address.fill(invalid);
+      await address.press('Enter');
+      await expect(address).toHaveAttribute('aria-invalid','true');
+      await expect(page.getByRole('alert')).toBeVisible();
+    }
+    await expect(page).toHaveURL(base + '/posts/new');
+    await address.press('Escape');
+    await expect(box).toBeFocused();
+    await tool('Link');
+    await address.fill(target);
+    await tool('Apply');
+    const value = '[**İz \\[1\\]**](' + target + ')';
+    await expect(source).toHaveValue(value);
+    await expect(box.locator('.rich-target strong')).toHaveText('İz [1]');
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowLeft');
+    await tool('Link');
+    await expect(address).toHaveValue(target);
+    await address.fill('/posts');
+    await address.press('Enter');
+    await expect(source).toHaveValue(value.replace(target,'/posts'));
+    await tool('Link');
+    await tool('Remove link');
+    await expect(box.locator('.rich-target')).toHaveCount(0);
+    await tool('Undo');
+    await tool('Undo');
+    await expect(source).toHaveValue(value);
+    await tool('Source');
+    await tool('Source');
+    await expect(box.locator('.rich-target')).toHaveAttribute('title', target);
+    await tool('Save');
+    await expect(page.locator('dd a')).toHaveAttribute('href',target);
+    await expect(page.locator('dd a strong')).toHaveText('İz [1]');
+    await page.goto(base + '/posts/1/edit');
+    await expect(box.locator('.rich-target')).toHaveText('İz [1]');
+    await expect(source).toHaveValue(value);
+    await box.focus();
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('Enter');
+    await tool('Link');
+    await address.fill('/posts');
+    await address.press('Enter');
+    await page.keyboard.insertText(' [plain](/literal)');
+    await expect(box.locator('.rich-target')).toHaveCount(2);
+    await tool('Save');
+    await expect(page.locator('dd a')).toHaveText(['İz [1]','/posts']);
+    await expect(page.locator('dd').last()).toContainText('[plain](/literal)');
+    await page.locator('dd a[href="/posts"]').click();
+    await expect(page).toHaveURL(base + '/posts');
+  });
+});
+
+test('links in a nested record survive parent submission and source changes', async ({page}) => {
+  await run(page, async base => {
+    await page.goto(base + '/posts/new');
+    await page.locator('[name=title]').fill('Links');
+    await page.locator('.rich-input').first().fill('Maps');
+    await page.locator('[data-add]').click();
+    const child = page.locator('fieldset .rich-editor');
+    await page.keyboard.insertText('West');
+    await page.keyboard.press('ControlOrMeta+a');
+    await child.getByRole('button',{name:'Link',exact:true}).click();
+    await page.getByRole('textbox',{name:'Link address'}).fill('/posts/1');
+    await page.getByRole('button',{name:'Apply',exact:true}).click();
+    await child.getByRole('button',{name:'Source'}).click();
+    await expect(child.locator('textarea')).toHaveValue('[West](/posts/1)');
+    await child.locator('textarea').fill('**[West](/posts/1)** [East](javascript:alert(1)) `[code](/posts)`');
+    await child.getByRole('button',{name:'Source'}).click();
+    await expect(child.locator('.rich-target')).toHaveText('West');
+    await expect(child.locator('code')).toHaveText('[code](/posts)');
+    await page.getByRole('button',{name:'Save'}).click();
+    await expect(page).toHaveURL(base + '/posts/1');
+    await page.goto(base + '/posts/1/comments/1');
+    await expect(page.locator('dd a')).toHaveText('West');
+    await expect(page.locator('dd strong a')).toHaveAttribute('href','/posts/1');
+    await expect(page.locator('dd code')).toHaveText('[code](/posts)');
+  });
+});
+
 test.describe('Turkish controls', () => {
   test.use({locale: 'tr-TR'});
   test('select and format text', async ({page}) => {
@@ -193,6 +288,11 @@ test.describe('Turkish controls', () => {
       await page.getByRole('button',{name:'Kalın', exact:true}).click();
       await expect(page.locator('textarea[name=body]')).toHaveValue('**Ölçü**');
       await expect(box.locator('strong')).toHaveText('Ölçü');
+      await page.getByRole('button',{name:'Bağlantı',exact:true}).click();
+      await page.getByRole('textbox',{name:'Bağlantı adresi'}).fill('/posts');
+      await page.getByRole('button',{name:'İptal'}).click();
+      await expect(box).toBeFocused();
+      await expect(box.locator('.rich-target')).toHaveCount(0);
     });
   });
 });
@@ -203,10 +303,11 @@ test.describe('plain form', () => {
     await run(page, async base => {
       await page.goto(base + '/posts/new');
       await page.locator('[name=title]').fill('Fallback');
-      const text = '\n**Safe** __text__ <em>literal</em>';
+      const text = '\n**Safe** __text__ <em>literal</em> [index](/posts) [bad](data:text/html,abc)';
       await page.locator('textarea[name=body]').fill(text);
       await page.getByRole('button',{name:'Save'}).click();
       await expect(page.locator('dd strong')).toHaveText('Safe');
+      await expect(page.locator('dd a')).toHaveAttribute('href','/posts');
       await expect(page.locator('dd em')).toHaveText('text');
       await expect(page.locator('dd').last()).toContainText('<em>literal</em>');
       await page.goto(base + '/posts/1/edit');

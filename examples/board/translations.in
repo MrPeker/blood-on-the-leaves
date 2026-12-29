@@ -67,6 +67,7 @@ priv fn application_message(locale: Locale, key: str) -> Option<str> {
         "contact.title" => ("Contact", "İlgili kişi"),
         "contact.add" => ("Add contact", "İlgili kişi ekle"),
         "note.add" => ("Add note", "Not ekle"),
+        "brief.view" => ("View brief", "Özeti görüntüle"),
         "brief.add" => ("Add brief", "Özet ekle"),
         "board.open.one" => ("Open (%{count})", "Açık (%{count})"),
         "board.open.other" => ("Open (%{count})", "Açık (%{count})"),

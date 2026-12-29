@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.60.0/leaves-0.60.0.zip">Leaves 0.60.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.60.0.zip
-cd leaves-0.60.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.61.0/leaves-0.61.0.zip">Leaves 0.61.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.61.0.zip
+cd leaves-0.61.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -147,24 +147,29 @@ leaves server</pre>
       <h2>Use the editor</h2>
       <p>Select a word or choose a style before typing. Use Ctrl+B and Ctrl+I for bold and italic. On a Mac use Command. Use the toolbar to undo or redo an edit. Inline code replaces other styles on the selected text.</p>
       <p>Choose a heading, quote or bulleted list for the current line. Select several lines to change them together. Press Enter twice to leave a list or quote. The editor pastes plain text. It does not upload files or accept HTML.</p>
+      <h2>Add a link</h2>
+      <p>Select text on one line. Choose <strong>Link</strong> or press Ctrl+K. On a Mac, press Command+K. Enter <code>/posts</code> and choose <strong>Apply</strong>. Save the record. Follow the link to the list of posts.</p>
+      <p>To change a link, open the edit page. Place the cursor inside the link and choose <strong>Link</strong>. Change the address or choose <strong>Remove link</strong> to keep the text. Press Escape to cancel. With no selection outside a link, the editor uses the address as the label.</p>
+      <p>Use a path starting with one slash, or an <code>http://</code> or <code>https://</code> address with a host name. You can include a port, query and fragment. Encode spaces as <code>%20</code>. The dialog rejects credentials, double slashes at the start of a path and unsupported schemes. In source or JSON input, unsupported targets stay as text.</p>
+      <h2>Edit the source</h2>
       <p>Choose <strong>Source</strong> to edit the markup. Select it again to return to visual editing. Without JavaScript, enter the markup in the text area. Try this example.</p>
       <pre>## By the pond
-A **bright** __blue__ feather.
+A **bright** __blue__ feather. [See **all** posts](/posts)
 - ~~East~~ North bank
 - `06:30` near the bridge
 &gt; Bring binoculars.</pre>
-      <p>Start headings with <code>## </code>, quotes with <code>&gt; </code> and list items with <code>- </code>. Include the space. A backslash before a marker displays it literally. Use <code>\\</code> for one backslash. An empty field or a field with only formatting and spaces fails validation.</p>
+      <p>Start headings with <code>## </code>, quotes with <code>&gt; </code> and list items with <code>- </code>. Include the space. A backslash before a marker displays it literally. Use <code>\[See all](/posts)</code> to show the link syntax. Use <code>\\</code> for one backslash. An empty field or a field with only formatting and spaces fails validation.</p>
       <h2>Read and write the same field</h2>
       <p>The database stores a string. Forms normalize line endings to LF. The JSON API accepts and returns the markup. To create a post from a terminal, run this command.</p>
       <pre>curl -H 'Content-Type: application/json' -d '{"title":"Reeds","body":"## Pond\n**Two** birds\n- Heron\n- Egret"}' http://127.0.0.1:3000/posts</pre>
-      <p>Use these helpers in your application. Place the formatted result in a block container. It can include headings, lists and quotes. The renderer escapes the original text before adding formatting. A pasted HTML tag appears as text.</p>
+      <p>Use these helpers in your application. Place the formatted result in a block container. It can include headings, lists, quotes and links. Keep navigation links outside the block. The renderer escapes the original text before adding formatting. A pasted HTML tag appears as text.</p>
       <pre>let formatted = app.rich_text(post.body)
 let plain = app.rich_text_plain(post.body)</pre>
-      <p>Use the plain result for a text message. Escape it for its destination if you insert it in HTML. The editor does not support embedded attachments or links. Use the record attachment endpoint for a separate file.</p>
+      <p>Use the plain result for a text message. Escape it for its destination if you insert it in HTML. The plain result includes each link label and omits the address. The editor does not embed attachments. Use the record attachment endpoint for a separate file.</p>
       <h2>Try both examples</h2>
-      <p>In <a href="#examples">Journal</a>, edit the first post. The feed shows the saved formatting. In Board, edit the first project. Format its brief summary and save the parent. The brief also has its own edit page.</p>
+      <p>In <a href="#examples">Journal</a>, edit the first post. The feed shows the saved formatting. In Board, edit the first project. Format its brief summary and save the parent. Select <strong>View brief</strong> to open the record separately.</p>
       <h2>Upgrade an existing application</h2>
-      <p>Back up your data. Check the rendering of existing double underscores, double tildes, line prefixes and backslashes. Escape markers that must stay literal. The schema and the JSON field type stay the same.</p>
+      <p>Back up your data. Check the rendering of existing link markup, double underscores, double tildes, line prefixes and backslashes. Escape markers that must stay literal. The schema and the JSON field type stay the same.</p>
       <p>Generate a fresh project with the same adapter. Merge <code>app/views/layout.blood</code>, <code>app/i18n.blood</code>, <code>app/nested.blood</code>, <code>app/assets/javascripts/leaves.js</code> and the base styles from <code>app/assets/stylesheets/application.css</code>. Keep your custom styles and translations.</p>
       <p>Merge the model checks, controller form reader and field definitions from a matching scaffold. Replace paragraph wrappers around formatted text with block containers. Run <code>leaves assets:precompile</code>, rebuild the application and test a saved record.</p>
     </article>
@@ -2074,7 +2079,7 @@ leaves server -p 3100</pre>
 cd leaves-board
 leaves db:prepare
 leaves server -p 3200</pre>
-      <p>Open <a href="http://127.0.0.1:3200/board">the board</a>. Select New project. Add a brief and tasks, then save. Editors can select the project name to edit the project and its brief. Readers can select a project or task to view its details. Select the brief to edit it separately. Try <code>/api/v1/projects/1/brief</code> for read-only access. Select Open recent task to view a task saved in the last hour. Select an existing task to change its status. The project URL identifies which tasks you can edit there. Try the read-only <a href="http://127.0.0.1:3200/api/v1/tasks">task list</a>. Use <strong>Add note</strong> for a project. Select <strong>Task notes</strong> for a task. The README shows how to close a project with a queued job.</p>
+      <p>Open <a href="http://127.0.0.1:3200/board">the board</a>. Select New project. Add a brief and tasks, then save. Editors can select the project name to edit the project and its brief. Readers can select a project or task to view its details. Select <strong>View brief</strong> to open it separately. Try <code>/api/v1/projects/1/brief</code> for read-only access. Select Open recent task to view a task saved in the last hour. Select an existing task to change its status. The project URL identifies which tasks you can edit there. Try the read-only <a href="http://127.0.0.1:3200/api/v1/tasks">task list</a>. Use <strong>Add note</strong> for a project. Select <strong>Task notes</strong> for a task. The README shows how to close a project with a queued job.</p>
       <p>Select <strong>Labels</strong> under a comment or <strong>Task notes</strong> under a task. The <a href="#nested-routes">nested route</a> keeps both parent IDs when you add or edit a record.</p>
       <p>Use <a href="#mailboxes">inbound mail</a> to add a comment or task. Both examples include a handler. The HTTPS relay stays off until you configure it.</p>
       <p>Try <a href="#optional">optional references</a>. Save a clipping or idea before choosing a post or project. Assign it later from the edit form. Use <a href="#sources">source links</a> to save text from another record.</p>
@@ -2454,6 +2459,9 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.61.0</h2>
+      <p><a href="#rich-text">Create, edit and remove links</a> in Journal posts, Board briefs and generated rich text fields. Use source mode or the JSON API to save the same markup.</p>
+      <p>The schema stays the same from 0.60. Check existing text for link markup. Merge the layout, translations, editor script and styles. Keep navigation links outside formatted content. Rebuild the assets and the application.</p>
       <h2>0.60.0</h2>
       <p>Use the <a href="#rich-text">visual editor</a> for Journal posts, Board briefs and generated rich text fields. The editor supports nested forms, source editing, keyboard shortcuts, undo and redo.</p>
       <p>The database schema stays the same from 0.59. Review existing formatting markers and update the generated views, form readers, assets and validation together.</p>

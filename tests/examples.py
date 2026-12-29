@@ -919,6 +919,7 @@ def check_rich_text(app, options):
         "## Lake & sky\n**__Day__** ~~mist~~\n- Water\n- İz 🐾\n"
         "> <em>literal</em> \\*\\*plain\\*\\*\n`**Code**`\n</textarea><b>ice</b>"
     )
+    raw += "\n[**Lake**](/posts?x=1&y=2) [test](javascript:alert(1))"
     with server(app, **options) as port:
         saved = request(port, "GET", detail, 200)
         form = {"_method": "patch"}
@@ -934,7 +935,7 @@ def check_rich_text(app, options):
         edit = page(port, parent + "/edit", "tr")
         assert f"id='rich-{key}' name='{key}'" in edit and "Kalın" in edit
         assert f"for='rich-{key}'" in edit and "data-rich required" in edit
-        for invalid in ["****", "##  \n-  \n>  ", "**__ __**"]:
+        for invalid in ["****", "##  \n-  \n>  ", "**__ __**", "[** **](/path)"]:
             request(port, "PATCH", detail, 422, {field: invalid})
             post_form(port, parent, {**form, key: invalid}, 422)
         assert request(port, "GET", detail, 200) == saved
@@ -951,10 +952,15 @@ def check_rich_text(app, options):
                 "<ul><li>Water</li><li>İz 🐾</li></ul>",
                 "<blockquote>&lt;em&gt;literal&lt;/em&gt; **plain**</blockquote>",
                 "<code>**Code**</code>",
+                "<a href='/posts?x=1&amp;y=2' rel='nofollow noopener noreferrer'><strong>Lake</strong></a>",
+                "[test](javascript:alert(1))",
                 "&lt;/textarea&gt;&lt;b&gt;ice&lt;/b&gt;",
             ):
                 assert value in markup, (url, value)
             assert "<b>ice</b>" not in markup
+            assert "href='javascript:" not in markup
+            if not journal and url == feed:
+                assert "href='/projects/1/brief'>View brief</a>" in markup
         plain = "First\nSecond **bold** and `code`. **unfinished"
         request(port, "PATCH", detail, 200, {field: plain})
         assert (
@@ -963,7 +969,7 @@ def check_rich_text(app, options):
         )
         assert request(port, "PATCH", detail, 200, {field: saved[field]}) == saved
     print(
-        f"{app.name} formatting, literal HTML, empty marks, nested validation and restart passed"
+        f"{app.name} links, formatting, literal HTML, empty marks, nested validation and restart passed"
     )
 
 
