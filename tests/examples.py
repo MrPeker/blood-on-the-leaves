@@ -1,11 +1,14 @@
 """Exercise both example projects in clean directories."""
 
+import base64
+import hashlib
 import json
 import secrets
 import sqlite3
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPConnection
 from pathlib import Path
 from urllib.parse import urlencode
@@ -822,6 +825,133 @@ def check_journal_metrics(app, options):
             }
 
 
+def verify_mailbox(app, options, prefix, channel):
+    def command(action, *args, data=None, ok=True):
+        result = subprocess.run(
+            ["./app-server", f"mailbox:{action}", *args],
+            check=False,
+            env={**ENV, **options},
+            cwd=app,
+            capture_output=True,
+            timeout=20,
+            input=data,
+        )
+        assert (result.returncode == 0) == ok, (action, result.stdout, result.stderr)
+        return result.stdout
+
+    sender = "ada@example.invalid"
+    raw = b"From: ada@example.invalid\r\nSubject: New task\r\n\r\nMail <text>\r\n"
+
+    def receive(local, *, ok=True, source=raw):
+        recipient = f"{local}@inbox.example.invalid"
+        # Exercise the trusted input contract, including builds without the Go gateway.
+        envelope = {
+            "sender": sender,
+            "recipient": recipient,
+            "subject": "New task",
+            "body": "Mail <text>",
+            "source": base64.b64encode(source).decode(),
+            "digest": hashlib.sha256(recipient.encode() + source).hexdigest(),
+        }
+        return command("receive", data=json.dumps(envelope).encode(), ok=ok)
+
+    for suffix in ("", "+0", "+01", "+-1", "+1+2", "+9223372036854775808"):
+        receive(prefix + suffix, ok=False)
+    receive("unregistered+1", ok=False)
+    assert receive(prefix + "+1") == b"Queued\n"
+    assert receive(prefix + "+1") == b"Duplicate\n"
+    assert command("source", "1") == raw
+    assert b"1 pending 0" in command("status")
+    assert receive(prefix + "+999999") == b"Queued\n"
+    path = "/" + prefix
+    with server(app, **options) as port:
+        request(port, "POST", "/_leaves/inbound", 404, {}, **{"X-Leaves-Relay": "1"})
+        before = request(port, "GET", path, 200)
+        rev = channel_revisions(port)[channel]
+        with ThreadPoolExecutor(2) as workers:
+            results = b"".join(workers.map(command, ["work", "work"]))
+        assert (
+            results.count(b" delivered\n") == 1 and results.count(b" rejected\n") == 1
+        ), results
+        assert channel_revisions(port)[channel] == rev + 1
+    assert receive(prefix + "+1") == b"Duplicate\n"
+    command("retry", "1", ok=False)
+    status = command("status")
+    assert b"1 delivered 1" in status and sender.encode() not in status
+    with server(app, **options) as port:
+        rows = request(port, "GET", path, 200)
+        (new,) = [row for row in rows if row not in before]
+        if prefix == "tasks":
+            assert (
+                new["title"] == "New task"
+                and not new["done"]
+                and new["project_id"] == 1
+            )
+        else:
+            assert (
+                new["body"] == "Mail <text>"
+                and new["author"] == sender
+                and new["post_id"] == 1
+            )
+        assert (
+            int(
+                subprocess.check_output(
+                    ["./app-server", "cache:read", "recent-" + prefix],
+                    cwd=app,
+                    env={**ENV, **options},
+                )
+            )
+            == new["id"]
+        )
+        request(port, "DELETE", f"{path}/{new['id']}", 204)
+    if "PGDATABASE" in options or "LEAVES_DATABASE_URL" in options or prefix != "tasks":
+        return
+    # Fail the delivery receipt after the insert, then recover the expired claim.
+    db_path = app / "development.sqlite3"
+    assert (
+        receive("tasks+1", source=b"Message-ID: <retry@example.invalid>\r\n" + raw)
+        == b"Queued\n"
+    )
+    with sqlite3.connect(db_path) as db:
+        db.execute(
+            "CREATE TRIGGER fail_receipt BEFORE UPDATE ON leaves_inbound WHEN NEW.state='delivered' BEGIN SELECT RAISE(ABORT,'receipt'); END"
+        )
+    command("work", ok=False)
+    assert command("work") == b""
+    with sqlite3.connect(db_path) as db:
+        assert db.execute(
+            "SELECT count(*) FROM tasks WHERE title='New task'"
+        ).fetchone() == (0,)
+        ident, attempts = db.execute(
+            "SELECT id, attempts FROM leaves_inbound WHERE state='processing'"
+        ).fetchone()
+        assert attempts == 1
+        db.execute("DROP TRIGGER fail_receipt")
+        db.execute("UPDATE leaves_inbound SET changed=0 WHERE state='processing'")
+        db.execute(
+            "CREATE TRIGGER fail_task AFTER INSERT ON tasks BEGIN SELECT RAISE(ABORT,'insertion'); END"
+        )
+    assert b"failed" in command("work", ok=False)
+    with sqlite3.connect(db_path) as db:
+        assert db.execute(
+            "SELECT count(*) FROM tasks WHERE title='New task'"
+        ).fetchone() == (0,)
+        db.execute("DROP TRIGGER fail_task")
+        db.execute("UPDATE leaves_inbound SET changed=0 WHERE state!='failed'")
+    command("retry", str(ident))
+    assert command("purge") == b"Purged 2 message(s)\n"
+    command("source", "1", ok=False)
+    assert b"delivered" in command("work")
+    assert f"{ident} delivered 3".encode() in command("status")
+    with server(app, **options) as port:
+        (new,) = [
+            row
+            for row in request(port, "GET", "/tasks", 200)
+            if row["title"] == "New task"
+        ]
+        request(port, "DELETE", f"/tasks/{new['id']}", 204)
+
+
 def verify(base, databases=None):
     journal_options = databases["journal"] if databases else {}
     options = databases["board"] if databases else {}
@@ -973,6 +1103,8 @@ def verify(base, databases=None):
         {"title": "Check map", "done": True},
         "/board",
     )
+    verify_mailbox(base / "journal", journal_options, "comments", "CommentsChannel")
+    verify_mailbox(board, options, "tasks", "TasksChannel")
     if "LEAVES_DATABASE_URL" in options or "PGDATABASE" in options:
         print("Both PostgreSQL example applications passed")
         return

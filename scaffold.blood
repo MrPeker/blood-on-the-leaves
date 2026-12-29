@@ -64,7 +64,7 @@ priv fn files(dir: str, suffix: str) -> Vec<str> needs { std.sys.Fs } fails { st
     names
 }
 
-priv fn install(fileset: Vec<(str, str)>, config: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn install(fileset: Vec<(str, str)>, config: str, registry: str = "config/routes.blood") needs { std.sys.Fs } fails { std.sys.IoError } {
     let created: Vec<str> = []
     errdefer {
         for path in created.clone() { std.sys.Fs.remove(path) ?? () }
@@ -76,7 +76,7 @@ priv fn install(fileset: Vec<(str, str)>, config: str) needs { std.sys.Fs } fail
         std.sys.Fs.close(move fd)?
         result?
     }
-    std.sys.Fs.write_atomic("config/routes.blood", config)?
+    std.sys.Fs.write_atomic(registry, config)?
 }
 
 priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {

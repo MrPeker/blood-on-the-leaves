@@ -2,7 +2,7 @@
 
 Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite by default. You can generate a PostgreSQL application for development and testing.
 
-[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.24.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.24.0/leaves-0.24.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
+[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.25.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.25.0/leaves-0.25.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
 
 ## Run a blog
 
@@ -237,6 +237,23 @@ Read the [deployment instructions](https://leaves.mrpeker.com/docs#deployment) a
 
 Run `make test-production` to build the examples, run the database checks, and test the gateway with a real Blood process over HTTPS. This requires Go with the race detector and a native compiler.
 
+## Receive mail
+
+Use [Inbound mail](https://leaves.mrpeker.com/docs#mailboxes) to add a comment to a journal post or an open task to a project. The journal displays the sender address. Use disposable addresses in development.
+
+In a new application, generate the models and mailbox together.
+
+```sh
+leaves g scaffold Project name:string
+leaves g scaffold Task title:string project:references done:boolean
+leaves g mailbox tasks Task project_id:route title:subject done:false
+leaves db:migrate
+```
+
+Edit `app/mailboxes/tasks.blood` to check record permissions or change the mapping. A local process can pipe a message to `leaves-gateway receive`. For HTTPS, first configure a trusted relay that verifies each sender. The relay endpoint is off by default.
+
+Use `./app-server mailbox:work` to process messages. Run `./app-server mailbox:status` to check delivery. The worker keeps completed messages and duplicate keys for 30 days. Protect the database and backups.
+
 ## Monitor the gateway
 
 Both options are off by default. Set either variable before starting the HTTPS service.
@@ -323,9 +340,9 @@ Leaves and the two examples use the [MIT + No Capture License, version 1.1](LICE
 
 ## Upgrading
 
-Install 0.24 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. For replacement, update `app/nested.blood`, `config/nested.blood`, the generated child model and the browser assets together. Rebuild both the application and the gateway.
+Install 0.25 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Include `app/inbound.blood` and `config/mailboxes.blood`. Register the required mail handlers. Rebuild both the application and the gateway.
 
-Back up the database. Rehearse the upgrade on a copy. Move custom scripts to `app/assets/javascripts`. Run `leaves assets:precompile` and rebuild. This release adds no database tables to 0.23. Apply any pending migrations. Run `leaves db:verify` before starting the new server. Skip the seed script. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for earlier releases.
+Back up the database. Rehearse the upgrade on a copy. Move custom scripts to `app/assets/javascripts`. Run `leaves assets:precompile` and rebuild. Run `leaves db:migrate`. Apps with registered mailboxes need the new `leaves_inbound` table. Run `leaves db:verify` before starting the new server. Skip the seed script. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for earlier releases.
 
 ## Scope and limits
 
@@ -338,6 +355,6 @@ The design draws on the [Rails guides](https://guides.rubyonrails.org/). Leaves 
 | Models | Typed CRUD, filters, association preloading, polymorphic references with explicit parent types, one-to-one and collection writes, optional child replacement, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination and constraints | Adding parent types without a schema change, nullable references, routing across databases and replicas |
 | Controllers and views | Singular, nested and shallow resource routes, prefixes, action filters, named paths, polymorphic paths and URLs, standalone pages, HTML forms, JSON, PATCH, custom routes, local and shared HTTPS sessions, origin checks, one-time notices and development page refresh | Deeper nesting, mounted engines, host constraints, full localization and code reload within a running process |
 | Operations | SQLite and PostgreSQL migrations, pooled PostgreSQL connections with verified TLS, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery, a service launcher, JSON access logs, health checks and local Prometheus metrics | Multi-node orchestration, distributed tracing, alerts and disaster recovery drills at scale |
-| Other Rails components | Shared layout, fingerprinted assets, automatic stylesheet updates, CSS and script references, binary attachments, outgoing mail queue, sendmail adapter, cache, inline formatting, named and per-record WebSocket subscriptions, ordered JSON broadcasts, transactional channel actions and reader/editor roles | Inbound mail, visual editor, durable event delivery and replay, account recovery, per-record permissions |
+| Other Rails components | Shared layout, fingerprinted assets, automatic stylesheet updates, CSS and script references, binary attachments, inbound mailboxes, outgoing mail queue, sendmail adapter, cache, inline formatting, named and per-record WebSocket subscriptions, ordered JSON broadcasts, transactional channel actions and reader/editor roles | Provider-specific mail adapters, automatic replies, visual editor, durable event delivery and replay, account recovery, per-record permissions |
 
 This release is experimental. It has no independent security audit, load certification or high-availability guarantee. Only the tested compiler version is supported. The Blood project describes its runtime as pre-alpha. See the [upstream notes](https://github.com/anomalyco/blood/tree/v0.0.26) before using it.

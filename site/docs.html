@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.24.0/leaves-0.24.0.zip">Leaves 0.24.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.24.0.zip
-cd leaves-0.24.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.25.0/leaves-0.25.0.zip">Leaves 0.25.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.25.0.zip
+cd leaves-0.25.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -134,7 +134,7 @@ for post in posts {
       <h1>Nested writes</h1>
       <p>Save a post and its comments in one transaction. If any change fails, the database rolls back the entire request.</p>
       <h2>Enable a collection</h2>
-      <p>Start in a new directory with Leaves 0.24. Generate the parent first. The child needs a reference to the parent.</p>
+      <p>Start in a new directory with Leaves 0.25. Generate the parent first. The child needs a reference to the parent.</p>
       <pre>leaves new notebook
 cd notebook
 leaves g scaffold Post title:string body:text
@@ -627,6 +627,71 @@ let value = app.cache_read("intro")? ?? "Expired"
 app.cache_delete("intro")?</pre>
       <p>Call these functions from a database handler. The lifetime is in seconds. Expired entries return no value. Use <code>leaves cache:write intro Welcome 60</code>, <code>leaves cache:read intro</code> or <code>leaves cache:delete intro</code> from the command line. Clear the table with <code>leaves cache:clear</code>. Use a separate key for each user when content differs.</p>
     </article>
+    <article id="mailboxes">
+      <h1>Inbound mail</h1>
+      <p>A mailbox turns a message into an application record. The journal adds a comment to a post. The board adds an open task to a project. Both applications store the message before a worker runs the handler.</p>
+      <h2>Try the journal locally</h2>
+      <p>Run <code>make leaves gateway</code> in the framework directory. Put both executables on PATH. Use a fresh <a href="#examples">journal checkout</a>. The journal already has a mailbox.</p>
+      <pre>blood build --dev -o app-server
+./app-server db:seed
+export LEAVES_MAILBOX_DOMAIN=inbox.example.invalid
+export LEAVES_MAILBOX_SENDERS=ada@example.invalid
+export LEAVES_ENVELOPE_FROM=ada@example.invalid
+export LEAVES_ENVELOPE_TO=comments+1@inbox.example.invalid
+leaves-gateway receive &lt;&lt;'MAIL'
+From: ada@example.invalid
+Subject: Observation
+Message-ID: &lt;journal-1@example.invalid&gt;
+
+The west bank is clear.
+MAIL
+./app-server mailbox:status
+./app-server mailbox:work
+./app-server</pre>
+      <p>Open <a href="http://127.0.0.1:3000/read">the journal</a>. Look under the first post. The new comment shows the sender address and the plain text body. Use disposable addresses for tests.</p>
+      <p>The local command trusts the process that sets the envelope addresses. It sends no mail. Never take the envelope sender from an unverified message header.</p>
+      <h2>Register a mailbox</h2>
+      <p>In a new app, generate the models first. Map every input field once. The generator registers the route in <code>config/mailboxes.blood</code> and creates <code>app/mailboxes/tasks.blood</code>.</p>
+      <pre>leaves g scaffold Project name:string
+leaves g scaffold Task title:string project:references done:boolean
+leaves g mailbox tasks Task project_id:route title:subject done:false
+leaves db:migrate</pre>
+      <p>Create a project. Send a message to <code>tasks+1@inbox.example.invalid</code> for project 1. The board uses this same rule. A missing project or invalid title prevents the write.</p>
+      <ul>
+        <li>Use a lowercase name of up to 44 characters. Start with a letter. Use letters, digits and underscores.</li>
+        <li>Use <code>route</code> once for an integer field. The address must then include a positive record ID after a plus sign. Omit leading zeros. Without this mapping, use the name alone.</li>
+        <li>Map a text field to <code>sender</code>, <code>recipient</code>, <code>subject</code> or <code>body</code>. Include at least one such field. Use <code>true</code> or <code>false</code> for a Boolean.</li>
+      </ul>
+      <p>For the journal, the registration command is <code>leaves g mailbox comments Comment post_id:route author:sender body:body</code>. Edit the handler to add record permissions or change validation. Rebuild after changes.</p>
+      <h2>Connect a trusted relay</h2>
+      <p>The HTTPS endpoint is off by default. Use a relay that verifies the sender and supplies the actual envelope addresses. Every approved sender can write to all registered addresses unless your handler restricts access.</p>
+      <p>Follow <a href="#deployment">HTTPS deployment</a>. Run the migration before startup. Set the recipient domain and a comma-separated list of exact sender addresses. Use a separate private key file. Keep it outside the project.</p>
+      <pre>umask 077
+openssl rand -hex 32 &gt; /run/secrets/leaves-mail.key
+export LEAVES_MAILBOX_KEY_FILE=/run/secrets/leaves-mail.key
+export LEAVES_MAILBOX_DOMAIN=inbox.example.invalid
+export LEAVES_MAILBOX_SENDERS=ada@example.invalid,leo@example.invalid
+python3 scripts/serve.py --mailbox-seconds 5</pre>
+      <p>Create the key once. Give the relay the key through a secure channel. Use the same key on each gateway. Add <code>--worker-seconds 5</code> to run the job worker too. You can also run the mailbox worker separately.</p>
+      <p>Send one HTTPS POST per recipient to <code>/_leaves/relay</code>. Send the original message bytes as the request body. Omit browser cookies and the Origin header. The relay must set these headers.</p>
+      <pre>Authorization: Bearer &lt;64 hexadecimal characters&gt;
+Content-Type: message/rfc822
+X-Leaves-Envelope-From: ada@example.invalid
+X-Leaves-Envelope-To: tasks+1@inbox.example.invalid</pre>
+      <p>HTTP 202 means queued. HTTP 200 means duplicate. Neither response confirms that a handler created a record. Retry a timeout or HTTP 503 with the same message. Check credentials for 401, sender and envelope for 403, size for 413, media type for 415 and message or route for 422.</p>
+      <p>Use one matching From address. The gateway reads the first plain text part in UTF-8 or US-ASCII. It accepts quoted-printable and base64 text. HTML alone and empty bodies fail. The original source retains attachments.</p>
+      <p>The limits are 256 KiB for the message, 64 KiB for decoded plain text and 1 KiB for the decoded subject. The parser checks at most 40 parts including the root. It permits five levels below the root.</p>
+      <h2>Recover a delivery</h2>
+      <pre>./app-server mailbox:status
+./app-server mailbox:retry 7
+./app-server mailbox:work
+./app-server mailbox:purge</pre>
+      <p>Status shows counts and the last 100 IDs with their states and attempt counts. The worker claims up to 100 messages per run. A later worker can recover an abandoned processing claim after five minutes.</p>
+      <p>The worker commits the record and delivery state together. Model callbacks run after commit. Keep external actions out of the transaction. The database cannot undo an external action.</p>
+      <p>A rejected message needs a correction and a new Message-ID. A failed message needs investigation. Correct the cause and retry its ID. The worker exits with an error if a handler fails. Leaves sends no automatic replies.</p>
+      <p>Use <code>./app-server mailbox:source 7</code> only with protected output. It writes the complete message to standard output. Protect the database and backups. The journal displays sender addresses to readers.</p>
+      <p>The worker and purge command remove delivered, rejected and failed messages after 30 days. Application records have a separate lifetime. Until removal, the same sender, recipient and Message-ID identify a duplicate. Without a Message-ID, the gateway compares the original bytes for that sender and recipient.</p>
+    </article>
     <article id="examples">
       <h1>Example projects</h1>
       <p>Install the CLI from <a href="#start">Getting started</a>. Each example has its own database. Load the seed data once.</p>
@@ -649,6 +714,7 @@ cd leaves-board
 leaves db:seed
 leaves server -p 3200</pre>
       <p>Open <a href="http://127.0.0.1:3200/board">the board</a>. Select New project. Add a brief and tasks, then save. Editors can select the project name to edit the project and its brief. Readers can select a project or task to view its details. Select the brief to edit it separately. Try <code>/api/v1/projects/1/brief</code> for read-only access. Select Open recent task to view a task saved in the last hour. Select an existing task to change its status. The project URL identifies which tasks you can edit there. Try the read-only <a href="http://127.0.0.1:3200/api/v1/tasks">task list</a>. Use <strong>Add note</strong> for a project. Select <strong>Task notes</strong> for a task. The README shows how to close a project with a queued job.</p>
+      <p>Use <a href="#mailboxes">inbound mail</a> to add a comment or task. Both examples include a handler. The HTTPS relay stays off until you configure it.</p>
       <h2>Import several records</h2>
       <p>Each example accepts a JSON array of new records. Each item has its own <a href="#callbacks">savepoint</a>. The first command imports a post with a location, label and comment. The second imports a project with a note and rejects a second project with the same name.</p>
       <pre>curl http://127.0.0.1:3100/imports/posts \
@@ -971,6 +1037,9 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.25.0</h2>
+      <p>Register an <a href="#mailboxes">inbound mailbox</a>. Queue local mail or accept messages from a trusted relay. The journal creates comments. The board creates open tasks.</p>
+      <p>Back up the database. Generate a fresh app and port your changes. Update the server, gateway and launcher together. Include <code>app/inbound.blood</code> and <code>config/mailboxes.blood</code>. Register a handler before migration. Run <code>leaves db:migrate</code> to create <code>leaves_inbound</code> for apps with mailboxes. Run <code>leaves db:verify</code> before startup.</p>
       <h2>0.24.0</h2>
       <p>Choose explicit or automatic <a href="#nested">replacement</a> for a single related record. The board checks the old brief ID before replacement. The journal keeps the location ID during updates. Existing associations keep their original behavior.</p>
       <p>Back up the database. Generate a fresh application and port your changes. Update <code>app/nested.blood</code>, the child model, <code>config/nested.blood</code> and the browser assets together. Run <code>leaves assets:precompile</code> and rebuild. No schema change is necessary for an upgrade from 0.23.</p>

@@ -141,6 +141,34 @@ test "replacement is opt-in on unique references and needs transactional writers
     }
 }
 
+test "mailbox generation checks model fields and preserves existing routes and handlers" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null } {
+        for dir in ["app/controllers", "app/models", "app/views", "app/jobs", "config", "db/migrate", "test"] {
+            std.sys.Fs.make_dir_all(dir)?
+        }
+        std.sys.write_text("app/transactions.blood", TRANSACTIONS)?
+        std.sys.write_text("app/inbound.blood", INBOUND)?
+        std.sys.write_text("config/mailboxes.blood", MAILBOX_CONFIG)?
+        std.sys.write_text("config/routes.blood", callback_registry(routes([], [], [], []), [], true))?
+        assert scaffold(["g", "model", "Note", "title:string", "done:boolean"])? == 0
+        let args: Vec<str> = ["g", "mailbox", "notes", "Note", "title:subject", "done:false"]
+        assert add_mailbox(["g", "mailbox", "notes", "Note", "title:subject"])? == 1
+        assert add_mailbox(["g", "mailbox", "notes", "Note", "title:route", "done:sender"])? == 1
+        let bad: Option<u8> = try add_mailbox(["g", "mailbox", "notes", "Note", "title:body", "title:subject"])
+        assert bad.is_none()
+        assert !std.sys.Fs.exists("app/mailboxes/notes.blood")?
+        assert std.sys.Fs.read_text("config/mailboxes.blood")? == MAILBOX_CONFIG
+        assert add_mailbox(args)? == 0
+        let config = std.sys.Fs.read_text("config/mailboxes.blood")?
+        assert config.contains("mailbox_notes.process")
+        assert std.sys.Fs.read_text("app/mailboxes/notes.blood")?.contains("resource_notes.create_in")
+        std.sys.write_text("app/mailboxes/notes.blood", "edited")?
+        assert add_mailbox(args)? == 1
+        assert std.sys.Fs.read_text("config/mailboxes.blood")? == config
+        assert std.sys.Fs.read_text("app/mailboxes/notes.blood")? == "edited"
+    }
+}
+
 test "register model callbacks without adding routes and preserve the index on failure" {
     provide { std.sys.MemFs, std.sys.Stdio.Null } {
         for dir in ["app/controllers", "app/models", "app/views", "app/jobs", "config", "db/migrate", "test"] {

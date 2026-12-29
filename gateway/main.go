@@ -49,9 +49,13 @@ func secretFile(name string) []byte {
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "receive" {
+		receiveLocal()
+		return
+	}
 	if len(os.Args) > 1 {
 		if len(os.Args) != 4 || os.Args[1] != "user" {
-			log.Fatal("usage: leaves-gateway user NAME reader|editor < password-file")
+			log.Fatal("usage: leaves-gateway user NAME reader|editor < password-file or leaves-gateway receive < message.eml")
 		}
 		if err := userLine(os.Args[2], os.Args[3], os.Stdin, os.Stdout); err != nil {
 			log.Fatal(err)
@@ -79,6 +83,9 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	gate := newGateway(u.Host, key, target, auth)
+	if os.Getenv("LEAVES_MAILBOX_KEY_FILE") != "" {
+		gate.enableRelay()
+	}
 	if err := gate.configureSessions(os.Getenv("LEAVES_SESSION_STORE")); err != nil {
 		log.Fatal(err)
 	}
@@ -122,6 +129,7 @@ type gateway struct {
 	updates   hub
 	access    *log.Logger
 	metrics   *gatewayMetrics
+	mailbox   *mailPolicy
 }
 
 func gatewayTransport() *http.Transport {
@@ -222,6 +230,10 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (g *gateway) serve(w http.ResponseWriter, r *http.Request) {
 	if r.Host != g.host || r.URL.IsAbs() {
 		http.Error(w, "Invalid host", 421)
+		return
+	}
+	if r.URL.Path == "/_leaves/relay" {
+		g.relay(w, r)
 		return
 	}
 	if r.Method != "GET" && r.Method != "POST" && r.Method != "PUT" && r.Method != "PATCH" && r.Method != "DELETE" {

@@ -53,6 +53,7 @@ priv fn register_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } 
     add_route(mut b, .Get, "/_leaves/metrics", QUEUE_METRICS)?
     add_route(mut b, .Get, "/_leaves/channels", CHANNEL_INDEX)?
     add_route(mut b, .Post, "/_leaves/actions", CHANNEL_ACTION)?
+    add_route(mut b, .Post, "/_leaves/inbound", INBOUND_MAIL)?
     add_route(mut b, .Post, "/_leaves/sessions", GATEWAY_SESSION)?
     add_route(mut b, .Post, "/session", LOGIN)?
     add_route(mut b, .Delete, "/session", LOGOUT)?
@@ -103,6 +104,11 @@ priv fn handle_request(mut req: http.Request, auth: str, dev: str) -> http.Respo
         if req.route_id == GATEWAY_SESSION {
             if !auth.starts_with("Gateway ") || req.header("X-Leaves-Store").is_none() { return http.Response.status_json(404) }
             return gateway_session(req)?
+        }
+        if req.route_id == INBOUND_MAIL {
+            if !auth.starts_with("Gateway ") || req.header("X-Leaves-Relay") != .Some("1") { return http.Response.status_json(404) }
+            if media(req) != "application/json" { return http.Response.status_json(415) }
+            return http.Response.status_json(receive_mail(req.json<InboundMail>()?)?)
         }
         if req.route_id == CHANNEL_ACTION {
             if !auth.starts_with("Gateway ") || req.header("X-Leaves-Action").is_none() { return http.Response.status_json(404) }
@@ -188,16 +194,17 @@ priv fn prepare(action: str, production: bool) -> Option<u16> needs {
     sql.Db, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Fs,
 } fails { std.sys.IoError, sql.Error, std.Malformed, std.Overflow } {
     let live = action == "sessions:clear" || action == "sessions:revoke" || action == "broadcast" || action == "publish" || action == "server"
-    let operational = live || action.starts_with("jobs:") || action.starts_with("mail:") || action.starts_with("cache:")
+    let mailbox = action.starts_with("mailbox:")
+    let operational = live || mailbox || action.starts_with("jobs:") || action.starts_with("mail:") || action.starts_with("cache:")
     if operational {
         if production {
             verify_schema()?
         } else if postgres() {
-            if !has_table("leaves_revision")? || !has_table("leaves_streams")? || !has_table("leaves_messages")? || !has_table("leaves_gateway_sessions")? || !has_table("leaves_login_limits")? || applied()?.len() < history().len() {
+            if !has_table("leaves_revision")? || !has_table("leaves_streams")? || !has_table("leaves_messages")? || !has_table("leaves_gateway_sessions")? || !has_table("leaves_login_limits")? || (has_mailboxes() && !has_table("leaves_inbound")?) || applied()?.len() < history().len() {
                 let _ = migrate()?
             }
             verify_schema()?
-        } else if live || action.starts_with("jobs:") {
+        } else if live || mailbox || action.starts_with("jobs:") {
             let _ = migrate()?
         } else {
             prepare_services()?
@@ -225,6 +232,10 @@ priv fn prepare(action: str, production: bool) -> Option<u16> needs {
             if std.sys.Env.arg(3).is_some() { fail std.Malformed { at: 0 } }
             broadcast_record(channel, std.num.parse_i64(item) ?? fail std.Malformed { at: 0 })?
         } else { broadcast(channel)? }
+        return .None
+    }
+    if mailbox {
+        mailbox_task(action)?
         return .None
     }
     if action.starts_with("mail:") || action.starts_with("cache:") {
@@ -311,6 +322,7 @@ priv fn apply_migrations() -> u64 needs { sql.Db } fails { sql.Error } {
     prepare_sessions()?
     prepare_gateway_sessions()?
     prepare_services()?
+    if has_mailboxes() { prepare_inbound()? }
     prepare_attachments()?
     prepare_live()?
     total
@@ -337,6 +349,7 @@ priv fn verify_schema() needs { sql.Db } fails { sql.Error } {
     if applied()?.len() != history().len() { fail .Usage }
     if sql.scalar<i64>("SELECT count(*) FROM leaves_revision WHERE id=1", [])? != 1 { fail .Usage }
     let required: Vec<str> = ["leaves_cache", "leaves_mail", "leaves_sessions", "leaves_streams", "leaves_messages", "leaves_gateway_sessions", "leaves_login_limits"]
+    if has_mailboxes() { required.push("leaves_inbound") }
     if !job_names().is_empty() {
         required.push("leaves_jobs")
         required.push("leaves_schedules")
@@ -459,7 +472,7 @@ pub fn index() -> http.Response {
 
 priv const SQLITE: str = r###"        let file = std.sys.Env.var("LEAVES_DATABASE") ?? "$env.sqlite3"
         if action == "about" {
-            std.sys.Stdio.write_out("Leaves 0.24.0\nEnvironment: $env\nDatabase: $file\n")?
+            std.sys.Stdio.write_out("Leaves 0.25.0\nEnvironment: $env\nDatabase: $file\n")?
             return
         }
         if production {
@@ -474,7 +487,7 @@ priv const SQLITE: str = r###"        let file = std.sys.Env.var("LEAVES_DATABAS
 "###
 
 priv const POSTGRES: str = r###"        if action == "about" {
-            std.sys.Stdio.write_out("Leaves 0.24.0\nEnvironment: $env\nDatabase: PostgreSQL\n")?
+            std.sys.Stdio.write_out("Leaves 0.25.0\nEnvironment: $env\nDatabase: PostgreSQL\n")?
             return
         }
         if production {

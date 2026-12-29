@@ -1,6 +1,6 @@
 # Project board
 
-An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.24 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
+An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.25 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
 Run these commands from this directory. Seed a new database once.
 
@@ -26,6 +26,35 @@ Select **Open recent task** to view a task that someone recently saved. The link
 The [model callback](https://leaves.mrpeker.com/docs#callbacks) in `app/models/tasks.blood` stores the ID after the transaction commits. A rejected edit keeps the previous link. Direct SQL and seed data skip the callback.
 
 Use local test data only in development. The server listens on loopback. The default configuration lets any local client change data.
+
+## Add a task by email
+
+Build the framework with `make gateway`. Put `leaves-gateway` on PATH. Use the seeded local database. Stop the development server before the build.
+
+```sh
+blood build --dev -o app-server
+./app-server db:migrate
+export LEAVES_MAILBOX_DOMAIN=inbox.example.invalid
+export LEAVES_MAILBOX_SENDERS=ada@example.invalid
+export LEAVES_ENVELOPE_FROM=ada@example.invalid
+export LEAVES_ENVELOPE_TO=tasks+1@inbox.example.invalid
+leaves-gateway receive <<'MAIL'
+From: ada@example.invalid
+Subject: Review cover
+Message-ID: <board-1@example.invalid>
+
+Please check the title.
+MAIL
+./app-server mailbox:work
+./app-server mailbox:status
+./app-server
+```
+
+Open [/board](http://127.0.0.1:3000/board). Check project 1. The subject becomes the task title. The new task starts in the open column. The command processes the message locally. It sends no mail.
+
+Send the same input twice. The second command reports `Duplicate` while the first message remains in the database. Change the Message-ID for a new message. Edit `app/mailboxes/tasks.blood` to change how the handler creates records.
+
+The local command trusts the process that sets the envelope. In production, use a trusted relay that verifies the sender. Each approved sender can write to every registered address. See [Inbound mail](https://leaves.mrpeker.com/docs#mailboxes) for access rules, retries and retention.
 
 ## Styles and browser assets
 
@@ -191,7 +220,7 @@ The first notice appears on the board. The second appears only on the page for t
 
 A notice appears as plain text. It does not reload the page. New subscribers receive future messages only. The database retains up to 256 messages across all channels. Keep sensitive data out of messages and shell arguments. See [live updates](https://leaves.mrpeker.com/docs#access).
 
-Back up the database. Update the application and gateway together to 0.24. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
+Back up the database. Update the application and gateway together to 0.25. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
 
 Open `/board` over HTTPS. Run `./app-server broadcast BoardChannel` in the same database environment to refresh connected pages. Run `./app-server broadcast ReviewChannel` to notify subscribers to the editor-only channel. The board does not subscribe to that channel.
 

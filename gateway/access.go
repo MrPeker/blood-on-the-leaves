@@ -90,7 +90,7 @@ func (g *gateway) observe(w http.ResponseWriter, r *http.Request) {
 		e.Method = "OTHER"
 	}
 	switch r.URL.Path {
-	case "/signin", "/session", "/cable", "/favicon.ico":
+	case "/signin", "/session", "/cable", "/favicon.ico", "/_leaves/relay":
 		e.Route = r.URL.Path
 	}
 	if g.metrics != nil {

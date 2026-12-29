@@ -24,8 +24,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--gateway", default="leaves-gateway")
     parser.add_argument("--worker-seconds", type=int)
+    parser.add_argument("--mailbox-seconds", type=int)
     args = parser.parse_args()
-    if args.worker_seconds is not None and args.worker_seconds < 1:
+    schedules = {"jobs": args.worker_seconds, "mailbox": args.mailbox_seconds}
+    if any(seconds is not None and seconds < 1 for seconds in schedules.values()):
         parser.error("Worker interval must be positive")
     os.umask(0o077)
     if os.environ.get("LEAVES_ENV") != "production":
@@ -60,7 +62,17 @@ def main():
             ],
             check=True,
         )
-    subprocess.run(["./app-server", "db:verify"], check=True)
+    app_env = {
+        k: v for k, v in os.environ.items() if not k.startswith("LEAVES_MAILBOX_")
+    }
+    subprocess.run(["./app-server", "db:verify"], env=app_env, check=True)
+    if args.mailbox_seconds or os.environ.get("LEAVES_MAILBOX_KEY_FILE"):
+        subprocess.run(
+            ["./app-server", "mailbox:status"],
+            env=app_env,
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
     stopping = False
 
     def shutdown(*_):
@@ -70,13 +82,13 @@ def main():
     signal.signal(signal.SIGTERM, shutdown)
     signal.signal(signal.SIGINT, shutdown)
     children = []
-    worker = None
+    workers = {}
     try:
         # Only the child that bound the expected port can report startup here.
         with tempfile.TemporaryDirectory(prefix="leaves-") as directory:
             marker = Path(directory) / "listener"
             app = subprocess.Popen(
-                ["./app-server"], env={**os.environ, "LEAVES_READY_DIR": directory}
+                ["./app-server"], env={**app_env, "LEAVES_READY_DIR": directory}
             )
             children.append(app)
             deadline = time.monotonic() + 30
@@ -100,20 +112,28 @@ def main():
             )
         }
         children.append(subprocess.Popen([args.gateway], env=gateway_env))
-        due = time.monotonic()
+        due = dict.fromkeys(schedules, time.monotonic())
         while not stopping:
             if any(child.poll() is not None for child in children):
                 sys.exit("A server exited. Stopping the service.")
-            if worker is not None and worker.poll() is not None:
-                if worker.returncode:
-                    print("Job worker failed. Check jobs:status.", file=sys.stderr)
-                worker = None
-                due = time.monotonic() + args.worker_seconds
-            if args.worker_seconds and worker is None and time.monotonic() >= due:
-                worker = subprocess.Popen(["./app-server", "jobs:work"])
+            for name, seconds in schedules.items():
+                if seconds is None:
+                    continue
+                worker = workers.get(name)
+                if worker is not None and worker.poll() is not None:
+                    if worker.returncode:
+                        print(
+                            f"{name}:work failed. Check {name}:status.", file=sys.stderr
+                        )
+                    del workers[name]
+                    due[name] = time.monotonic() + seconds
+                if name not in workers and time.monotonic() >= due[name]:
+                    workers[name] = subprocess.Popen(
+                        ["./app-server", f"{name}:work"], env=app_env
+                    )
             time.sleep(0.25)
     finally:
-        if worker is not None:
+        for worker in workers.values():
             stop(worker)
         for child in reversed(children):
             stop(child)

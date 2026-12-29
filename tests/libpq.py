@@ -50,6 +50,8 @@ def service(app, env, call, *, stderr=None):
         "--worker-seconds",
         "1",
     ]
+    if env.get("LEAVES_MAILBOX_KEY_FILE"):
+        cmd.extend(["--mailbox-seconds", "1"])
     proc = subprocess.Popen(cmd, cwd=app, env=env, stderr=stderr)
     try:
         for _ in range(150):
@@ -227,6 +229,72 @@ def verify_connection(app, options):
     )
 
 
+def verify_relay(app, env, ctx, port, call, editor, reader, project):
+    sender = env["LEAVES_MAILBOX_SENDERS"]
+    recipient = f"tasks+{project}@inbox.example.invalid"
+    key = Path(env["LEAVES_MAILBOX_KEY_FILE"]).read_text()
+    raw = (
+        f"From: {sender}\r\nSubject: Relay test\r\nMessage-ID: <relay@example.invalid>\r\n"
+        "Content-Type: text/plain; charset=utf-8\r\n\r\nSensitive note\r\n"
+    ).encode()
+
+    def submit(status, **overrides):
+        headers = {
+            "Authorization": "Bearer " + key,
+            "Content-Type": "message/rfc822",
+            "X-Leaves-Envelope-From": sender,
+            "X-Leaves-Envelope-To": recipient,
+            **overrides,
+        }
+        client = HTTPSConnection("localhost", port, timeout=12, context=ctx)
+        try:
+            client.request("POST", "/_leaves/relay", raw, headers)
+            reply = client.getresponse()
+            assert reply.status == status, (reply.status, status)
+            assert reply.read() == b""
+        finally:
+            client.close()
+
+    call("POST", "/_leaves/inbound", 404, editor, {"subject": "example"})
+    submit(401, Authorization="Bearer invalid", Cookie=editor)
+    submit(403, Origin=env["LEAVES_ORIGIN"])
+    submit(403, **{"X-Leaves-Envelope-From": "unknown@example.invalid"})
+    submit(422, **{"X-Leaves-Envelope-To": "unknown@inbox.example.invalid"})
+    submit(202)
+    submit(200)
+    result = subprocess.run(
+        [GATEWAY, "receive"],
+        input=raw,
+        capture_output=True,
+        cwd=app,
+        check=True,
+        env={**env, "LEAVES_ENVELOPE_FROM": sender, "LEAVES_ENVELOPE_TO": recipient},
+    )
+    assert result.stdout == b"Duplicate\n"
+    for _ in range(100):
+        rows = [
+            row
+            for row in call("GET", "/tasks", 200, reader)
+            if row["title"] == "Relay test"
+        ]
+        if rows:
+            break
+        time.sleep(0.1)
+    (task,) = rows
+    assert task["project_id"] == project and not task["done"]
+    assert psql(env, "SELECT state,attempts FROM leaves_inbound") == "delivered|1"
+    assert (
+        subprocess.check_output(
+            ["./app-server", "mailbox:source", "1"], cwd=app, env=env
+        )
+        == raw
+    )
+    call("DELETE", f"/tasks/{task['id']}", 204, editor)
+    print(
+        "Trusted relay, local delivery, raw message recovery and mailbox worker passed"
+    )
+
+
 def verify_service(base, options):
     app = base / "board"
     gate = base / "gate"
@@ -298,6 +366,7 @@ def verify_service(base, options):
                     "Host": f"localhost:{port}",
                     "X-Request-Id": "forged",
                     "X-Leaves-Poll": "metrics",
+                    "X-Leaves-Relay": "1",
                 },
             )
             reply = client.getresponse()
@@ -344,8 +413,14 @@ def verify_service(base, options):
         else:
             sock.close()
             raise AssertionError("Unexpected gateway traffic on the occupied port")
+    mailbox_key = base / "mailbox.key"
+    mailbox_key.write_text(secrets.token_hex(32))
+    mailbox_key.chmod(0o600)
     monitored = {
         **env,
+        "LEAVES_MAILBOX_KEY_FILE": str(mailbox_key),
+        "LEAVES_MAILBOX_DOMAIN": "inbox.example.invalid",
+        "LEAVES_MAILBOX_SENDERS": "ada@example.invalid",
         "LEAVES_MONITOR_PORT": str(monitor_port),
         "LEAVES_ACCESS_LOG": "json",
     }
@@ -473,6 +548,7 @@ def verify_service(base, options):
         imported = call("POST", "/imports/projects", 200, editor, batch)
         assert [item["status"] for item in imported] == [409, 201]
         imported_id = imported[1]["id"]
+        verify_relay(app, monitored, ctx, port, call, editor, reader, saved["id"])
         task("jobs:enqueue", "close_project", str(saved["id"]))
         for _ in range(100):
             rows = call("GET", "/tasks", 200, reader)
@@ -502,6 +578,10 @@ def verify_service(base, options):
         "monitor-private-token",
         "Check binding",
         "operator@example.invalid",
+        monitored["LEAVES_MAILBOX_SENDERS"],
+        mailbox_key.read_text(),
+        "Relay test",
+        "Sensitive note",
         notes,
     ):
         assert secret not in logs and secret not in report
@@ -524,6 +604,7 @@ def verify_service(base, options):
 
     with service(app, env, call), service(app, alt, peer):
         cookie = login("editor")
+        call("POST", "/_leaves/relay", 404, cookie)
         assert peer("GET", "/tasks", 200, cookie) == rows
         stored = psql(env, "SELECT * FROM leaves_gateway_sessions")
         assert cookie.split("=", 1)[1] not in stored and "|editor|" in stored
