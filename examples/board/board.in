@@ -12,6 +12,7 @@ priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
     let shortcut = ""
     let body = ""
     let projects = app.resource_projects.scope().order("name")?.load()?
+    let briefs = app.resource_briefs.preload_one_project_id(projects.view_of())?
     let by_project = app.resource_tasks.preload_project_id(projects.view_of())?
     if projects.is_empty() { body.push("<p>Create a project to start.</p>") }
     for project in projects {
@@ -33,7 +34,10 @@ priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
                 remaining += 1
             }
         }
-        body.push("<section><header><h2>${html.escape_text(project.name)}</h2><a href='${app.route_project_tasks(project.id).new_path()}'>Add task to project #${project.id}</a></header>")
+        body.push("<section><header><h2><a href='/projects/${project.id}/edit'>${html.escape_text(project.name)}</a></h2><a href='${app.route_project_tasks(project.id).new_path()}'>Add task to project #${project.id}</a></header>")
+        if briefs.remove(project.id) is .Some(brief) {
+            body.push("<p>${html.escape_text(brief.summary)}</p>")
+        }
         body.push("<div class='board'><div><h3>Open ($remaining)</h3>$open</div><div><h3>Done</h3>$closed</div></div></section>")
     }
     app.layout(200, "Project board", "$header$shortcut$body")

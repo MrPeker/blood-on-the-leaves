@@ -7,29 +7,27 @@ priv struct ImportResult {
 }
 
 priv fn import_one(mut tx: Transaction, value: std.json.Value) -> i64 needs { sql.Db } fails { sql.Error, http.Answered } {
-    let .Object { keys, values } = value.clone() else { fail reject(422) }
-    let allowed: Vec<str> = [@fields, "@child_attributes"]
+    let .Object { keys, .. } = value.clone() else { fail reject(422) }
+    let allowed: Vec<str> = [@fields, "@child_attributes", "@one_attributes"]
     let seen: Vec<str> = []
-    let children: Vec<std.json.Value> = []
     for i in 0..keys.len() {
         let key = keys.get(i)
         if !allowed.contains(key) || seen.contains(key) { fail reject(422) }
         seen.push(key.clone())
-        if key != "@child_attributes" { continue }
-        let .List { items } = values.get(i) else { fail reject(422) }
-        for j in 0..items.len() {
-            let .Object { keys: fields, .. } = items.get(j) else { fail reject(422) }
+    }
+    let groups = nested_groups(value, "@parent", [@fields])?
+    for group in groups {
+        for item in group.items {
+            let .Object { keys: fields, .. } = item.clone() else { fail reject(422) }
             for k in 0..fields.len() {
                 if fields.get(k) == "id" || fields.get(k) == "_destroy" { fail reject(422) }
             }
-            children.push(items.get(j).clone())
         }
     }
     let input = std.json.decode<resource_@parent.Input>(std.json.encode(value)) ?? fail reject(422)
     if !resource_@parent.valid(input) { fail reject(422) }
     let saved = resource_@parent.create_in(mut tx, input)?
-    let groups = [Collection { name: "@child_attributes", items: move children }]
-    write_children(mut tx, "@parent", saved.id, groups)?
+    write_children(mut tx, "@parent", saved.id, groups.view_of())?
     saved.id
 }
 
@@ -44,8 +42,9 @@ priv fn import_rows(req: http.Request) -> http.Response needs { sql.Db } fails {
             for j in 0..keys.len() {
                 if keys.get(j) == "@child_attributes" && values.get(j) is .List { items: rows } {
                     count += rows.len()
-                    if count > 100 { fail reject(422) }
                 }
+                if keys.get(j) == "@one_attributes" { count += 1 }
+                if count > 100 { fail reject(422) }
             }
         }
     }

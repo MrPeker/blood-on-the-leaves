@@ -26,6 +26,19 @@ The [model callback](https://leaves.mrpeker.com/docs#callbacks) in `app/models/c
 
 Use local test data only in development. The server listens on loopback. The default configuration lets any local client change data.
 
+## Add or change a location
+
+Open [the first post](http://127.0.0.1:3000/posts/1/edit). Change the place and save. Check the location in the journal. Select **Add location** on a post without a location. Each post can have one location.
+
+```sh
+curl -X PATCH http://127.0.0.1:3000/posts/1 \
+  -H 'Content-Type: application/json' \
+  -d '{"location_attributes":{"place":"North shore"}}'
+curl http://127.0.0.1:3000/locations
+```
+
+The journal enables `--update-only`. A request without a location ID updates the existing location or creates one. To remove it, select **Delete location** on the edit form and save. This keeps the post and its comments.
+
 ## Comments for one post
 
 Open [comments on the second post](http://127.0.0.1:3000/posts/2/comments). Select **New record**. The post ID comes from the URL. Submit only the author and body.
@@ -75,7 +88,7 @@ Run this command on a new local database. Each array item starts a [savepoint](h
 curl http://127.0.0.1:3000/imports/posts \
   -H 'Content-Type: application/json' \
   -d '[
-    {"title":"Dawn","body":"Fog","comments_attributes":[{"author":"Ana","body":"Two birds"}]},
+    {"title":"Dawn","body":"Fog","location_attributes":{"place":"Reed pond"},"comments_attributes":[{"author":"Ana","body":"Two birds"}]},
     {"title":"Rain","body":"Wet","comments_attributes":[{"author":"Ana","body":""}]}
   ]'
 ```
@@ -88,9 +101,9 @@ Send 1 to 100 parents and up to 100 children in total. Use new records only. Omi
 
 Use a SQLite or libpq build. The Blood PostgreSQL driver supports development and tests only.
 
-Write `**bold**` text or enclose inline code in backticks. The feed loads comments for the displayed posts in one query.
+Write `**bold**` text or enclose inline code in backticks. The feed loads locations and comments in separate batches for the displayed posts.
 
-The feed refreshes after committed record changes when served through the Leaves 0.11 gateway. Readers can view records. Editors can change all records. Run one gateway instance per application.
+The feed refreshes after committed record changes when served through the Leaves 0.12 gateway. Readers can view records. Editors can change all records. Run one gateway instance per application.
 
 Follow the [deployment guide](https://leaves.mrpeker.com/docs#deployment). Build the gateway from the framework repository. Build this app with `leaves build`. Use the matching `scripts/serve.py` to start the service. It waits for the app to bind its local port before starting the gateway. Use `scripts/database.py` for SQLite backups or `pg_dump` for PostgreSQL backups. Use the [recovery guide](https://leaves.mrpeker.com/docs#recovery) before upgrading.
 

@@ -229,9 +229,25 @@ priv fn parse_fields(specs: [str]) -> Vec<Field> fails { std.Malformed } {
     fields
 }
 
+priv const SINGLE_ASSOCIATION: str = r###"pub fn one_for_@ref(id: i64) -> Option<Record> needs { sql.Db } fails { sql.Error } {
+    sql.query_opt<Record>("SELECT id, @columns FROM \"@name\" WHERE \"@ref\" = ?", [sql.int(id)])?
+}
+
+pub fn preload_one_@ref(parents: [app.resource_@parent.Record]) -> Map<i64, Record> needs { sql.Db } fails { sql.Error } {
+    let groups = preload_@ref(parents)?
+    let result = Map.new<i64, Record>()
+    for parent in parents {
+        let rows = groups.remove(parent.id) ?? []
+        if rows.len() > 1 { fail .Constraint }
+        if !rows.is_empty() { result.insert(parent.id, rows[0].clone()) }
+    }
+    result
+}
+"###
+
 priv struct Code { schema: str, pg_schema: str, model: str, controller: str, view: str }
 
-priv fn render(name: str, fields: Vec<Field>, nested_writes: bool = false, routing: bool = false, callbacks: bool = false) -> Code {
+priv fn render(name: str, fields: Vec<Field>, nested_writes: bool = false, routing: bool = false, callbacks: bool = false, singles: bool = false) -> Code {
     let members = ""
     let from_row = ""
     let from_input = ""
@@ -271,7 +287,15 @@ priv fn render(name: str, fields: Vec<Field>, nested_writes: bool = false, routi
             let parent = plural(field.parent)
             parents.push("        \"$key\" => app.resource_$parent.exists(links.parent_id)?,\n")
             owners.push("        \"$key\" => row.$member == links.parent_id,\n")
-            if nested_writes { associations.push(CHILD_WRITER.replace("@ref", key)) }
+            if field.unique { associations.push(SINGLE_ASSOCIATION.replace("@ref", key).replace("@parent", parent)) }
+            if nested_writes {
+                let single = field.unique && singles
+                associations.push(CHILD_WRITER.replace("@policy", if single { "policy: app.SinglePolicy" } else { "allow_destroy: bool" })
+                    .replace("@lookup", if single { SINGLE_LOOKUP } else { "" })
+                    .replace("@current", if single { ", current" } else { "" })
+                    .replace("@skip", if single { "fail app.reject(422)" } else { "continue" })
+                    .replace("@ref", key))
+            }
             definition.push(" REFERENCES [$parent](id)")
             associations.push("pub fn preload_$key(parents: [app.resource_$parent.Record]) -> Map<i64, Vec<Record>> needs { sql.Db } fails { sql.Error } {\n    let ids: Vec<i64> = []\n    for row in parents { ids.push(row.id) }\n    sql.load_many<Record, i64>(\"$name\", \"$key\", ids.view_of(), |row: Record| -> i64 { row.$member })?\n}\n")
             associations.push("pub fn parent_$key(row: Record) -> app.resource_$parent.Record needs { sql.Db } fails { sql.Error } {\n    app.resource_$parent.find(row.$member)?\n}\n")
@@ -334,7 +358,9 @@ priv fn render(name: str, fields: Vec<Field>, nested_writes: bool = false, routi
         schema: "CREATE TABLE [$name] (id INTEGER PRIMARY KEY AUTOINCREMENT, ${std.text.join(schema, ", ")})",
         model: "${model.trim()}\n",
         controller: if routing {
-            transaction_code(SCOPED_CONTROLLER, callbacks).replace("@name", name).replace("@form", form)
+            transaction_code(SCOPED_CONTROLLER, callbacks)
+                .replace("@edit_pairs", if singles { "app.edit_pairs(\"@name\", id, attributes(row))?" } else { "attributes(row)" })
+                .replace("@name", name).replace("@form", form)
                 .replace("@parent_needs", if parents.is_empty() { "" } else { " needs { sql.Db }" })
                 .replace("@keys", std.text.join(keys, ", ")).replace("@parents", parents).replace("@owners", owners)
         } else {

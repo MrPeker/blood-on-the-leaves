@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.11.0/leaves-0.11.0.zip">Leaves 0.11.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.11.0.zip
-cd leaves-0.11.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.12.0/leaves-0.12.0.zip">Leaves 0.12.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.12.0.zip
+cd leaves-0.12.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -87,12 +87,22 @@ let found = app.resource_posts.exists(1)?</pre>
     .order("id", true)?
     .page(20, 0)?
     .load()?</pre>
-      <p>Use <code>with_ids("post_id", ids)?</code> on a comments scope to load replies for up to 1000 posts. An empty ID vector returns no rows. See the <a href="https://github.com/MrPeker/leaves-journal/blob/main/app/controllers/read_page.blood">journal feed</a>. It uses two queries even with several posts.</p>
+      <p>Use <code>with_ids("post_id", ids)?</code> on a comments scope to load replies for up to 1000 posts. An empty ID vector returns no rows. See the <a href="https://github.com/MrPeker/leaves-journal/blob/main/app/controllers/read_page.blood">journal feed</a>. It loads comments and locations in batches for the displayed posts.</p>
       <h2>Related records</h2>
       <pre>leaves g scaffold Comment post:references body:text
 leaves db:migrate</pre>
       <p>Generate Post first. A comment requires <code>post_id</code>. Call <code>app.resource_comments.parent_post_id(comment)?</code> to fetch the post. Use <code>app.resource_comments.for_post_id(post.id)?</code> on comments for its replies. Delete the replies before deleting the post.</p>
       <p>To create comments with a post, see <a href="#nested">Nested writes</a>.</p>
+      <h2>One-to-one associations</h2>
+      <p>Generate <code>Location post:references:unique place:string</code> as a scaffold. The database requires an existing post for each location. Each post can have zero or one location.</p>
+      <p>Use <code>app.resource_locations.one_for_post_id(post.id)?</code> to get an optional record. The batch loader omits posts with no location.</p>
+      <pre>let places = app.resource_locations.preload_one_post_id(posts.view_of())?
+for post in posts {
+    if places.remove(post.id) is .Some(location) {
+        body.push(html.escape_text(location.place))
+    }
+}</pre>
+      <p>See <a href="#nested">Nested writes</a> to edit the location on the post form. Delete the location before deleting its post.</p>
       <h2>Preload comments</h2>
       <p>The generator creates a loader for each reference. Give it the parent records. It groups the children by parent ID and splits large requests into batches. An empty input returns an empty map.</p>
       <pre>let posts = app.resource_posts.scope().page(20)?.load()?
@@ -109,7 +119,7 @@ for post in posts {
       <h1>Nested writes</h1>
       <p>Save a post and its comments in one transaction. If any change fails, the database rolls back the entire request.</p>
       <h2>Enable a collection</h2>
-      <p>Start in a new directory with Leaves 0.11. Generate the parent first. The child needs a reference to the parent.</p>
+      <p>Start in a new directory with Leaves 0.12. Generate the parent first. The child needs a reference to the parent.</p>
       <pre>leaves new notebook
 cd notebook
 leaves g scaffold Post title:string body:text
@@ -131,6 +141,19 @@ curl http://127.0.0.1:3000/comments</pre>
   -H 'Content-Type: application/json' \
   -d '{"comments_attributes":[{"id":1,"body":"Clear ice"},{"body":"Two ducks"}]}'</pre>
       <p>An item with an ID updates only the supplied fields. An item without an ID creates a record. Supply every required child field for creation. Omitted children stay unchanged. PUT requires all parent fields. PATCH accepts just the collection.</p>
+      <h2>Save one related record</h2>
+      <p>Stop the server. Add a location to the notebook from this guide. A unique reference selects the single-record form.</p>
+      <pre>leaves g scaffold Location post:references:unique place:string
+leaves g nested Post Location --update-only --allow-destroy
+leaves server</pre>
+      <p>Open an existing post. Select <strong>Edit</strong> and <strong>Add location</strong>. Enter a place and save. The next edit shows the saved place. Select <strong>Delete location</strong> and save to remove it.</p>
+      <p>For JSON, use the singular name followed by <code>_attributes</code>. Send one object. Replace 1 with the post ID.</p>
+      <pre>curl -X PATCH http://127.0.0.1:3000/posts/1 \
+  -H 'Content-Type: application/json' \
+  -d '{"location_attributes":{"place":"Reed pond"}}'
+curl http://127.0.0.1:3000/locations</pre>
+      <p>Without an ID the default action is to insert a row. An existing row causes a 409 conflict. Use <code>--update-only</code> to update the existing row without its ID. Both modes create a row if none exists and you omit the ID.</p>
+      <p>To identify a row explicitly, send its positive integer <code>id</code> inside the object. A different parent or missing row returns 404. Deletion requires this ID, <code>_destroy: true</code> and <code>--allow-destroy</code>. Omit the object to leave the row unchanged. A list, null or an explicit <code>post_id</code> returns 422.</p>
       <h2>Allow deletion</h2>
       <p>Nested deletion is disabled by default. To enable it, include <code>--allow-destroy</code> when you first register the collection. The <a href="#examples">board</a> uses this setting.</p>
       <pre>leaves g nested Project Task --allow-destroy</pre>
@@ -140,7 +163,7 @@ curl http://127.0.0.1:3000/comments</pre>
   -d '{"tasks_attributes":[{"id":2,"_destroy":true}]}'</pre>
       <p>With deletion enabled, the server skips a new item marked for deletion. These settings control nested requests only. Separate child routes keep their original permissions.</p>
       <h2>Limits and errors</h2>
-      <p>Send one level of child collections and at most 100 child items in total. For nested writes, use positive integer IDs and JSON booleans. Use each child ID once per collection.</p>
+      <p>Send one level of related records and at most 100 child items in total. Each single object counts as one item. For nested writes, use positive integer IDs and JSON booleans. Use each child ID once per collection.</p>
       <table><tr><th>Status</th><th>Cause</th></tr>
       <tr><td>404</td><td>Missing parent or child, or a child that belongs to a different parent</td></tr>
       <tr><td>409</td><td>Database constraint conflict or a callback that fails with <code>.Constraint</code></td></tr>
@@ -425,12 +448,12 @@ app.cache_delete("intro")?</pre>
       <h1>Example projects</h1>
       <p>Install the CLI from <a href="#start">Getting started</a>. Each example has its own database. Load the seed data once.</p>
       <h2>Field journal</h2>
-      <p>Browse <a href="https://github.com/MrPeker/leaves-journal">the journal source</a>. The feed renders recent posts with related comments.</p>
+      <p>Browse <a href="https://github.com/MrPeker/leaves-journal">the journal source</a>. The feed shows recent posts with their locations and comments.</p>
       <pre>git clone https://github.com/MrPeker/leaves-journal.git
 cd leaves-journal
 leaves db:seed
 leaves server -p 3100</pre>
-      <p>Open <a href="http://127.0.0.1:3100/read">the journal</a>. Select Write an entry, then Add comment. Save the post and comments together. To comment on an existing post, select Comment on entry. The URL sets the post ID.</p>
+      <p>Open <a href="http://127.0.0.1:3100/read">the journal</a>. Select Write an entry. Use Add location once and Add comment for each comment. Save the post and its related records together. To comment on an existing post, select Comment on entry. The URL sets the post ID.</p>
       <p>Return to the feed and select Open recent comment. The shortcut uses a <a href="#callbacks">commit callback</a>. It appears for up to one hour when the comment is visible.</p>
       <h2>Project board</h2>
       <p>Browse <a href="https://github.com/MrPeker/leaves-board">the board source</a>. Use a separate terminal for this example.</p>
@@ -438,16 +461,16 @@ leaves server -p 3100</pre>
 cd leaves-board
 leaves db:seed
 leaves server -p 3200</pre>
-      <p>Open <a href="http://127.0.0.1:3200/board">the board</a>. Select New project and use Add task for each new task. Save them together. Select Open recent task to view a task saved in the last hour. Select an existing task to change its status. The project URL identifies which tasks you can edit there. Try the read-only <a href="http://127.0.0.1:3200/api/v1/tasks">task list</a>. The README shows how to close a project with a queued job.</p>
+      <p>Open <a href="http://127.0.0.1:3200/board">the board</a>. Select New project. Add a brief and tasks, then save. Select the project name to edit its brief. Select Open recent task to view a task saved in the last hour. Select an existing task to change its status. The project URL identifies which tasks you can edit there. Try the read-only <a href="http://127.0.0.1:3200/api/v1/tasks">task list</a>. The README shows how to close a project with a queued job.</p>
       <h2>Import several records</h2>
-      <p>Each example accepts a JSON array of new records. Each item has its own <a href="#callbacks">savepoint</a>. The first command imports a post with a comment. The second imports a project and rejects a second project with the same name.</p>
+      <p>Each example accepts a JSON array of new records. Each item has its own <a href="#callbacks">savepoint</a>. The first command imports a post with a location and a comment. The second imports a project and rejects a second project with the same name.</p>
       <pre>curl http://127.0.0.1:3100/imports/posts \
   -H 'Content-Type: application/json' \
-  -d '[{"title":"Dawn","body":"Fog","comments_attributes":[{"author":"Ana","body":"Two birds"}]}]'
+  -d '[{"title":"Dawn","body":"Fog","location_attributes":{"place":"Reed pond"},"comments_attributes":[{"author":"Ana","body":"Two birds"}]}]'
 
 curl http://127.0.0.1:3200/imports/projects \
   -H 'Content-Type: application/json' \
-  -d '[{"name":"Archive","tasks_attributes":[{"title":"Pack","done":false}]},{"name":"Archive"}]'</pre>
+  -d '[{"name":"Archive","brief_attributes":{"summary":"Store the drafts"},"tasks_attributes":[{"title":"Pack","done":false}]},{"name":"Archive"}]'</pre>
       <p>Send 1 to 100 parents and up to 100 children in total. Omit record IDs and <code>_destroy</code>. An empty array or an oversized batch returns HTTP 422 before any writes. Use the editor role with the HTTPS gateway.</p>
       <p>After commit the server returns HTTP 200. Check each result in request order. Status 201 includes the new parent ID. Status 409 indicates a duplicate. Status 422 indicates invalid input. An invalid child cancels all writes for that parent. Check saved records before retrying after a connection or callback error.</p>
       <p>To rebuild both projects from the <a href="https://github.com/MrPeker/blood-on-the-leaves">framework source</a>, see <code>examples/build.sh</code>.</p>
@@ -591,6 +614,9 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.12.0</h2>
+      <p>Use <a href="#models">unique references</a> for one-to-one associations. Edit a single related record on the parent form or through <a href="#nested">nested JSON</a>. The examples accept locations and project briefs in batch imports.</p>
+      <p>Generate both scaffolds in a fresh application. The CLI leaves existing templates and data unchanged. Keep existing migrations. Check for duplicate references before adding a unique constraint. Back up the database and rehearse the migration on a copy.</p>
       <h2>0.11.0</h2>
       <p>Use <a href="#callbacks">nested savepoints</a> to isolate part of a transaction. The <a href="#examples">journal and board</a> use them to import groups of new records. Custom routes now appear in <code>leaves routes</code>.</p>
       <p>Generate a new app to get the transaction and route changes. Move the entries in <code>config/custom.blood</code> to the <a href="#controllers">endpoint list</a>. Keep the existing handler IDs. Preserve your migrations and test the upgrade on a database copy. These changes require no new tables.</p>

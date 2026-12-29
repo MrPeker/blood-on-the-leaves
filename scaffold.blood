@@ -132,7 +132,9 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
             }
         }
         let routing = mode != "model" && std.sys.Fs.exists("app/routing.blood")?
-        let code = render(name, fields, mode != "model" && std.sys.Fs.exists("app/nested.blood")?, routing, callbacks)
+        let nested_writes = mode != "model" && std.sys.Fs.exists("app/nested.blood")?
+        let singles = routing && nested_writes && std.sys.Fs.exists("config/nested.blood")? && std.sys.Fs.read_text("config/nested.blood")?.contains("pub fn edit_pairs(")
+        let code = render(name, fields, nested_writes, routing, callbacks, singles)
         models.push(name.clone())
         models.sort()
         let modern = std.sys.Fs.exists("app/live.blood")?

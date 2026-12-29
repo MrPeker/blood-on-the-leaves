@@ -108,7 +108,7 @@ pub fn handle(req: http.Request) -> http.Response needs { sql.Db } fails { sql.E
     if action == 3 || action == 4 {
         let row = find(id)?
         owned(row, links)?
-        if action == 4 { return editor(id, attributes(row), "", links) }
+        if action == 4 { return editor(id, @edit_pairs, "", links) }
         if app.wants_html(req) { return detail(row, links) }
         return http.Response.json(200, row)
     }
@@ -143,7 +143,7 @@ pub fn form_fields() -> Vec<(str, str)> { [@widgets] }
 
 priv fn rich_fields() -> Vec<str> { [@rich] }
 
-priv fn attributes(row: Record) -> Vec<(str, str)> {
+pub fn attributes(row: Record) -> Vec<(str, str)> {
     [
 @pairs    ]
 }

@@ -277,6 +277,7 @@ def verify_service(base, options):
         reader, editor = login("reader"), login("editor")
         project = {
             "name": "Check",
+            "brief_attributes": {"summary": "Prepare release"},
             "tasks_attributes": [{"title": "Launch", "done": False}],
         }
         call("POST", "/projects", 403, reader, project)
@@ -292,7 +293,19 @@ def verify_service(base, options):
         )
         assert call("GET", "/projects", 200, reader) == []
         assert call("GET", "/tasks", 200, reader) == []
+        assert call("GET", "/briefs", 200, reader) == []
         saved = verify_concurrency(env, call, reader, editor, project)
+        (brief,) = call("GET", "/briefs", 200, reader)
+        assert brief["project_id"] == saved["id"]
+        change = {
+            "brief_attributes": {"id": brief["id"], "summary": "Publish next week"}
+        }
+        path = f"/projects/{saved['id']}"
+        call("PATCH", path, 403, reader, change)
+        call("PATCH", path, 200, editor, change)
+        assert call("GET", "/briefs", 200, reader) == [
+            {**brief, "summary": "Publish next week"}
+        ]
         batch = [project, {"name": "Imported"}]
         call("POST", "/imports/projects", 403, reader, batch)
         imported = call("POST", "/imports/projects", 200, editor, batch)
@@ -333,6 +346,9 @@ def verify_service(base, options):
         call("GET", "/tasks", 401, reader)
         session = login("reader")
         assert call("GET", "/tasks", 200, session) == rows
+        assert call("GET", "/briefs", 200, session) == [
+            {**brief, "summary": "Publish next week"}
+        ]
         assert (
             call("GET", f"/projects/{imported_id}", 200, session)["name"] == "Imported"
         )

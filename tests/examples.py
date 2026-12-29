@@ -180,6 +180,7 @@ def nested_form(port):
     data = {
         "title": "Winter",
         "body": "Notes",
+        "location_attributes[place]": "Pine <camp>",
         "comments_attributes[0][author]": "Ana",
         "comments_attributes[0][body]": "Cold",
         "comments_attributes[4][author]": "<Sam>",
@@ -190,12 +191,15 @@ def nested_form(port):
             {},
             {"comments_attributes[4][post_id]": "2"},
             {"unlisted_attributes[0][text]": "omit"},
+            {"location_attributes[post_id]": "1"},
+            {"location_attributes[0][place]": "Sea"},
         ):
             client.request("POST", "/posts", urlencode({**data, **extra}), headers)
             response = client.getresponse()
             raw = response.read().decode()
             assert response.status == 422 and "role='alert'" in raw
             if not extra:
+                assert "Pine &lt;camp&gt;" in raw and "Pine <camp>" not in raw
                 assert "Ana" in raw and "&lt;Sam&gt;" in raw and "<Sam>" not in raw
             assert request(port, "GET", "/posts?q=Winter", 200) == []
             data["comments_attributes[4][body]"] = "Ice"
@@ -209,8 +213,85 @@ def nested_form(port):
             for row in request(port, "GET", "/comments", 200)
             if row["post_id"] == saved["id"]
         ] == ["Cold", "Ice"]
+        assert "Pine &lt;camp&gt;" in page(port, "/read")
+        assert "Pine &lt;camp&gt;" in page(port, f"/posts/{saved['id']}/edit")
     finally:
         client.close()
+
+
+def locations(port):
+    first = request(port, "GET", "/locations/1", 200)
+    assert first == {"id": 1, "post_id": 1, "place": "Reed pond"}
+    edit = page(port, "/posts/1/edit")
+    assert "name='location_attributes[id]' value='1'" in edit
+    assert "name='location_attributes[place]' value='Reed pond'" in edit
+    assert "location_attributes[post_id]" not in edit
+    request(port, "POST", "/locations", 409, {"post_id": 1, "place": "Duplicate"})
+    before = request(port, "GET", "/posts/1", 200)
+    revision = request(port, "GET", "/_leaves/revision", 200)
+    key = "location_attributes"
+    for invalid in (
+        None,
+        [],
+        [{"place": "One"}],
+        {"post_id": 1},
+        {"place": " "},
+        {"id": 0},
+        {"_destroy": True},
+        {"unknown": 2},
+    ):
+        request(port, "PATCH", "/posts/1", 422, {"title": "Rejected", key: invalid})
+    request(port, "PATCH", "/posts/2", 404, {key: {"id": 1, "place": "Other"}})
+    request(port, "PATCH", "/posts/2", 404, {key: {"id": 1, "_destroy": True}})
+    request(
+        port,
+        "PATCH",
+        "/posts/1",
+        422,
+        {
+            "title": "Rejected",
+            key: {"place": "Hill"},
+            "comments_attributes": [{"author": "N", "body": ""}],
+        },
+    )
+    assert request(port, "GET", "/posts/1", 200) == before
+    assert request(port, "GET", "/locations/1", 200) == first
+    assert request(port, "GET", "/_leaves/revision", 200) == revision
+    request(port, "PATCH", "/posts/1", 200, {key: {"place": "North <pond>"}})
+    request(port, "PATCH", "/posts/1", 200, {"body": before["body"]})
+    assert request(port, "GET", "/locations/1", 200) == {
+        **first,
+        "place": "North <pond>",
+    }
+    assert "North &lt;pond&gt;" in page(port, "/read")
+    request(port, "PATCH", "/posts/2", 200, {key: {"place": "Hill"}})
+    record = request(port, "GET", "/locations?q=Hill", 200)[0]
+    assert record["post_id"] == 2
+    request(
+        port, "PATCH", "/posts/2", 200, {key: {"id": record["id"], "_destroy": True}}
+    )
+    request(port, "GET", f"/locations/{record['id']}", 404)
+    assert "location_attributes[id]" not in page(port, "/posts/2/edit")
+
+
+def briefs(port):
+    key = "brief_attributes"
+    first = request(port, "GET", "/briefs/1", 200)
+    assert first["summary"] in page(port, "/board")
+    request(
+        port,
+        "PATCH",
+        "/projects/1",
+        409,
+        {"name": "Rejected", key: {"summary": "No ID"}},
+    )
+    assert request(port, "GET", "/projects/1", 200)["name"] == "Field guide"
+    assert request(port, "GET", "/briefs/1", 200) == first
+    request(
+        port, "PATCH", "/projects/1", 200, {key: {"id": 1, "summary": "Print <proofs>"}}
+    )
+    assert "Print &lt;proofs&gt;" in page(port, "/board")
+    assert "Print &lt;proofs&gt;" in page(port, "/projects/1/edit")
 
 
 def nested_tasks(port):
@@ -278,12 +359,28 @@ def check_import(app, options, parent, child, primary, values, detail, page_path
     ).splitlines()
     assert routes.count(f"POST {url}") == 1
     key = f"{child}_attributes"
-    first = {**values, primary: "Imported A", key: [detail]}
+    single, column, route = (
+        ("location_attributes", "place", "/locations")
+        if parent == "posts"
+        else ("brief_attributes", "summary", "/briefs")
+    )
+    first = {
+        **values,
+        primary: "Imported A",
+        key: [detail],
+        single: {column: "Imported detail"},
+    }
     second = {**values, primary: "Imported B", key: [detail]}
-    failed = {**values, primary: "Incomplete", key: [detail, {}]}
+    failed = {
+        **values,
+        primary: "Incomplete",
+        single: {column: "Rolled back"},
+        key: [detail, {}],
+    }
     with server(app, **options) as port:
         start = request(port, "GET", f"/{parent}", 200)
         children = request(port, "GET", f"/{child}", 200)
+        singles = request(port, "GET", route, 200)
         revision = request(port, "GET", "/_leaves/revision", 200)
         request(port, "GET", url, 405)
         request(port, "POST", url, 415, [first], "text/plain")
@@ -294,6 +391,10 @@ def check_import(app, options, parent, child, primary, values, detail, page_path
             {},
             {**first, "unknown": True},
             {**first, key: [{"id": 1}]},
+            {**first, single: {"id": 1}},
+            {**first, single: {"_destroy": True}},
+            {**first, single: []},
+            {**first, single: {column: ""}},
             {**first, key: [{"_destroy": True}]},
             failed,
         ]
@@ -315,6 +416,12 @@ def check_import(app, options, parent, child, primary, values, detail, page_path
             {**values, primary: "Imported " + label, "id": i}
             for label, i in zip("AB", ids)
         ]
+        records = request(port, "GET", route, 200)
+        assert len(records) == len(singles) + 1
+        assert (
+            records[-1][column] == "Imported detail"
+            and records[-1][parent[:-1] + "_id"] == ids[0]
+        )
         saved_children = request(port, "GET", f"/{child}", 200)
         assert len(saved_children) == len(children) + 2
         for i in ids:
@@ -354,11 +461,13 @@ def verify(base, databases=None):
             port, "/read"
         )
 
+        locations(port)
         comment_routes(port)
         post = nested_comments(port)
         nested_form(port)
     with server(base / "journal", **journal_options) as port:
         assert request(port, "GET", post, 200)["title"] == "First light"
+        assert "North &lt;pond&gt;" in page(port, "/read")
         assert "Two birds" in page(port, "/read")
         assert "&lt;Sam&gt;" in page(port, "/read")
         ice = request(port, "GET", "/comments?q=Ice", 200)[0]
@@ -384,6 +493,7 @@ def verify(base, databases=None):
         assert "Empty" in sections[0] and "Proofread" not in sections[0]
         assert "Open (0)" in sections[0] and "Proofread" in sections[1]
         request(port, "DELETE", f"/projects/{empty['id']}", 204)
+        briefs(port)
         project_id = nested_tasks(port)
         task_routes(port, project_id)
     with server(board, **options) as port:
@@ -431,6 +541,7 @@ def verify(base, databases=None):
             != 0
         )
         with server(board, LEAVES_DATABASE=str(restored)) as port:
+            assert "Print &lt;proofs&gt;" in page(port, "/board")
             assert all(row["done"] for row in request(port, "GET", "/tasks", 200))
     print("Both example applications passed")
 

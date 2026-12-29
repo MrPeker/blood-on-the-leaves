@@ -27,6 +27,21 @@ The [model callback](https://leaves.mrpeker.com/docs#callbacks) in `app/models/t
 
 Use local test data only in development. The server listens on loopback. The default configuration lets any local client change data.
 
+## Add or change a brief
+
+Select the project name on the board. Edit the summary and save. Select **Add brief** on a project without a brief. Select **Delete brief** and save to remove it.
+
+Use the brief ID for a JSON update. The following commands assume the first project and brief both have ID 1.
+
+```sh
+curl http://127.0.0.1:3000/briefs
+curl -X PATCH http://127.0.0.1:3000/projects/1 \
+  -H 'Content-Type: application/json' \
+  -d '{"brief_attributes":{"id":1,"summary":"Print the guide"}}'
+```
+
+Omit the ID to create a brief. A second brief for the same project returns 409. Omit the entire object to keep the brief unchanged.
+
 ## Work with one project
 
 Open [tasks for project 1](http://127.0.0.1:3000/projects/1/tasks). New tasks use the project ID in the URL. The board builds edit links with `app.route_project_tasks(project.id).edit_path(task.id)`.
@@ -77,7 +92,7 @@ Run this command on a new local database. Each array item starts a [savepoint](h
 curl http://127.0.0.1:3000/imports/projects \
   -H 'Content-Type: application/json' \
   -d '[
-    {"name":"Archive","tasks_attributes":[{"title":"Pack","done":false}]},
+    {"name":"Archive","brief_attributes":{"summary":"Store the drafts"},"tasks_attributes":[{"title":"Pack","done":false}]},
     {"name":"Print","tasks_attributes":[{"title":"","done":true}]}
   ]'
 ```
@@ -90,9 +105,9 @@ Send 1 to 100 parents and up to 100 children in total. Use new records only. Omi
 
 Use a SQLite or libpq build. The Blood PostgreSQL driver supports development and tests only.
 
-The board fetches projects and tasks in two queries. Each column lists tasks in title order. The open count changes when you move tasks.
+The board loads tasks and briefs in separate batches for the displayed projects. Each column lists tasks in title order. The open count changes when you move tasks.
 
-The board refreshes after committed record changes when served through the Leaves 0.11 gateway. Readers can view records. Editors can change all records. Run one gateway instance per application.
+The board refreshes after committed record changes when served through the Leaves 0.12 gateway. Readers can view records. Editors can change all records. Run one gateway instance per application.
 
 Follow the [deployment guide](https://leaves.mrpeker.com/docs#deployment). Build the gateway from the framework repository. Build this app with `leaves build`. Use the matching `scripts/serve.py` to start the service. It waits for the app to bind its local port before starting the gateway. Use `scripts/database.py` for SQLite backups or `pg_dump` for PostgreSQL backups. Use the [recovery guide](https://leaves.mrpeker.com/docs#recovery) before upgrading.
 

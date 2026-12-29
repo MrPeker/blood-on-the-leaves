@@ -19,6 +19,8 @@ case "$1" in
   journal)
     leaves g scaffold Post title:string:unique body:rich_text
     leaves g scaffold Comment post:references author:string body:text
+    leaves g scaffold Location post:references:unique place:string
+    leaves g nested Post Location --update-only --allow-destroy
     leaves g routes Post Comment
     leaves g nested Post Comment
     leaves g controller Read
@@ -28,6 +30,8 @@ case "$1" in
   board)
     leaves g scaffold Project name:string:unique
     leaves g scaffold Task title:string project:references done:boolean
+    leaves g scaffold Brief project:references:unique summary:text
+    leaves g nested Project Brief --allow-destroy
     leaves g routes Project Task
     leaves g routes Task --prefix=/api/v1 --only=index,show
     leaves g nested Project Task --allow-destroy
@@ -44,7 +48,8 @@ import sys
 
 name = sys.argv[1]
 parent, fields = ("posts", '"title", "body"') if name == "comments" else ("projects", '"name"')
-template = Path(sys.argv[2]).read_text()
+one = "location" if name == "comments" else "brief"
+template = Path(sys.argv[2]).read_text().replace("@one", one)
 controller = template.replace("@parent", parent).replace("@child", name).replace("@fields", fields)
 Path("app/controllers/imports.blood").write_text(controller)
 

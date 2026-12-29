@@ -2,7 +2,7 @@
 
 Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite by default. You can generate a PostgreSQL application for development and testing.
 
-[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.11.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.11.0/leaves-0.11.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
+[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.12.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.12.0/leaves-0.12.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
 
 ## Run a blog
 
@@ -49,6 +49,20 @@ curl http://127.0.0.1:3000/posts \
 ```
 
 Use [model callbacks](https://leaves.mrpeker.com/docs#callbacks) to act on the result of a write. For example, the journal links to a recent comment only after the database commits the post and all comments. A callback failure after commit returns HTTP 500. Check the saved data before you retry.
+
+## Save one location per post
+
+Stop the server. Run these commands in the blog directory.
+
+```sh
+leaves g scaffold Location post:references:unique place:string
+leaves g nested Post Location --update-only --allow-destroy
+leaves server
+```
+
+Edit a post. Select **Add location**, enter a place and save. Edit the post again to change or delete the location. The database rejects a second location for the same post.
+
+Send `{"location_attributes":{"place":"Reed pond"}}` with a JSON PATCH request to the post URL. The `--update-only` option allows updates without a location ID. Deletion requires the location ID and `_destroy: true`.
 
 See [Nested writes](https://leaves.mrpeker.com/docs#nested) for updates, deletion controls and limits.
 
@@ -151,7 +165,7 @@ Leaves and the two examples use the [MIT + No Capture License, version 1.1](LICE
 
 ## Upgrading
 
-Install 0.11 in a new directory. Move custom paths into the endpoint list in `config/custom.blood`. Check them with `leaves routes`. Update the generated server and its launcher together. The launcher waits for the server to bind its port. The CLI does not rewrite earlier application templates. Back up the database and port custom changes. Rehearse migrations on a copy. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for queued jobs.
+Install 0.12 in a new directory. Generate both scaffolds again to use single-record forms. Keep existing migrations. Check for duplicate references before adding a unique constraint. Move custom paths into the endpoint list in `config/custom.blood`. Check them with `leaves routes`. Update the generated server and its launcher together. The launcher waits for the server to bind its port. The CLI does not rewrite earlier application templates. Back up the database and port custom changes. Rehearse migrations on a copy. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for queued jobs.
 
 ## Scope and limits
 
@@ -161,7 +175,7 @@ The design draws on the [Rails guides](https://guides.rubyonrails.org/). Leaves 
 
 | Area | Available now | Remaining work |
 | --- | --- | --- |
-| Models | Typed CRUD, filters, association preloading, nested collection writes, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination and constraints | One-to-one and polymorphic associations, routing across databases and replicas |
+| Models | Typed CRUD, filters, association preloading, one-to-one and collection writes, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination and constraints | Polymorphic associations, automatic replacement of a single child, routing across databases and replicas |
 | Controllers and views | Nested and shallow resource routes, prefixes, action filters, named paths, standalone pages, HTML forms, JSON, PATCH, custom routes, local sessions, origin checks, session notices | Polymorphic URL helpers, host constraints, full localization, hot reload |
 | Operations | SQLite and PostgreSQL migrations, pooled PostgreSQL connections with verified TLS, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery and a service launcher | Multi-node orchestration, monitoring, disaster recovery drills at scale |
 | Other Rails components | Shared layout, fingerprinted CSS, binary attachments, outgoing mail queue, sendmail adapter, cache, inline formatting, WebSocket revisions and reader/editor roles | General asset pipeline, inbound mail, visual editor, subscription channels, account recovery, per-record permissions |

@@ -8,6 +8,7 @@ pub fn index() -> http.Response needs { sql.Db } {
 
 priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
     let posts = app.resource_posts.scope().order("id", true)?.page(20)?.load()?
+    let locations = app.resource_locations.preload_one_post_id(posts.view_of())?
     let replies = app.resource_comments.preload_post_id(posts.view_of())?
     let recent = app.cache_read("recent-comments")? ?? ""
     let header = "<header data-live><h1>Field journal</h1><a class='button' href='/posts/new'>Write an entry</a></header>"
@@ -15,7 +16,11 @@ priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
     let body = ""
     if posts.is_empty() { body.push("<p>No entries yet.</p>") }
     for post in posts {
-        body.push("<section><h2><a href='/posts/${post.id}'>${html.escape_text(post.title)}</a></h2><p>${app.rich_text(post.body)}</p>")
+        body.push("<section><h2><a href='/posts/${post.id}'>${html.escape_text(post.title)}</a></h2>")
+        if locations.remove(post.id) is .Some(location) {
+            body.push("<small>${html.escape_text(location.place)}</small>")
+        }
+        body.push("<p>${app.rich_text(post.body)}</p>")
         let comments = replies.remove(post.id) ?? []
         comments.sort_by { a, b => a.id.cmp(b.id) }
         for reply in comments {

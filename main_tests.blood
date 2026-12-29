@@ -90,6 +90,32 @@ test "nested collections require a real reference and explicit deletion policy" 
     }
 }
 
+test "single nested associations require a unique reference and support explicit policy" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null } {
+        for dir in ["app/controllers", "app/models", "app/views", "app/jobs", "config", "db/migrate", "test"] {
+            std.sys.Fs.make_dir_all(dir)?
+        }
+        std.sys.write_text("app/nested.blood", "$NESTED$NESTED_FORMS")?
+        std.sys.write_text("app/routing.blood", "")?
+        std.sys.write_text("config/nested.blood", NESTED_CONFIG)?
+        std.sys.write_text("config/routes.blood", routes([], [], [], []))?
+        assert scaffold(["g", "scaffold", "Post", "title:string"])? == 0
+        assert scaffold(["g", "scaffold", "Note", "post:references", "text:string"])? == 0
+        assert scaffold(["g", "scaffold", "Location", "post:references:unique", "place:string"])? == 0
+        assert nested(["g", "nested", "Post", "Note", "--update-only"])? == 1
+        let bad: Option<u8> = try nested(["g", "nested", "Post", "Location", "--allow-destroy", "--allow-destroy"])
+        assert bad.is_none()
+        assert std.sys.Fs.read_text("config/nested.blood")? == NESTED_CONFIG
+        assert nested(["g", "nested", "Post", "Location", "--allow-destroy", "--update-only"])? == 0
+        let config = std.sys.Fs.read_text("config/nested.blood")?
+        assert config.contains("posts.location_attributes")
+        assert config.contains("resource_locations.write_post_id(id, group, SinglePolicy { allow_destroy: true, update_only: true })")
+        assert config.contains("resource_locations.one_for_post_id(id)?")
+        assert nested(["g", "nested", "Post", "Location"])? == 1
+        assert std.sys.Fs.read_text("config/nested.blood")? == config
+    }
+}
+
 test "register model callbacks without adding routes and preserve the index on failure" {
     provide { std.sys.MemFs, std.sys.Stdio.Null } {
         for dir in ["app/controllers", "app/models", "app/views", "app/jobs", "config", "db/migrate", "test"] {
