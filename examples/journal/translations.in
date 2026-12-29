@@ -2,6 +2,11 @@ namespace app
 
 priv fn application_message(locale: Locale, key: str) -> Option<str> {
     let pair = match key {
+        "links.title" => ("Set topic context", "Konu bağlamını ayarla"),
+        "links.choose" => ("Select topics", "Konuları seçin"),
+        "links.empty" => ("No topics on this page.", "Bu sayfada konu yok."),
+        "links.save" => ("Apply context", "Bağlamı uygula"),
+        "links.invalid" => ("Select topics and enter a context of up to 120 characters.", "Konu seçin ve en fazla 120 karakterlik bir bağlam girin."),
         "bulk.title" => ("Assign clippings", "Alıntıları ata"),
         "bulk.choose" => ("Choose a post", "Yazı seçin"),
         "bulk.save" => ("Assign selected", "Seçilenleri ata"),

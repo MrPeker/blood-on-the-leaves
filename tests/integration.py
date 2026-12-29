@@ -455,6 +455,35 @@ def exercise(directory, **options):
         assert request(port, "POST", "/bulk/clear", 200) == 0
         assert request(port, "GET", "/posts", 200) == []
     print("Scoped updates, direct deletes, callback order and atomic rollback passed")
+    with server(directory, **options) as port:
+        events, outcomes = cached("events"), cached("outcomes")
+        first = {"title": "First ' ?1", "views": 11, "published": False}
+        change = {**first, "views": 13, "published": True}
+        second = {**first, "title": "Second"}
+        assert request(port, "POST", "/bulk/insert", 200, []) == []
+        saved = request(port, "POST", "/bulk/insert", 200, [first, change])
+        assert len(saved) == 1 and saved[0] == dict(first, id=saved[0]["id"])
+        assert request(port, "POST", "/bulk/insert", 200, [change]) == []
+        many = [{**first, "title": f"Chunk {n}"} for n in range(250)]
+        request(port, "POST", "/bulk/strict", 409, [*many, first])
+        request(port, "POST", "/bulk/upsert", 409, [*many, many[0]])
+        assert request(port, "GET", "/posts", 200) == saved
+        result = request(port, "POST", "/bulk/upsert", 200, [change, second])
+        changed = next(row for row in result if row["title"] == first["title"])
+        assert changed == {**saved[0], "views": 13}
+        assert len(result) == 2 and any(
+            row == dict(second, id=row["id"]) for row in result
+        )
+        assert cached("events") == events and cached("outcomes") == outcomes
+    with server(directory, **options) as port:
+        assert request(port, "GET", "/posts", 200) == sorted(
+            result, key=lambda row: row["id"]
+        )
+        assert request(port, "POST", "/bulk/clear", 200) == 2
+        assert request(port, "GET", "/posts", 200) == []
+    print(
+        "Bulk insert, strict rollback across batches, selective upsert, callback bypass and restart passed"
+    )
     if "LEAVES_DATABASE_URL" not in options:
         check_actions(directory, options)
 
@@ -1626,7 +1655,18 @@ pub fn receive(mut tx: app.Transaction, event: app.ChannelAction) -> str needs {
     )
     additions += '        Endpoint { method: .Get, path: "/reply-links/{id}", id: CUSTOM_BASE + 6 },\n'
     for i, name in enumerate(
-        ("update", "delete-page", "reject", "destroy", "duplicate", "clear"), 7
+        (
+            "update",
+            "delete-page",
+            "reject",
+            "destroy",
+            "duplicate",
+            "clear",
+            "insert",
+            "strict",
+            "upsert",
+        ),
+        7,
     ):
         additions += f'        Endpoint {{ method: .Post, path: "/bulk/{name}", id: CUSTOM_BASE + {i} }},\n'
     batch += """    if req.route_id == CUSTOM_BASE + 7 {
@@ -1652,6 +1692,13 @@ pub fn receive(mut tx: app.Transaction, event: app.ChannelAction) -> str needs {
         let q = resource_posts.scope().filter("published", sql.bool(false))?
         return http.Response.json(200, q.delete_all()?)
     }
+    if req.route_id >= CUSTOM_BASE + 13 && req.route_id <= CUSTOM_BASE + 15 {
+        let rows = req.json<Vec<resource_posts.Input>>()?
+        let saved = if req.route_id == CUSTOM_BASE + 13 { resource_posts.insert_all(rows.view_of())? }
+            else if req.route_id == CUSTOM_BASE + 14 { resource_posts.insert_all_strict(rows.view_of())? }
+            else { resource_posts.upsert_all(rows.view_of(), ["title"], ["views"])? }
+        return http.Response.json(200, saved)
+    }
     if req.route_id == CUSTOM_BASE + 6 {
         return reply_links(std.num.parse_i64(req.param(0) ?? "") ?? fail .NotFound)?
     }
@@ -1663,6 +1710,7 @@ pub fn receive(mut tx: app.Transaction, event: app.ChannelAction) -> str needs {
     custom.write_text(
         custom.read_text()
         .replace("    ]", additions + "    ]")
+        .replace("fails { sql.Error }", "fails { sql.Error, http.Answered }")
         .replace("    fail .NotFound", batch + "    fail .NotFound")
     )
     build_assets(app, CLI)

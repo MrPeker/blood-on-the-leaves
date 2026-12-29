@@ -74,7 +74,7 @@ priv fn render(locale: app.Locale, zone: app.Zone) -> http.Response needs { sql.
             let link = app.polymorphic_path(item.link, parent)?
             body.push("<a href='${app.polymorphic_path(item.target)?}'>${html.escape_text(item.target.name)}</a> (<a href='$link'>${html.escape_text(item.link.context)}</a>) · ")
         }
-        body.push("<a href='${app.edit_polymorphic_path(post)?}'>${locale.text("topics.edit")}</a>")
+        body.push("<a href='${app.edit_polymorphic_path(post)?}'>${locale.text("topics.edit")}</a> · <a href='/imports/taggings?post_id=${post.id}'>${locale.text("links.title")}</a>")
         for clipping in clippings.remove(post.id) ?? [] {
             body.push("<p><a href='${app.polymorphic_path(clipping)?}'>${html.escape_text(clipping.body)}</a></p>")
         }

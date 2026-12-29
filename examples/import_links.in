@@ -1,0 +1,121 @@
+namespace app.resource_@links
+
+pub fn edit_links(req: http.Request) -> http.Response needs { sql.Db } fails { sql.Error, http.Answered } {
+    let locale = app.locale_for(req)
+    let query = app.query(req)?
+    let seen: Vec<str> = []
+    for pair in query {
+        if seen.contains(pair.0) || (pair.0 != "@owner_id" && pair.0 != "after") { fail app.reject(400) }
+        seen.push(pair.0.clone())
+    }
+    let id = app.page_number(query, "@owner_id", 0)?
+    if id <= 0 { fail app.reject(400) }
+    let owner = app.resource_@owners.find(id)?
+    let after = app.page_number(query, "after", 0)?
+    let batches = app.resource_@targets.scope().find_in_batches(101, .None, .None, .Some(after))?
+    let rows = batches.next()? ?? []
+    let more = rows.len() > 100
+    if more { let _ = rows.pop() ?? fail sql.Error.Internal }
+    let title = locale.text("links.title")
+    let body = "<header><h1>$title</h1></header><h2>${html.escape_text(owner.@label)}</h2>"
+    if rows.is_empty() {
+        body.push("<p>${locale.text("links.empty")}</p>")
+    } else {
+        let ids: Vec<i64> = []
+        for row in rows { ids.push(row.id) }
+        let selected = app.resource_@links.scope().filter("@owner_id", sql.int(id))?.with_ids("@target_id", ids)?
+        let values = Map.new<i64, str>()
+        for link in selected.load()? { values.insert(link.@target_id, link.@field.clone()) }
+        body.push("<form method='post' action='/imports/@links?on_duplicate=update' class='assign-list'><input type='hidden' name='@owner_id' value='$id'><fieldset><legend>${locale.text("links.choose")}</legend>")
+        for row in rows {
+            let current = if values.remove(row.id) is .Some(text) { " (${html.escape_text(text)})" } else { "" }
+            body.push("<label><input type='checkbox' name='@target_id' value='${row.id}'><span>${html.escape_text(row.name)}$current</span></label>")
+        }
+        body.push("</fieldset><label>${locale.text("fields.@field")}<input type='text' name='@field' maxlength='120' required></label><button>${locale.text("links.save")}</button></form>")
+    }
+    if more { body.push("<p><a rel='next' href='/imports/@links?@owner_id=$id&amp;after=${rows[99].id}'>${locale.text("records.next")}</a></p>") }
+    body.push("<p><a href='@feed'>${locale.text("bulk.back")}</a></p>")
+    app.layout(200, title, body, locale)
+}
+
+priv fn link_form(req: http.Request) -> Vec<Input> fails { http.Answered } {
+    let pairs = app.form_data(req)?
+    let parent: Option<i64> = .None
+    let value: Option<str> = .None
+    let ids: Vec<i64> = []
+    for pair in pairs {
+        if pair.0 == "@owner_id" && parent.is_none() {
+            parent = .Some(std.num.parse_i64(pair.1) ?? fail app.reject(422))
+        } else if pair.0 == "@field" && value.is_none() {
+            value = .Some(pair.1.trim())
+        } else if pair.0 == "@target_id" && ids.len() < 100 {
+            ids.push(std.num.parse_i64(pair.1) ?? fail app.reject(422))
+        } else { fail app.reject(422) }
+    }
+    let rows: Vec<Input> = []
+    for id in ids {
+        rows.push(Input { @owner_id: parent ?? fail app.reject(422), @target_id: id, @field: value.clone() ?? fail app.reject(422) })
+    }
+    move rows
+}
+
+priv fn link_json(req: http.Request) -> Vec<Input> fails { http.Answered } {
+    if app.media(req) != "application/json" { fail app.reject(415) }
+    let .List { items } = req.json<std.json.Value>()? else { fail app.reject(422) }
+    if items.len() > 100 { fail app.reject(422) }
+    let rows: Vec<Input> = []
+    for i in 0..items.len() {
+        let item = items.get(i)
+        let .Object { keys, .. } = item.clone() else { fail app.reject(422) }
+        if keys.len() != 3 { fail app.reject(422) }
+        let keys_seen: Vec<str> = []
+        for j in 0..keys.len() {
+            let key = keys.get(j)
+            if keys_seen.contains(key) || (key != "@owner_id" && key != "@target_id" && key != "@field") { fail app.reject(422) }
+            keys_seen.push(key.clone())
+        }
+        rows.push(std.json.decode<Input>(std.json.encode(item)) ?? fail app.reject(422))
+    }
+    move rows
+}
+
+priv fn save_links(req: http.Request, form: bool) -> Vec<Record> needs { sql.Db } fails { sql.Error, http.Answered } {
+    let query = app.query(req)?
+    if query.len() > 1 || (query.len() == 1 && query[0].0 != "on_duplicate") { fail app.reject(400) }
+    let mode = http.Form.get_cloned(query, "on_duplicate") ?? "skip"
+    if mode != "skip" && mode != "raise" && mode != "update" { fail app.reject(400) }
+    let rows = if form { link_form(req)? } else { link_json(req)? }
+    if rows.is_empty() { fail app.reject(422) }
+    let seen: Vec<str> = []
+    for row in rows {
+        let pair = (row.@owner_id, row.@target_id)
+        let length = 0u64
+        for _ in row.@field.chars() { length += 1 }
+        let key = "${pair.0}:${pair.1}"
+        if pair.0 <= 0 || pair.1 <= 0 || seen.contains(key) || !valid(row) || length > 120 { fail app.reject(422) }
+        seen.push(move key)
+    }
+    let keys: Vec<str> = ["@owner_id", "@target_id"]
+    match mode {
+        "update" => upsert_all(rows.view_of(), keys, ["@field"])?,
+        "raise" => insert_all_strict(rows.view_of())?,
+        _ => insert_all(rows.view_of(), keys)?,
+    }
+}
+
+pub fn import_links(req: http.Request) -> http.Response needs { sql.Db } fails { sql.Error } {
+    let form = app.media(req) == "application/x-www-form-urlencoded"
+    try {
+        let result = save_links(req, form)?
+        if form { return app.redirect("@feed") }
+        http.Response.json(200, result)
+    } catch {
+        http.Answered { answer } => {
+            if !form || answer.status != 422 { return answer }
+            let locale = app.locale_for(req)
+            let title = locale.text("links.title")
+            app.layout(422, title, "<h1>$title</h1><p role='alert'>${locale.text("links.invalid")}</p><a href='@feed'>${locale.text("bulk.back")}</a>", locale)
+        },
+        _ => ?,
+    }
+}

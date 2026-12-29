@@ -1,0 +1,148 @@
+namespace leaves
+
+priv const INSERTS: str = r###"namespace app
+
+@derive(Copy, Eq)
+pub enum Conflict { Skip, Raise, Update }
+
+pub struct InsertPlan {
+    pub clause: str,
+    priv positions: Vec<u64>,
+    priv seen: Set<str>,
+}
+
+// Field names come from the generated Input type. Only declared unique
+// columns and the two references of a join table can select a conflict.
+pub fn insert_plan(table: str, fields: Vec<str>, unique: Vec<Vec<str>>, versioned: bool,
+    conflict: Conflict, unique_by: Vec<str>, update_only: Vec<str>) -> InsertPlan fails { sql.Error } {
+    let plan = InsertPlan { clause: "", positions: [], seen: Set.new<str>() }
+    if conflict == .Raise { return plan }
+    let names: Vec<str> = []
+    if !unique_by.is_empty() {
+        let matched = for key in unique {
+            if unique_by.len() != key.len() { continue }
+            let same = for field in key {
+                if !unique_by.contains(field) { break false }
+            } else { true }
+            if same { break true }
+        } else { false }
+        if !matched { fail .Usage }
+        for i in 0..fields.len() {
+            if unique_by.contains(fields[i]) {
+                names.push("\"${fields[i]}\"")
+                plan.positions.push(i)
+            }
+        }
+    } else if conflict == .Update { fail .Usage }
+    let target = if names.is_empty() { "" } else { " (${std.text.join(names, ", ")})" }
+    let sets: Vec<str> = []
+    if conflict == .Update {
+        for key in fields {
+            if unique_by.contains(key) || (!update_only.is_empty() && !update_only.contains(key)) { continue }
+            sets.push("\"$key\" = excluded.\"$key\"")
+        }
+        if !update_only.is_empty() && sets.len() != update_only.len() { fail .Usage }
+        if versioned && !sets.is_empty() { sets.push("lock_version = \"$table\".lock_version + 1") }
+    }
+    if sets.is_empty() {
+        plan.clause = " ON CONFLICT$target DO NOTHING"
+        plan.positions = []
+    } else {
+        plan.clause = " ON CONFLICT$target DO UPDATE SET ${std.text.join(sets, ", ")}"
+    }
+    move plan
+}
+
+// PostgreSQL rejects two updates of one row in one statement. Apply the
+// same rule across statements and adapters. NULL values do not conflict.
+pub fn InsertPlan.check(mut plan: InsertPlan, row: [sql.Val]) fails { sql.Error } {
+    if plan.positions.is_empty() { return }
+    let key = ""
+    for pos in plan.positions {
+        match row[pos] {
+            .Null => return,
+            .Int(v) => key.push("i$v;"),
+            .Bool(v) => key.push(if v { "t" } else { "f" }),
+            .Real(v) => key.push(if v == 0.0 { "r0;" } else { "r$v;" }),
+            .Text(v) => key.push("s${v.len()}:$v"),
+            _ => fail .Usage,
+        }
+    }
+    if !plan.seen.insert(move key) { fail .UniqueViolation }
+}
+"###
+
+priv const INSERT_MODEL: str = r###"pub fn insert_all(rows: [Input], unique_by: Vec<str> = []) -> Vec<Record> needs { sql.Db } fails { sql.Error } {
+    app.transaction(|mut tx: app.Transaction| -> Vec<Record> { insert_all_in(mut tx, rows, unique_by)? })?
+}
+
+pub fn insert_all_in(mut tx: app.Transaction, rows: [Input], unique_by: Vec<str> = []) -> Vec<Record> needs { sql.Db } fails { sql.Error } {
+    insert_rows(mut tx, rows, .Skip, unique_by, [])?
+}
+
+pub fn insert_all_strict(rows: [Input]) -> Vec<Record> needs { sql.Db } fails { sql.Error } {
+    app.transaction(|mut tx: app.Transaction| -> Vec<Record> { insert_all_strict_in(mut tx, rows)? })?
+}
+
+pub fn insert_all_strict_in(mut tx: app.Transaction, rows: [Input]) -> Vec<Record> needs { sql.Db } fails { sql.Error } {
+    insert_rows(mut tx, rows, .Raise, [], [])?
+}
+
+pub fn upsert_all(rows: [Input], unique_by: Vec<str>, update_only: Vec<str> = []) -> Vec<Record> needs { sql.Db } fails { sql.Error } {
+    app.transaction(|mut tx: app.Transaction| -> Vec<Record> { upsert_all_in(mut tx, rows, unique_by, update_only)? })?
+}
+
+pub fn upsert_all_in(mut tx: app.Transaction, rows: [Input], unique_by: Vec<str>, update_only: Vec<str> = []) -> Vec<Record> needs { sql.Db } fails { sql.Error } {
+    insert_rows(mut tx, rows, .Update, unique_by, update_only)?
+}
+
+priv fn insert_rows(mut tx: app.Transaction, rows: [Input], conflict: app.Conflict, unique_by: Vec<str>, update_only: Vec<str>) -> Vec<Record> needs { sql.Db } fails { sql.Error } {
+    errdefer { tx.cancel() }
+    let plan = app.insert_plan("@name", [@insert_names], [@unique_fields], @is_locked, conflict, unique_by, update_only)?
+    let results: Vec<Record> = []
+    provide { sql.InTx(tx.id()) } {
+        let cursor = 0u64
+        while cursor < rows.len {
+            let marks: Vec<str> = []
+            let params: Vec<sql.Val> = []
+            while cursor < rows.len && marks.len() < @insert_limit {
+                let input = rows[cursor]
+                let values: Vec<sql.Val> = [@insert_values]
+                plan.check(values.view_of())?
+                for value in values { params.push(value.clone()) }
+                marks.push("(@params)")
+                cursor += 1
+            }
+            let statement = "INSERT INTO \"@name\" (@insert_columns) VALUES ${std.text.join(marks, ", ")}${plan.clause} RETURNING id, @columns"
+            for row in sql.returning_all<Record>(statement, params)? { results.push(row.clone()) }
+        }
+    }
+    move results
+}
+
+"###
+
+priv fn insert_methods(fields: Vec<Field>, join: bool, versioned: bool) -> str {
+    let names: Vec<str> = []
+    let unique: Vec<str> = []
+    let values: Vec<str> = []
+    for field in fields {
+        let key = field.key
+        names.push(literal(key))
+        if field.unique && field.targets.is_empty() { unique.push("[${literal(key)}]") }
+        if field.precision > 0 {
+            values.push("sql.text(app.parse_decimal(input.r#$key, \"${field.widget}\") ?? fail sql.Error.Constraint)")
+        } else {
+            values.push("sql.ToVal.to_val(input.r#$key)?")
+        }
+    }
+    if join { unique.push("[${names[0]}, ${names[1]}]") }
+    // Bound the number of parameters and the SQLite parser token count.
+    let capacity = 8192u64 / fields.len()
+    let limit = if capacity > 250 { 250u64 } else { capacity }
+    INSERT_MODEL.replace("@insert_names", std.text.join(names, ", "))
+        .replace("@unique_fields", std.text.join(unique, ", "))
+        .replace("@insert_values", std.text.join(values, ", "))
+        .replace("@is_locked", if versioned { "true" } else { "false" })
+        .replace("@insert_limit", "$limit")
+}

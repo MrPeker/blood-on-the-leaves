@@ -173,3 +173,57 @@ test "bulk decimal assignments normalize values and reject extra precision" {
         assert changed.value == "-12.300000000000" && changed.ratio == "0.123"
     }
 }
+
+test "bulk insert normalizes keys, preserves other fields and cancels rejected writes" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
+        let _ = migrate()?
+        let initial = resource_readings.Input { value: "0002.1", ratio: "0.5", count: "2" }
+        let change = resource_readings.Input { value: "2.100", ratio: "0.2", count: "8" }
+        let saved = resource_readings.insert_all([initial.clone(), change.clone()], ["value"])?
+        assert saved.len() == 1 && saved[0].value == "2.100000000000"
+        assert (try resource_readings.upsert_all([initial.clone(), change.clone()], ["value"])).is_err()
+        let result = resource_readings.upsert_all([change.clone()], ["value"], ["ratio"])?
+        assert result[0].id == saved[0].id && result[0].ratio == "0.200" && result[0].count == "2"
+        for field in ["value", "id", "missing"] {
+            assert (try resource_readings.upsert_all([change.clone()], ["value"], [field.clone()])).is_err()
+        }
+        assert (try resource_readings.upsert_all([change.clone()], ["value"], ["ratio", "ratio"])).is_err()
+        assert (try resource_readings.insert_all([initial.clone()], ["ratio"])).is_err()
+        assert (try resource_readings.upsert_all([change.clone()], [])).is_err()
+        assert (try resource_readings.insert_all([.{ value: "3", ratio: "0.2222", count: "3" }])).is_err()
+        let attempted = try transaction(|mut tx: Transaction| -> () {
+            let _ = resource_readings.upsert_all_in(mut tx, [change.clone()], ["value"])?
+            let _ = resource_clippings.insert_all_in(mut tx, [.{ body: "Keep free" }])?
+            let _ = (try resource_readings.insert_all_strict_in(mut tx, [change.clone()])).ok()
+        })
+        assert attempted.is_err() && resource_clippings.count()? == 0
+        assert resource_readings.find(saved[0].id)?.count == "2"
+    }
+}
+
+test "join upserts preserve IDs and locked upserts invalidate stale edits" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
+        let _ = migrate()?
+        let parent = resource_posts.create(.{ title: "Water", body: "Tide" })?
+        let topic = resource_topics.create(.{ name: "Books" })?
+        let links = resource_taggings.insert_all_strict([.{ post_id: parent.id, topic_id: topic.id }])?
+        let edit = resource_taggings.Input { post_id: parent.id, topic_id: topic.id, context: "Next", priority: 9 }
+        let updated = resource_taggings.upsert_all([edit.clone()], ["topic_id", "post_id"], ["priority"])?
+        assert updated[0].id == links[0].id && updated[0].context == "Related" && updated[0].priority == 9
+        assert (try resource_taggings.upsert_all([edit.clone()], ["post_id", "post_id"])).is_err()
+        assert resource_taggings.insert_all([edit.clone()])?.is_empty()
+        let project = resource_projects.create(.{ name: "Workshop" })?
+        let original = resource_briefs.create(.{ project_id: project.id, summary: "First draft" })?
+        let rows = resource_briefs.upsert_all([.{ project_id: project.id, summary: "Revised" }], ["project_id"])?
+        assert rows[0].id == original.id && rows[0].lock_version == 1
+        let stale = resource_briefs.patch(original.id, .{ summary: .Set("Stale") }, 0) catch {
+            StaleRecord { id, expected } => {
+                assert id == original.id && expected == 0
+                original
+            },
+            _ => ?,
+        }
+        assert stale.lock_version == 0
+        assert resource_briefs.find(original.id)?.summary == "Revised"
+    }
+}

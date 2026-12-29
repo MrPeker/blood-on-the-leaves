@@ -53,7 +53,7 @@ priv fn render(locale: app.Locale, zone: app.Zone) -> http.Response needs { sql.
             let link = app.polymorphic_path(item.link, parent)?
             body.push("<a href='${app.polymorphic_path(item.target)?}'>${html.escape_text(item.target.name)}</a> (<a href='$link'>${html.escape_text(item.link.role)}</a>) · ")
         }
-        body.push("<a href='${app.edit_polymorphic_path(project)?}'>${locale.text("members.edit")}</a></p>")
+        body.push("<a href='${app.edit_polymorphic_path(project)?}'>${locale.text("members.edit")}</a> · <a href='/imports/memberships?project_id=${project.id}'>${locale.text("links.title")}</a></p>")
         let entries = expenses.remove(project.id) ?? []
         entries.sort_by { a, b => if a.spent_on == b.spent_on { b.id.cmp(a.id) } else { b.spent_on.cmp(a.spent_on) } }
         for entry in entries {

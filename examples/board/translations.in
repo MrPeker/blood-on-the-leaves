@@ -2,6 +2,11 @@ namespace app
 
 priv fn application_message(locale: Locale, key: str) -> Option<str> {
     let pair = match key {
+        "links.title" => ("Set member roles", "Üye görevlerini ayarla"),
+        "links.choose" => ("Select members", "Üyeleri seçin"),
+        "links.empty" => ("No members on this page.", "Bu sayfada üye yok."),
+        "links.save" => ("Apply role", "Görevi uygula"),
+        "links.invalid" => ("Select members and enter a role of up to 120 characters.", "Üye seçin ve en fazla 120 karakterlik bir görev girin."),
         "bulk.title" => ("Assign ideas", "Fikirleri ata"),
         "bulk.choose" => ("Choose a project", "Proje seçin"),
         "bulk.save" => ("Assign selected", "Seçilenleri ata"),

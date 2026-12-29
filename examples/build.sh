@@ -165,6 +165,13 @@ template = (Path(sys.argv[2]).read_text().replace("@one", one).replace("@poly", 
             .replace("@optional", optional).replace("@single", single).replace("@target", target))
 controller = template.replace("@parent", parent).replace("@child", name).replace("@fields", fields)
 Path("app/controllers/imports.blood").write_text(controller)
+links = Path(sys.argv[2]).with_name("import_links.in").read_text()
+links = (links.replace("@links", join).replace("@owners", parent).replace("@owner_id", key)
+         .replace("@targets", target + "s").replace("@target_id", target + "_id")
+         .replace("@field", "context" if name == "comments" else "role")
+         .replace("@label", "title" if name == "comments" else "name")
+         .replace("@feed", "/read" if name == "comments" else "/board"))
+Path("app/controllers/import_links.blood").write_text(links)
 
 # Return from a label or note to the record it describes.
 view = Path(f"app/views/{poly}.blood")
@@ -419,7 +426,9 @@ routes = f"""
         Endpoint {{ method: .Get, path: "/spending", id: CUSTOM_BASE + 4, replica: true }},
         Endpoint {{ method: .Get, path: "{totals}", id: CUSTOM_BASE + 5, replica: true }},
         Endpoint {{ method: .Get, path: "/assign-{optional}", id: CUSTOM_BASE + 6, replica: true }},
-        Endpoint {{ method: .Post, path: "/assign-{optional}", id: CUSTOM_BASE + 7 }},"""
+        Endpoint {{ method: .Post, path: "/assign-{optional}", id: CUSTOM_BASE + 7 }},
+        Endpoint {{ method: .Get, path: "/imports/{join}", id: CUSTOM_BASE + 8, replica: true }},
+        Endpoint {{ method: .Post, path: "/imports/{join}", id: CUSTOM_BASE + 9 }},"""
 handlers = """    if req.route_id == CUSTOM_BASE + 1 { return import_rows(req)? }
     if req.route_id == CUSTOM_BASE + 2 { return review_index(req, false)? }
     if req.route_id == CUSTOM_BASE + 3 { return review_index(req, true)? }
@@ -427,7 +436,9 @@ handlers = """    if req.route_id == CUSTOM_BASE + 1 { return import_rows(req)? 
     if req.route_id == CUSTOM_BASE + 5 { return report_index(req, true)? }
     if req.route_id == CUSTOM_BASE + 6 { return resource_@items.assignments(req)? }
     if req.route_id == CUSTOM_BASE + 7 { return resource_@items.assign_selected(req)? }
-    fail .NotFound""".replace("@items", optional)
+    if req.route_id == CUSTOM_BASE + 8 { return resource_@links.edit_links(req)? }
+    if req.route_id == CUSTOM_BASE + 9 { return resource_@links.import_links(req)? }
+    fail .NotFound""".replace("@items", optional).replace("@links", join)
 config.write_text(
     custom.replace(line, line + routes)
     .replace("fails { sql.Error }", "fails { sql.Error, http.Answered }")

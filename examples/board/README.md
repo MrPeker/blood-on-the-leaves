@@ -1,6 +1,6 @@
 # Project board
 
-An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.58 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
+An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.59 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
 Run these commands from this directory.
 
@@ -28,6 +28,20 @@ Select **Open recent task** to view a task that someone recently saved. The link
 The [model callback](https://leaves.mrpeker.com/docs#callbacks) in `app/models/tasks.blood` stores the ID after the transaction commits. A rejected edit keeps the previous link. Direct SQL and seed data skip the callback.
 
 Use local test data only in development. The server listens on loopback. The default configuration lets any local client change data.
+
+## Set member roles
+
+Open [the home page](http://127.0.0.1:3000/board). Select **Set member roles** for the first project. Select both members, enter a role and select **Apply role**. Open the form again to check the saved values. Unselected members keep their values.
+
+Use [bulk writes](https://leaves.mrpeker.com/docs#bulk) to set a different role for each member. Run this command twice.
+
+```sh
+curl -H 'Content-Type: application/json' -d '[{"project_id":1,"member_id":1,"role":"Lead"},{"project_id":1,"member_id":2,"role":"Reviewer"}]' 'http://127.0.0.1:3000/imports/memberships?on_duplicate=update'
+```
+
+Both responses contain the same two IDs. The server updates only the role of an existing link. Omit the query to skip existing links. Use `?on_duplicate=raise` to reject the entire request on a conflict (HTTP 409).
+
+Send 1 to 100 distinct pairs with positive IDs. Each role must contain text and have at most 120 characters. Invalid rows return HTTP 422. A missing project or member returns HTTP 409. A failed import leaves all links unchanged.
 
 ## Assign ideas
 
@@ -698,7 +712,7 @@ The browser resumes the same subscription within the same session. The database 
 
 ### Upgrade the application
 
-Stop workers. Back up the database. Update the application, launcher and gateway together to 0.58. Keep existing migrations. The schema stays the same from 0.54. Rebuild the application and run `./app-server db:verify` before restart.
+Stop workers. Back up the database. Update the application, launcher and gateway together to 0.59. Keep existing migrations. The schema stays the same from 0.54. Rebuild the application and run `./app-server db:verify` before restart.
 
 Version 0.54 adds two migrations to create `shifts` and its lock version. Run `./app-server db:migrate` and `./app-server db:verify` on every writer. Skip the seed step. Add a record from the home page to test the new report.
 

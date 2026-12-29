@@ -45,6 +45,7 @@ paths = [
     "tests/clusters.py",
     "examples/build.sh",
     "examples/import.in",
+    "examples/import_links.in",
     "examples/review.in",
     "examples/report.in",
     "examples/mail_callbacks.in",

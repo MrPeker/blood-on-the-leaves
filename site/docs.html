@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.58.0/leaves-0.58.0.zip">Leaves 0.58.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.58.0.zip
-cd leaves-0.58.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.59.0/leaves-0.59.0.zip">Leaves 0.59.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.59.0.zip
+cd leaves-0.59.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -1239,6 +1239,28 @@ let changed = open.update_all(app.resource_tasks.Patch { done: .Set(true) })?</p
       <p>On a <a href="#locking">versioned model</a>, <code>update_all</code> increments the lock version of each matching record. Add a filter on <code>lock_version</code> to require an expected version. Check the affected count inside the transaction. A version mismatch excludes the record.</p>
       <p>Use <code>destroy_all</code> when deletion requires <a href="#callbacks">model callbacks</a>. It loads the selected records and deletes them in one transaction. If a destroy callback fails, the transaction rolls back. An error after commit cannot undo a committed deletion.</p>
       <p>Use <code>update_all_in(mut tx, patch)</code>, <code>delete_all_in(mut tx)</code> or <code>destroy_all_in(mut tx)</code> in an application transaction. A failed write cancels that transaction. To restrict the affected rows, use <code>order</code> and <code>page</code> or a scope from <a href="#batches"><code>in_batches</code></a>.</p>
+      <h2>Insert several records</h2>
+      <p>In Board, each project and member pair identifies one membership. Use <code>upsert_all</code> to add missing memberships and change the role on existing ones. Run this code twice with the sample database. Compare the IDs in <code>saved</code> after each run.</p>
+      <pre>let rows: Vec&lt;app.resource_memberships.Input&gt; = [
+    .{ project_id: 1, member_id: 1, role: "Lead" },
+    .{ project_id: 1, member_id: 2, role: "Reviewer" },
+]
+let saved = app.resource_memberships.upsert_all(
+    rows.view_of(), ["project_id", "member_id"], ["role"]
+)?</pre>
+      <table><tr><th>Method</th><th>When a row conflicts</th></tr>
+      <tr><td><code>insert_all(rows)</code></td><td>Skip rows that violate a unique constraint. Supply <code>unique_by</code> to skip only conflicts on that key.</td></tr>
+      <tr><td><code>insert_all_strict(rows)</code></td><td>Reject the entire group.</td></tr>
+      <tr><td><code>upsert_all(rows, unique_by, update_only)</code></td><td>Update the listed fields. Omit the last argument to replace all input fields outside the key. If none remain, skip the conflict.</td></tr></table>
+      <p>Pass a slice of the generated <code>Input</code> type. For <code>unique_by</code>, use a field declared with <code>:unique</code> or both references of a <code>--join</code> model. The database assigns IDs. Custom index names and primary IDs cannot select a conflict. A null key does not match another null key. Supply each update key only once per call.</p>
+      <p>The result contains the full records written, excluding skipped rows. Match results by key. A versioned update increments <code>lock_version</code> without checking a previous version. Use the normal <a href="#locking">version check</a> for concurrent user edits that must detect stale data.</p>
+      <p>Check input before you write. These methods skip model validation and callbacks. Database constraints and triggers still apply. One call can issue several SQL statements in a single transaction. A failed batch rolls back earlier batches. In an existing transaction, use <code>insert_all_in</code>, <code>insert_all_strict_in</code> or <code>upsert_all_in</code> with <code>mut tx</code> first.</p>
+      <h2>Set topic contexts and member roles</h2>
+      <p>Select <strong>Set topic context</strong> on a Journal post or <strong>Set member roles</strong> on a Board project. Choose the topics or members. Enter one value and apply it. The form leaves unselected links unchanged.</p>
+      <p>For different values per link, send JSON to the corresponding <a href="#examples">example application</a>.</p>
+      <pre>curl -H 'Content-Type: application/json' -d '[{"post_id":1,"topic_id":1,"context":"Guide"},{"post_id":1,"topic_id":2,"context":"Compare"}]' 'http://127.0.0.1:3000/imports/taggings?on_duplicate=update'</pre>
+      <pre>curl -H 'Content-Type: application/json' -d '[{"project_id":1,"member_id":1,"role":"Lead"},{"project_id":1,"member_id":2,"role":"Reviewer"}]' 'http://127.0.0.1:3000/imports/memberships?on_duplicate=update'</pre>
+      <p>Send 1 to 100 distinct pairs with positive IDs and nonblank text of at most 120 characters. The default <code>on_duplicate=skip</code> returns only new links. Use <code>raise</code> to reject existing pairs or <code>update</code> to change the context or role. Invalid rows return HTTP 422. A missing reference or a rejected conflict returns HTTP 409. The entire request rolls back on failure.</p>
       <h2>Assign several records together</h2>
       <p>On the Journal home page, select <strong>Assign clippings</strong>. In Board, select <strong>Assign ideas</strong>. Check the records, choose a post or project, then select <strong>Assign selected</strong>. The destination list opens after the change.</p>
       <p>Try the following requests on separate, freshly seeded <a href="#examples">example projects</a>. Each command changes one unassigned record.</p>
@@ -1988,6 +2010,7 @@ X-Leaves-Envelope-To: tasks+1@inbox.example.invalid</pre>
     </article>
     <article id="examples">
       <h1>Example projects</h1>
+      <p>Try <a href="#bulk">bulk writes</a> on the first post or project. Apply a topic context or member role twice. Check that each link keeps its ID.</p>
       <p>Use the native examples with <a href="#clusters">independent clusters</a> to try two servers with the same database name.</p>
       <p>Try <a href="#shards">database shards</a> with Journal or Board. Seed both development databases. Post a reply or complete a task on north. Check that south stays unchanged.</p>
       <p>With the native database builds, open the feed or board and check which server handled the request. See <a href="#replicas">Read replicas</a>.</p>
@@ -2397,6 +2420,9 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.59.0</h2>
+      <p><a href="#bulk">Insert several records in one transaction</a>. Skip duplicates, reject the group or update selected fields. Journal can set topic contexts together. Board can set member roles together.</p>
+      <p>The schema stays the same from 0.58. Update the CLI. Generate a fresh application with the same adapter. Copy <code>app/inserts.blood</code>. Merge the generated insert methods into your models. Rebuild and test the application.</p>
       <h2>0.58.0</h2>
       <p><a href="#migrations">Prepare a database</a>, check pending changes and select a migration version or step count. Journal and Board use <code>db:prepare</code> to load the examples once.</p>
       <p>The schema stays the same from 0.57. Generate an app with the same adapter. Merge <code>main.blood</code>, <code>db/database.blood</code> and <code>app/live.blood</code>. Keep your migrations. Update the CLI and rebuild the app before using the new commands. Run <code>./app-server db:verify</code> before restart.</p>

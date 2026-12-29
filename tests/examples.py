@@ -907,6 +907,101 @@ def check_time_zones(app, options):
         assert request(port, "GET", path, 200) == [seed]
 
 
+def check_link_import(app, options):
+    if app.name == "journal":
+        links, owner, target, field = "taggings", "post_id", "topic_id", "context"
+        feed, title = "/read", "Konu bağlamını ayarla"
+    else:
+        links, owner, target, field = "memberships", "project_id", "member_id", "role"
+        feed, title = "/board", "Üye görevlerini ayarla"
+    url = f"/imports/{links}"
+    edit = f"{url}?{owner}=1"
+    update = url + "?on_duplicate=update"
+    first = {owner: 1, target: 1, field: "Review <A>"}
+    second = {owner: 1, target: 2, field: "Second"}
+
+    def records(port):
+        return {row["id"]: row for row in request(port, "GET", f"/{links}", 200)}
+
+    with server(app, **options) as port:
+        original = records(port)
+        saved = next(
+            row for row in original.values() if row[owner] == 1 and row[target] == 1
+        )
+        assert f"href='{edit}'" in page(port, feed)
+        assert title in page(port, edit, "tr")
+        assert page(port, edit).count("type='checkbox'") == 2
+        assert page(port, edit + "&after=1").count("type='checkbox'") == 1
+        request(port, "GET", edit + f"&{owner}=2", 400)
+        request(port, "POST", url + "?on_duplicate=replace", 400, [second])
+        request(port, "POST", url, 415, [first], "text/plain")
+        for invalid in (
+            [],
+            [first, first],
+            [second] * 101,
+            [first, {**second, field: " "}],
+            [{**first, field: "x" * 121}],
+            [{**first, "id": 9}],
+            [{**first, owner: 0}],
+        ):
+            request(port, "POST", update, 422, invalid)
+        request(port, "POST", url + "?on_duplicate=raise", 409, [second, first])
+        request(port, "POST", update, 409, [first, {**second, target: 999999}])
+        assert records(port) == original
+        (added,) = request(port, "POST", url, 200, [first, second])
+        assert added == {**second, "id": added["id"]}
+        assert records(port) == {**original, added["id"]: added}
+        assert request(port, "POST", url, 200, [first, second]) == []
+        changed = request(port, "POST", update, 200, [first, second])
+        assert {row["id"]: row for row in changed} == {
+            saved["id"]: {**saved, **first},
+            added["id"]: added,
+        }
+        assert "Review &lt;A&gt;" in page(port, edit)
+
+        def submit(ids, status, origin=True):
+            client = HTTPConnection("127.0.0.1", port, timeout=5)
+            headers = {
+                "Content-Type": "application/x-www-form-urlencoded",
+                "Accept": "text/html",
+            }
+            if origin:
+                headers["Origin"] = f"http://127.0.0.1:{port}"
+            try:
+                client.request(
+                    "POST",
+                    update,
+                    urlencode({owner: 1, target: ids, field: "  Güncel  "}, doseq=True),
+                    headers,
+                )
+                reply = client.getresponse()
+                body = reply.read()
+                assert reply.status == status, (reply.status, body)
+                if status == 303:
+                    assert reply.getheader("Location") == feed
+                if status == 422:
+                    assert b"role='alert'" in body
+            finally:
+                client.close()
+
+        submit([1], 403, False)
+        submit([], 422)
+        submit([2, 2], 422)
+        submit([1, 2], 303)
+    with server(app, **options) as port:
+        assert records(port) == {
+            **original,
+            saved["id"]: {**saved, field: "Güncel"},
+            added["id"]: {**added, field: "Güncel"},
+        }
+        request(port, "DELETE", f"/{links}/{added['id']}", 204)
+        request(port, "POST", update, 200, [{**first, field: saved[field]}])
+        assert records(port) == original
+    print(
+        f"{links} conflict modes, validation, form origin, rollback and restart passed"
+    )
+
+
 def check_assignment(app, options):
     if app.name == "journal":
         home, parent, child, key, text, source = (
@@ -3349,6 +3444,8 @@ def verify_mailbox(app, options, prefix, channel):
 def verify(base, databases=None):
     journal_options = databases["journal"] if databases else {}
     options = databases["board"] if databases else {}
+    check_link_import(base / "journal", journal_options)
+    check_link_import(base / "board", options)
     check_assignment(base / "journal", journal_options)
     check_assignment(base / "board", options)
     check_batches(base / "journal", journal_options)

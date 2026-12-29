@@ -123,7 +123,7 @@ pub fn Scope.load(move q: Scope) -> Vec<Record> needs { sql.Db } fails { sql.Err
     sql.query_as<Record>(statement, q.params)?
 }
 
-@bulk_model@batch_model@projection_methods@matching@group_modelpub fn search(term: str, order: str = "id", descending: bool = false, limit: i64 = -1, offset: i64 = 0, owner: str = "", parent_id: i64 = 0) -> Vec<Record> needs { sql.Db } fails { sql.Error } {
+@insert_model@bulk_model@batch_model@projection_methods@matching@group_modelpub fn search(term: str, order: str = "id", descending: bool = false, limit: i64 = -1, offset: i64 = 0, owner: str = "", parent_id: i64 = 0) -> Vec<Record> needs { sql.Db } fails { sql.Error } {
     let allowed: Vec<str> = ["id", @keys]
     if !allowed.contains(order) || offset < 0 || limit < -1 { fail .Usage }
 @owner_shortcut@load_matching}
@@ -359,6 +359,7 @@ priv struct Features {
     projections: bool = false,
     batches: bool = false,
     bulk: bool = false,
+    inserts: bool = false,
     versioned: bool = false,
 }
 
@@ -667,6 +668,7 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
         .replace("@matching", GROUP_MATCH.replace("@check_owner", owner_check))
         .replace("@owner_shortcut", owner_shortcut)
         .replace("@load_matching", GROUP_SEARCH)
+        .replace("@insert_model", if callbacks && features.inserts && !fields.is_empty() { insert_methods(fields, features.join, versioned) } else { "" })
         .replace("@bulk_model", if callbacks && features.bulk { bulk_methods(fields, versioned) } else { "" })
         .replace("@batch_model", if batches { BATCH_MODEL } else { "" })
         .replace("@projection_methods", if projections { SCOPE_READS } else { "" })

@@ -793,6 +793,15 @@ def verify_service(base, options):
         assert link["member_id"] == member["id"] and link["project_id"] == saved["id"]
         assert link["role"] == "Contributor"
         link_url = membership_path + f"/{link['id']}"
+        import_path = "/imports/memberships?on_duplicate=update"
+        roles = [{**assignment, "project_id": saved["id"], "role": "Reviewer"}]
+        call("POST", import_path, 401, data=roles)
+        call("POST", import_path, 403, reader, roles)
+        assert call("GET", link_url, 200, reader) == link
+        assert call("POST", import_path, 200, editor, roles) == [
+            {**link, "role": "Reviewer"}
+        ]
+        assert call("GET", link_url, 200, reader)["role"] == "Reviewer"
         call("PATCH", link_url, 403, reader, {"role": "Lead"})
         assert call("PATCH", link_url, 200, editor, {"role": "Lead"}) == {
             **link,
