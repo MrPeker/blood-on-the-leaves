@@ -23,6 +23,7 @@ The [framework repository](https://github.com/MrPeker/blood-on-the-leaves/tree/m
 - Update channel registrations in `examples/build.sh`. Test committed writes, rollback, access by role and browser refresh over HTTPS. Edit two records. Check that each detail page follows only its own ID.
 - Test the [monitoring port](https://leaves.mrpeker.com/docs#monitoring) over loopback. Check that the HTTPS gateway keeps it private. Verify queue counts before and after a job.
 - Edit `examples/spending.in` for the [daily report](https://leaves.mrpeker.com/docs#group-totals). Check a refund, a tie and a second page with both filters active.
+- Use the outing and shift reports to test sums across fields. Compare the duration filter with the grouped API. Include a tie, a second page and an invalid time.
 - Check [grouped queries](https://leaves.mrpeker.com/docs#groups) with two parents. Compare the review counts before and after an edit. Check that a page includes every record in its selected groups.
 - Check [exact decimal fields](https://leaves.mrpeker.com/docs#decimals) in both languages. Save a value in a parent form. Verify numeric ordering and the stored JSON string after a restart. Check [summaries](https://leaves.mrpeker.com/docs#calculations) for each parent and for an empty page.
 - Test [personal time zones](https://leaves.mrpeker.com/docs#personal-zones) with a reader and an editor. Change zones in another tab. Verify that the old form cannot change the record. Check the selection after a restart.

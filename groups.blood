@@ -16,6 +16,12 @@ pub struct GroupStats {
     pub stats: DecimalStats,
 }
 
+priv struct SumLimit {
+    field: str,
+    lower: Option<Decimal>,
+    upper: Option<Decimal>,
+}
+
 pub struct GroupQuery {
     priv source: str,
     priv fields: Vec<(str, str)>,
@@ -25,9 +31,8 @@ pub struct GroupQuery {
     priv descending: bool = false,
     priv minimum: i64 = 1,
     priv maximum: i64 = 9223372036854775807,
-    priv measure: str = "",
-    priv lower: Option<Decimal> = .None,
-    priv upper: Option<Decimal> = .None,
+    priv limits: Vec<SumLimit> = [],
+    priv sort_sum: str = "",
     priv size: i64,
     priv skip: i64,
 }
@@ -74,21 +79,32 @@ priv fn group_bound(value: Option<str>) -> Option<Decimal> fails { sql.Error } {
 
 pub fn GroupQuery.having_sum(move groups: GroupQuery, column: str, minimum: Option<str> = .None, maximum: Option<str> = .None) -> GroupQuery fails { sql.Error } {
     let _ = group_format(groups, column)?
-    if !groups.measure.is_empty() { fail .Usage }
-    groups.measure = column.clone()
-    groups.lower = group_bound(minimum)?
-    groups.upper = group_bound(maximum)?
-    if groups.lower is .Some(low) {
-        if groups.upper is .Some(high) {
+    for bound in groups.limits {
+        if bound.field == column { fail .Usage }
+    }
+    let lower = group_bound(minimum)?
+    let upper = group_bound(maximum)?
+    if lower is .Some(low) {
+        if upper is .Some(high) {
             if low.compare(high) is .Greater { fail .Usage }
         }
     }
+    groups.limits.push(SumLimit { field: column.clone(), lower, upper })
     groups
 }
 
 pub fn GroupQuery.order(move groups: GroupQuery, column: str, descending: bool = false) -> GroupQuery fails { sql.Error } {
     if column != "_count" && column != "_sum" && !groups.columns.contains(column) { fail .Usage }
+    groups.sort_sum = ""
     groups.sort = column.clone()
+    groups.descending = descending
+    groups
+}
+
+pub fn GroupQuery.order_sum(move groups: GroupQuery, column: str, descending: bool = false) -> GroupQuery fails { sql.Error } {
+    let _ = group_format(groups, column)?
+    groups.sort = "_sum"
+    groups.sort_sum = column.clone()
     groups.descending = descending
     groups
 }
@@ -127,13 +143,15 @@ priv fn group_clauses(groups: GroupQuery) -> (str, str) fails { sql.Error } {
     (std.text.join(keys, ", "), std.text.join(terms, ", "))
 }
 
-priv fn group_rows(mut groups: GroupQuery, measure: Option<str>) -> sql.Rows needs { sql.Db } fails { sql.Error } {
+// Column names come from the generated registry. All values use bound parameters.
+priv fn group_rows(mut groups: GroupQuery, measures: [str]) -> sql.Rows needs { sql.Db } fails { sql.Error } {
     let (keys, sort) = group_clauses(groups)?
     let size = if groups.size < 0 { 9223372036854775807 } else { groups.size }
     groups.params.push(sql.int(groups.minimum))
     groups.params.push(sql.int(groups.maximum))
     let query = ""
-    if measure is .Some(column) {
+    if measures.len > 0 {
+        let column = measures[0]
         if sql.Db.dialect() is .Postgres {
             // NUMERIC also widens integer amounts before accumulation. Return only
             // one row per selected group and use the shared rounding rules below.
@@ -141,17 +159,21 @@ priv fn group_rows(mut groups: GroupQuery, measure: Option<str>) -> sql.Rows nee
             let total = "SUM($amount)"
             query.push("SELECT $keys, COUNT(*) AS _count, CAST($total AS TEXT) AS _total, CAST(MIN($amount) AS TEXT) AS _low, CAST(MAX($amount) AS TEXT) AS _high ")
             query.push("${groups.source} GROUP BY $keys HAVING COUNT(*) >= ? AND COUNT(*) <= ?")
-            if groups.lower is .Some(low) {
-                query.push(" AND $total >= CAST(? AS NUMERIC)")
-                groups.params.push(sql.text(low.to_str()))
-            }
-            if groups.upper is .Some(high) {
-                query.push(" AND $total <= CAST(? AS NUMERIC)")
-                groups.params.push(sql.text(high.to_str()))
+            for bound in groups.limits {
+                let check = "SUM(CAST(\"${bound.field}\" AS NUMERIC))"
+                if bound.lower is .Some(low) {
+                    query.push(" AND $check >= CAST(? AS NUMERIC)")
+                    groups.params.push(sql.text(low.to_str()))
+                }
+                if bound.upper is .Some(high) {
+                    query.push(" AND $check <= CAST(? AS NUMERIC)")
+                    groups.params.push(sql.text(high.to_str()))
+                }
             }
             if groups.sort == "_sum" {
                 let direction = if groups.descending { "DESC" } else { "ASC" }
-                sort = "$total $direction, $sort"
+                let order = if groups.sort_sum.is_empty() { total } else { "SUM(CAST(\"${groups.sort_sum}\" AS NUMERIC))" }
+                sort = "$order $direction, $sort"
             }
         } else {
             // Rank whole groups after the count filter. Carry all their values to the
@@ -159,14 +181,21 @@ priv fn group_rows(mut groups: GroupQuery, measure: Option<str>) -> sql.Rows nee
             let through = if size > 9223372036854775807 - groups.skip { 9223372036854775807 } else { size + groups.skip }
             groups.params.push(sql.int(groups.skip))
             groups.params.push(sql.int(through))
-            query.push("WITH _entries AS (SELECT $keys, \"$column\" AS _amount, COUNT(*) OVER (PARTITION BY $keys) AS _count ${groups.source}), ")
-            query.push("_ranked AS (SELECT $keys, _amount, DENSE_RANK() OVER (ORDER BY $sort) AS _position FROM _entries WHERE _count BETWEEN ? AND ?) ")
-            query.push("SELECT $keys, _amount, _position FROM _ranked WHERE _position > ? AND _position <= ? ORDER BY _position")
+            let cells: Vec<str> = []
+            let names: Vec<str> = []
+            for i in 0..measures.len {
+                cells.push("\"${measures[i]}\" AS _amount$i")
+                names.push("_amount$i")
+            }
+            let values = std.text.join(names, ", ")
+            query.push("WITH _entries AS (SELECT $keys, ${std.text.join(cells, ", ")}, COUNT(*) OVER (PARTITION BY $keys) AS _count ${groups.source}), ")
+            query.push("_ranked AS (SELECT $keys, $values, DENSE_RANK() OVER (ORDER BY $sort) AS _position FROM _entries WHERE _count BETWEEN ? AND ?) ")
+            query.push("SELECT $keys, $values, _position FROM _ranked WHERE _position > ? AND _position <= ? ORDER BY _position")
         }
     } else {
         query.push("SELECT $keys, COUNT(*) AS _count ${groups.source} GROUP BY $keys HAVING COUNT(*) >= ? AND COUNT(*) <= ?")
     }
-    if measure.is_none() || sql.Db.dialect() is .Postgres {
+    if measures.len == 0 || sql.Db.dialect() is .Postgres {
         groups.params.push(sql.int(size))
         groups.params.push(sql.int(groups.skip))
         query.push(" ORDER BY $sort LIMIT ? OFFSET ?")
@@ -205,8 +234,9 @@ priv fn group_booleans(groups: GroupQuery) -> Vec<bool> fails { sql.Error } {
 
 pub fn GroupQuery.count(move groups: GroupQuery) -> Vec<GroupCount> needs { sql.Db } fails { sql.Error } {
     let result: Vec<GroupCount> = []
-    if !groups.measure.is_empty() {
-        let field = groups.measure.clone()
+    if !groups.limits.is_empty() || !groups.sort_sum.is_empty() {
+        if groups.sort == "_sum" && groups.sort_sum.is_empty() && groups.limits.len() != 1 { fail .Usage }
+        let field = if groups.sort_sum.is_empty() { groups.limits[0].field.clone() } else { groups.sort_sum.clone() }
         for entry in groups.stats(field)? {
             result.push(GroupCount { key: entry.key.clone(), count: entry.stats.count.to_i64() })
         }
@@ -214,7 +244,7 @@ pub fn GroupQuery.count(move groups: GroupQuery) -> Vec<GroupCount> needs { sql.
     }
     if groups.sort == "_sum" { fail .Usage }
     let flags = group_booleans(groups)?
-    let rows = group_rows(mut groups, .None)?
+    let rows = group_rows(mut groups, [])?
     for row in rows.items {
         let .Int(count) = row.vals[flags.len()] else { fail .Decode }
         result.push(GroupCount { key: group_key(row, flags.view_of())?, count })
@@ -236,14 +266,24 @@ priv fn unpack_group(row: sql.Record, index: u64, format: str) -> DecimalStats f
 priv struct GroupSeries {
     key: Vec<Option<str>>,
     rank: i64,
-    series: DecimalSeries,
+    series: Vec<DecimalSeries>,
 }
 
-priv fn accepts_total(groups: GroupQuery, total: Decimal) -> bool {
-    if groups.lower is .Some(low) {
+// The first series supplies the result. Reuse it when a bound or ordering
+// refers to the same field. Every other column is read once per input row.
+priv fn measure_index(mut fields: Vec<str>, column: str) -> u64 {
+    for i in 0..fields.len() {
+        if fields[i] == column { return i }
+    }
+    fields.push(column.clone())
+    fields.len() - 1
+}
+
+priv fn accepts_total(bound: SumLimit, total: Decimal) -> bool {
+    if bound.lower is .Some(low) {
         if total.compare(low) is .Less { return false }
     }
-    if groups.upper is .Some(high) {
+    if bound.upper is .Some(high) {
         if total.compare(high) is .Greater { return false }
     }
     true
@@ -251,7 +291,6 @@ priv fn accepts_total(groups: GroupQuery, total: Decimal) -> bool {
 
 pub fn GroupQuery.stats(move groups: GroupQuery, column: str) -> Vec<GroupStats> needs { sql.Db } fails { sql.Error } {
     let format = group_format(groups, column)?
-    if !groups.measure.is_empty() && groups.measure != column { fail .Usage }
     let flags = group_booleans(groups)?
     let result: Vec<GroupStats> = []
     if groups.size == 0 { return move result }
@@ -259,45 +298,61 @@ pub fn GroupQuery.stats(move groups: GroupQuery, column: str) -> Vec<GroupStats>
     // SQLite SUM can lose precision or overflow. Only move the page boundary
     // into the reducer when selecting a page actually depends on its totals.
     let by_sum = groups.sort == "_sum"
-    let deferred = !postgres && (by_sum || groups.lower.is_some() || groups.upper.is_some())
+    let measures: Vec<str> = [column.clone()]
+    let positions: Vec<u64> = []
+    let deferred = !postgres && by_sum
+    for bound in groups.limits {
+        if bound.lower.is_some() || bound.upper.is_some() { deferred = !postgres }
+        positions.push(measure_index(mut measures, bound.field))
+    }
+    let sort_at = if groups.sort_sum.is_empty() { 0u64 } else { measure_index(mut measures, groups.sort_sum) }
     let skip = if deferred { groups.skip } else { 0 }
     let size = groups.size
     if deferred {
         groups.skip = 0
         groups.size = -1
     }
-    let rows = group_rows(mut groups, .Some(column.clone()))?
+    let rows = group_rows(mut groups, measures.view_of())?
     if postgres {
         for row in rows.items {
             result.push(GroupStats { key: group_key(row, flags.view_of())?, stats: unpack_group(row, flags.len(), format)? })
         }
         return move result
     }
+    let formats: Vec<str> = []
+    for field in measures { formats.push(group_format(groups, field)?) }
     let entries: Vec<GroupSeries> = []
     let prior: i64 = 0
     for row in rows.items {
-        let .Int(position) = row.vals[flags.len()+1] else { fail .Decode }
+        let .Int(position) = row.vals[flags.len()+formats.len()] else { fail .Decode }
         if position != prior {
-            entries.push(GroupSeries { key: group_key(row, flags.view_of())?, rank: position, series: DecimalSeries.new(format)? })
+            let series: Vec<DecimalSeries> = []
+            for kind in formats { series.push(DecimalSeries.new(kind)?) }
+            entries.push(GroupSeries { key: group_key(row, flags.view_of())?, rank: position, series: move series })
             prior = position
         }
         let i = entries.len() - 1
-        entries[i].series.push(group_text(row.vals[flags.len()], false)?)?
+        for j in 0..formats.len() {
+            entries[i].series[j].push(group_text(row.vals[flags.len()+j], false)?)?
+        }
     }
     if by_sum {
         let descending = groups.descending
         entries.sort_by { a, b =>
-            let order = if descending { b.series.total.compare(a.series.total) } else { a.series.total.compare(b.series.total) }
+            let order = if descending { b.series[sort_at].total.compare(a.series[sort_at].total) } else { a.series[sort_at].total.compare(b.series[sort_at].total) }
             if order is .Equal { a.rank.cmp(b.rank) } else { order }
         }
     }
     for entry in entries {
-        if !accepts_total(groups, entry.series.total) { continue }
+        let accepted = for i in 0..positions.len() {
+            if !accepts_total(groups.limits[i], entry.series[positions[i]].total) { break false }
+        } else { true }
+        if !accepted { continue }
         if skip > 0 {
             skip -= 1
             continue
         }
-        result.push(GroupStats { key: entry.key.clone(), stats: entry.series.finish()? })
+        result.push(GroupStats { key: entry.key.clone(), stats: entry.series[0].finish()? })
         if size >= 0 && result.len() == size.to_u64() { break }
     }
     move result
@@ -309,6 +364,7 @@ pub fn group_response(move groups: GroupQuery, query: [(str, str)], descending: 
     let maximum: i64 = 9223372036854775807
     let sort = groups.columns[0].clone()
     let measure: Option<str> = .None
+    let named: Vec<str> = []
     let lower: Option<str> = .None
     let upper: Option<str> = .None
     for pair in query {
@@ -320,12 +376,27 @@ pub fn group_response(move groups: GroupQuery, query: [(str, str)], descending: 
             "sort" => sort = pair.1.clone(),
             "stats" => measure = .Some(pair.1.clone()),
             "group" | "q" | "direction" | "limit" | "offset" => {},
-            _ => continue,
+            _ => {
+                if !pair.0.starts_with("min_sum[") && !pair.0.starts_with("max_sum[") { continue }
+                if !pair.0.ends_with("]") || pair.0.len() <= 9 { fail .Usage }
+                let field = pair.0[8..pair.0.len()-1].clone()
+                let _ = group_format(groups, field)?
+                if !named.contains(field) { named.push(move field) }
+            },
         }
         if seen.contains(pair.0) { fail .Usage }
         seen.push(pair.0.clone())
     }
-    let ordered = groups.having_count(minimum, maximum)?.order(sort, descending)?
+    let counted = groups.having_count(minimum, maximum)?
+    let ordered = if sort.starts_with("sum[") {
+        if !sort.ends_with("]") || sort.len() <= 5 { fail sql.Error.Usage }
+        counted.order_sum(sort[4..sort.len()-1].clone(), descending)?
+    } else { counted.order(sort, descending)? }
+    for field in named {
+        let low = http.Form.get_cloned(query, "min_sum[$field]")
+        let high = http.Form.get_cloned(query, "max_sum[$field]")
+        ordered = ordered.having_sum(field, low, high)?
+    }
     if lower.is_some() || upper.is_some() {
         let field = measure ?? fail sql.Error.Usage
         ordered = ordered.having_sum(field, lower, upper)?
@@ -382,6 +453,7 @@ priv const GROUP_REQUEST: str = r###"    if http.Form.get_cloned(query, "group")
         }
     }
     for pair in query {
-        if pair.0 == "min_count" || pair.0 == "max_count" || pair.0 == "min_sum" || pair.0 == "max_sum" { fail app.reject(400) }
+        if pair.0 == "min_count" || pair.0 == "max_count" || pair.0 == "min_sum" || pair.0 == "max_sum"
+            || pair.0.starts_with("min_sum[") || pair.0.starts_with("max_sum[") { fail app.reject(400) }
     }
 "###

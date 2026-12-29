@@ -907,6 +907,159 @@ def check_time_zones(app, options):
         assert request(port, "GET", path, 200) == [seed]
 
 
+def check_duration_reports(app, options):
+    journal = app.name == "journal"
+    if journal:
+        feed, parent, resource, report, category, metric = (
+            "/read",
+            "/posts/1",
+            "outings",
+            "/outing-totals",
+            "trail",
+            "distance",
+        )
+        first, second, expected, other = "Lake loop", "Ridge", "5.375", "6.250"
+        display, translated = "5.375 km", "5,375 km"
+    else:
+        feed, parent, resource, report, category, metric = (
+            "/board",
+            "/projects/1",
+            "shifts",
+            "/shift-totals",
+            "activity",
+            "cost",
+        )
+        first, second, expected, other = "Printing", "Binding", "5375", "6250"
+        display, translated = "53.75 USD", "53,75 USD"
+    path = parent + "/" + resource
+    group = path + f"?group={category}"
+    stats = group + f"&stats={metric}"
+    minutes = stats + "&min_sum%5Bminutes%5D=60"
+    selected = report + "?min=60&max=75"
+    with server(app, **options) as port:
+
+        def get(url):
+            return request(port, "GET", url, 200)
+
+        assert f"href='{report}'" in page(port, feed)
+        assert f"href='{path}/new'" in page(port, feed)
+        assert display in page(port, selected) and translated in page(
+            port, selected, "tr"
+        )
+        assert second not in page(port, selected)
+        assert "No results." in page(port, report + "?min=76")
+        both = get(report)
+        assert [r["key"][0] for r in both] == [second, first]
+        assert [r["stats"]["sum"] for r in both] == [other, expected]
+        (chosen,) = get(selected)
+        assert chosen == both[1] and chosen["stats"]["count"] == 2
+        assert get(minutes + "&max_sum[minutes]=75&min_count=2") == [chosen]
+        assert get(minutes + "&max_sum[minutes]=74.999") == []
+        assert get(minutes + f"&max_sum={expected}") == [chosen]
+        assert get(minutes + f"&min_sum[{metric}]={other}") == []
+        assert get(minutes + "&q=" + second) == []
+        assert get(group + "&min_sum[minutes]=60") == [{"key": [first], "count": 2}]
+        assert get(stats + "&sort=sum[minutes]&direction=desc") == both[::-1]
+        assert (
+            get(stats + "&sort=sum[minutes]&direction=desc&limit=1&offset=1")
+            == both[:1]
+        )
+        assert get(stats + "&sort=_sum&direction=desc") == both
+        assert get(stats + "&limit=0&min_sum[minutes]=1") == []
+        assert get(group + "&sort=sum[minutes]&limit=1") == [
+            {"key": [second], "count": 1}
+        ]
+        assert get(group + "&min_sum[minutes]=1&sort=_sum&direction=desc&limit=1") == [
+            {"key": [first], "count": 2}
+        ]
+        for bad in [
+            "min_sum[minutes]=1",
+            "max_sum[minutes]=1",
+            f"group={category}&min_sum[id]=1",
+            f"group={category}&min_sum[{category}]=2",
+            f"group={category}&min_sum[minutes]=1&min_sum%5Bminutes%5D=2",
+            f"group={category}&min_sum[minutes]=5&max_sum[minutes]=4",
+            f"group={category}&max_sum[minutes]=1e2",
+            f"group={category}&min_sum[minutes]=",
+            f"group={category}&min_sum[minutes=2",
+            f"group={category}&min_sum[]=1",
+            f"group={category}&min_sum[minutes][cost]=1",
+            f"group={category}&sort=sum[missing]",
+            f"group={category}&sort=sum[id]",
+            f"group={category}&sort=sum[minutes]bad",
+            f"group={category}&min_sum[{metric}]=1&min_sum[minutes]=2&sort=_sum",
+            f"group={category}&stats={metric}&min_sum=0&max_sum[{metric}]=1",
+        ]:
+            request(port, "GET", path + "?" + bad, 400)
+        for bad in ["min=-1", "max=1.5", "min=81&max=80", "min=1&min=2", "offset=-1"]:
+            request(port, "GET", report + "?" + bad, 400)
+        data = {
+            category: "Test <north>",
+            metric: "0.001" if journal else 1,
+            "minutes": 75,
+        }
+        for invalid in (
+            {"minutes": 0},
+            {"minutes": -1},
+            {metric: "-0.001" if journal else -1},
+        ):
+            request(port, "POST", path, 422, {**data, **invalid})
+        row = request(port, "POST", path, 201, data)
+        url = f"{path}/{row['id']}"
+        request(port, "PATCH", url, 422, {"lock_version": 0, "minutes": -1})
+        assert get(url) == row
+        assert "Test &lt;north&gt;" in page(port, selected)
+        assert len(get(minutes)) == 2
+        request(port, "PATCH", url, 200, {"lock_version": 0, "minutes": 25})
+        assert get(minutes) == [chosen]
+        saved = []
+        # Reach an exact integer total above the range of a signed 64-bit column.
+        for i in range(2):
+            saved.append(
+                request(
+                    port,
+                    "POST",
+                    path,
+                    201,
+                    {**data, category: "Wide", "minutes": 2**63 - 1},
+                )
+            )
+        wide = stats + "&min_sum[minutes]=18446744073709551614"
+        (combined,) = get(wide)
+        assert combined["key"] == ["Wide"] and combined["stats"]["count"] == 2
+        assert get(wide + "1") == []
+        for i in range(21):
+            saved.append(
+                request(
+                    port,
+                    "POST",
+                    path,
+                    201,
+                    {**data, category: f"Sample {i:02}", "minutes": 110},
+                )
+            )
+        ranked = (
+            stats + "&q=Sample&min_sum[minutes]=110&sort=sum[minutes]&direction=desc"
+        )
+        assert get(ranked + "&limit=1&offset=20")[0]["key"] == ["Sample 20"]
+        paging = report + "?min=110&max=110"
+        assert "rel='next'" in page(port, paging)
+    with server(app, **options) as port:
+        assert get(wide) == [combined]
+        assert get(selected) == [chosen]
+        last = paging + "&offset=20"
+        assert "rel='prev'" in page(port, last) and "rel='next'" not in page(port, last)
+        assert get(last) == get(ranked + "&offset=20")
+        request(port, "DELETE", url + "?lock_version=1", 204)
+        for item in saved:
+            request(port, "DELETE", f"{path}/{item['id']}?lock_version=0", 204)
+        assert get(report) == both
+    print(
+        app.name,
+        "independent filters, result and ordering fields, exact totals, report and restart passed",
+    )
+
+
 def check_spending(app, options):
     if app.name == "journal":
         feed, path, day, money, unit = (
@@ -2586,6 +2739,9 @@ def check_sources(app, options):
     column = "context" if app.name == "journal" else "role"
     timed = "observations" if app.name == "journal" else "milestones"
     decimal = "readings" if app.name == "journal" else "estimates"
+    log = "outings" if app.name == "journal" else "shifts"
+    assert f"lock_{log}" in task("db:rollback")
+    assert f"create_{log}" in task("db:rollback")
     assert f"lock_{decimal}" in task("db:rollback")
     assert f"create_{decimal}" in task("db:rollback")
     assert f"lock_{timed}" in task("db:rollback")
@@ -2603,11 +2759,12 @@ def check_sources(app, options):
         assert "create_contacts" in task("db:rollback")
     assert f"add_source_to_{child}" in task("db:rollback")
     task("db:verify", False)
-    count = 13 if app.name == "journal" else 12
+    count = 15 if app.name == "journal" else 14
     assert f"Applied {count} migration" in task("db:migrate")
     assert "Applied 0" in task("db:migrate")
     task("db:verify")
     with server(app, **options) as port:
+        assert request(port, "GET", f"/{log}", 200) == []
         assert request(port, "GET", f"/{decimal}", 200) == []
         assert request(port, "GET", f"/{timed}", 200) == []
         assert request(port, "GET", f"/{dated}", 200) == []
@@ -2901,6 +3058,8 @@ def verify(base, databases=None):
     check_time_zones(base / "board", options)
     check_formats(base / "journal", journal_options)
     check_formats(base / "board", options)
+    check_duration_reports(base / "journal", journal_options)
+    check_duration_reports(base / "board", options)
     check_spending(base / "journal", journal_options)
     check_spending(base / "board", options)
     singular_paths(base / "journal", journal_options, "/masthead")

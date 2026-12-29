@@ -13,4 +13,7 @@ INSERT INTO memberships(project_id,member_id) SELECT p.id,m.id FROM projects p C
 INSERT INTO expenses(spent_on,amount,description,project_id) SELECT '2024-03-01',123450,'Paper and printing',id FROM projects WHERE name='Field guide';
 INSERT INTO milestones(due_at,title,project_id) SELECT '2024-03-01T02:15:30Z','Send proofs to the printer',id FROM projects WHERE name='Field guide';
 INSERT INTO estimates(activity,hours,project_id) SELECT 'Layout review','12.375',id FROM projects WHERE name='Field guide';
+INSERT INTO shifts(activity,minutes,cost,project_id) SELECT 'Printing',35,2125,id FROM projects WHERE name='Field guide';
+INSERT INTO shifts(activity,minutes,cost,project_id) SELECT 'Printing',40,3250,id FROM projects WHERE name='Field guide';
+INSERT INTO shifts(activity,minutes,cost,project_id) SELECT 'Binding',50,6250,id FROM projects WHERE name='Field guide';
 COMMIT;

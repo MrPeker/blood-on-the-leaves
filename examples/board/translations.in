@@ -2,6 +2,16 @@ namespace app
 
 priv fn application_message(locale: Locale, key: str) -> Option<str> {
     let pair = match key {
+        "fields.minutes" => ("Minutes", "Dakika"),
+        "duration.min" => ("Minimum total minutes", "En az toplam dakika"),
+        "duration.max" => ("Maximum total minutes", "En fazla toplam dakika"),
+        "duration.invalid" => ("Enter whole minutes. The minimum must not exceed the maximum.", "Dakikaları tam sayı olarak girin. Alt sınır üst sınırı geçemez."),
+        "models.shifts" => ("Shifts", "Vardiyalar"),
+        "models.shift" => ("shift", "vardiya"),
+        "fields.cost" => ("Cost", "Maliyet"),
+        "duration.title" => ("Shift costs", "Vardiya maliyetleri"),
+        "duration.add" => ("Log a shift", "Vardiya ekle"),
+        "duration.count" => ("Shifts · %{count}", "Vardiyalar · %{count}"),
         "spending.title" => ("Daily spending", "Günlük harcamalar"),
         "spending.count" => ("Expenses · %{count}", "Giderler · %{count}"),
         "spending.min" => ("Minimum total", "En düşük toplam"),

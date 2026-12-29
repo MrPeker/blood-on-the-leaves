@@ -2,7 +2,7 @@
 
 Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite by default. You can generate a PostgreSQL application for development and testing.
 
-[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.53.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.53.0/leaves-0.53.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
+[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.54.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.54.0/leaves-0.54.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
 
 ## Run a blog
 
@@ -98,6 +98,22 @@ let totals = selected.order("_sum", true)?.page(10)?.stats("amount")?
 Open [Daily spending](http://127.0.0.1:3000/spending) in Journal or Board. Enter filter values in lira or dollars. Both examples show up to 20 days per page.
 
 PostgreSQL calculates exact totals in the database. SQLite loads the values for all candidate groups when a filter or sort uses totals. Restrict the input before grouping large collections.
+
+### Filter by time and report cost
+
+In Board, find activities with at least 60 minutes of work. Return cost statistics in cents. Sort by total minutes.
+
+```sh
+curl -g 'http://127.0.0.1:3000/projects/1/shifts?group=activity&min_sum[minutes]=60&stats=cost&sort=sum[minutes]&direction=desc'
+```
+
+```blood
+let work = app.resource_shifts.scope().group(["activity"])?
+let long_jobs = work.having_sum("minutes", .Some("60"))?
+let costs = long_jobs.order_sum("minutes", true)?.stats("cost")?
+```
+
+Use [separate fields](https://leaves.mrpeker.com/docs#group-fields) for the limits, order and result. Combine `having_sum` calls on different fields. Call `count()` to return counts only. Use `sort=_sum` to order by the reported total.
 
 ## Record local times
 
@@ -694,7 +710,9 @@ Leaves and the two examples use the [MIT + No Capture License, version 1.1](LICE
 
 ## Upgrading
 
-Install 0.53 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
+Install 0.54 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
+
+Version 0.54 adds independent sum filters and ordering. Generate a new application with the same adapter. Merge `app/groups.blood` and the query checks in each collection controller. Rebuild the application. The framework needs no schema change from 0.53. Journal and Board each add two migrations. Stop workers, back up the database and keep existing migrations. Run `./app-server db:migrate` and `./app-server db:verify` on each writer. Skip the seed step when you upgrade.
 
 Version 0.53 adds mail interceptors and observers. Stop all workers and back up the database. Generate a project with the same adapter. Add `config/mail_hooks.blood` and `app/mail_interception.blood`. Merge `main.blood`, `app/delivery.blood`, `app/mail_recipients.blood`, `app/mailers.blood` and `app/mail_previews.blood`. Add `std.sys.Env` to the `around_deliver` requirements in `config/mail_callbacks.blood`. Rebuild. Run `./app-server db:migrate` and `./app-server db:verify` on each writer before restart. The migration adds `leaves_mail.submitted` and preserves queued messages. Older workers skip interceptors. Resolve held messages and unfinished callbacks before a downgrade.
 
@@ -754,7 +772,7 @@ The design draws on the [Rails guides](https://guides.rubyonrails.org/). Leaves 
 
 | Area | Available now | Remaining work |
 | --- | --- | --- |
-| Models | Typed CRUD, optimistic locking, filters, association preloading, read-only association chains, many-to-many links with extra fields and ID lists, optional links with deletion rules, polymorphic references with one or many children, one-to-one and collection writes, optional child replacement, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination, decimal arithmetic, filtered decimal summaries, grouped counts, grouped statistics, total filters and constraints | Adding parent types without a schema change, filtering and reporting on different measures in one group query, cross-database associations, vertical partitioning and multiple replicas per primary |
+| Models | Typed CRUD, optimistic locking, filters, association preloading, read-only association chains, many-to-many links with extra fields and ID lists, optional links with deletion rules, polymorphic references with one or many children, one-to-one and collection writes, optional child replacement, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination, decimal arithmetic, filtered decimal summaries, grouped counts, grouped statistics, independent sum filters and ordering, and constraints | Adding parent types without a schema change, cross-database associations, vertical partitioning and multiple replicas per primary |
 | Controllers and views | Singular, multi-level nested and shallow resource routes, host and subdomain rules, prefixes, action filters, named paths, polymorphic paths and URLs, standalone pages, HTML forms, JSON, PATCH, custom routes, local and shared HTTPS sessions, origin checks, one-time notices, English and Turkish pages, calendar dates, UTC timestamps with application and account time zones, exact decimals with configurable precision and scale, fixed-currency amounts, translation helpers and development page refresh | Mounted engines and code reload within a running process |
 | Operations | SQLite and PostgreSQL migrations, pooled PostgreSQL connections with verified TLS, host-based sharding across independent clusters and optional standby reads, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery, a service launcher, JSON access logs, health checks and local Prometheus metrics | Multi-node orchestration, distributed tracing, alerts and disaster recovery drills at scale |
 | Other Rails components | Shared layout, fingerprinted assets, automatic stylesheet updates, CSS and script references, binary attachments, inbound mailboxes, named mailers, action callbacks, editable layouts and development previews, plain text and HTML mail, multiple To, Cc and Bcc recipients, attachments and inline images, SMTP and sendmail delivery, preview and delivery interceptors, delivery observers, before, around and after delivery callbacks, optional mailbox receipts, cache, inline formatting, named and per-record WebSocket subscriptions, ordered JSON broadcasts, reconnects with bounded replay, transactional channel actions and reader/editor roles | Provider-specific mail APIs, visual editor, durable consumer acknowledgments and long-term event storage, account recovery, per-record permissions |

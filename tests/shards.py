@@ -385,6 +385,36 @@ def verify_service(base, name, options, connections):
                 )
                 != "0"
             )
+        logs, category, metric = (
+            ("outings", "trail", "distance")
+            if journal
+            else ("shifts", "activity", "cost")
+        )
+        rows = []
+        for i in range(2):
+            data = {
+                category: "Shared label",
+                "minutes": 50 + 10 * i,
+                metric: "3.5" if journal else 350,
+            }
+            rows.append(call(i, "POST", f"{path}/1/{logs}", 201, editors[i], data))
+        query = f"{path}/1/{logs}?q=Shared&group={category}&stats={metric}&min_sum%5Bminutes%5D=60"
+        for i, (primary, replica) in enumerate(connections):
+            caught_up(primary, replica)
+            selected = call(i, "GET", query, 200, readers[i])
+            if i == 0:
+                assert selected == []
+            else:
+                assert len(selected) == 1 and selected[0]["stats"]["count"] == 1
+                assert selected[0]["stats"]["sum"] == ("3.500" if journal else "350")
+            call(
+                i,
+                "DELETE",
+                f"{path}/1/{logs}/{rows[i]['id']}?lock_version=0",
+                204,
+                editors[i],
+            )
+            caught_up(primary, replica)
         for i, (primary, replica) in enumerate(connections):
             psql(replica, "SELECT pg_wal_replay_pause()")
             try:

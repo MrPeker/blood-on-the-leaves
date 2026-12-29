@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.53.0/leaves-0.53.0.zip">Leaves 0.53.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.53.0.zip
-cd leaves-0.53.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.54.0/leaves-0.54.0.zip">Leaves 0.54.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.54.0.zip
+cd leaves-0.54.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -82,7 +82,7 @@ let matches = app.resource_posts.where(
       <p>Use <code>count()</code>, <code>all(limit, offset)</code>, <code>update(id, input)</code>, <code>patch(id, changes)</code> and <code>destroy(id)</code> for other operations. Queries bind values as parameters.</p>
       <h2>Search and sort</h2>
       <pre>curl 'http://127.0.0.1:3000/posts?q=rain&amp;sort=title&amp;direction=desc&amp;limit=10'</pre>
-      <p>For models with decimal fields, use <a href="#calculations"><code>stats</code></a> to summarize the selected page. Use <a href="#groups"><code>group</code></a> to count records by field. Filter and sort <a href="#group-totals">group totals</a> before pagination.</p>
+      <p>For models with decimal fields, use <a href="#calculations"><code>stats</code></a> to summarize the selected page. Use <a href="#groups"><code>group</code></a> to count records by field. Filter and sort <a href="#group-totals">group totals</a> before pagination. Use <a href="#group-fields">named limits</a> for more than one field.</p>
       <p>The search field on the collection page uses the same query. A search tests each declared field for a literal substring. SQLite folds ASCII case. Percent signs and underscores match themselves. Sort by a field name or <code>id</code>. Use <code>asc</code> or <code>desc</code>. Invalid sort fields and directions return 400.</p>
       <pre>let rows = app.resource_posts.search("rain", "title", true, 10, 0)?
 let found = app.resource_posts.exists(1)?</pre>
@@ -814,7 +814,7 @@ curl -i http://127.0.0.1:3000/posts/1/comments \
   -H 'Content-Type: application/json' \
   -d '{"body":"The shore is quiet"}'
 curl 'http://127.0.0.1:3000/posts/1/comments?q=shore&amp;limit=10'</pre>
-      <p>For models with decimal fields, use <a href="#calculations"><code>stats</code></a> to summarize the selected page. Use <a href="#groups"><code>group</code></a> to count records by field. Filter and sort <a href="#group-totals">group totals</a> before pagination.</p>
+      <p>For models with decimal fields, use <a href="#calculations"><code>stats</code></a> to summarize the selected page. Use <a href="#groups"><code>group</code></a> to count records by field. Filter and sort <a href="#group-totals">group totals</a> before pagination. Use <a href="#group-fields">named limits</a> for more than one field.</p>
       <p>Open <a href="http://127.0.0.1:3000/posts/1/comments/new">the comment form</a>. The URL supplies the post ID. Do not send <code>post_id</code> in the body. The server rejects an explicit parent field with 422.</p>
       <table><tr><th>Path</th><th>Methods</th></tr>
       <tr><td>/posts/:post_id/comments</td><td>GET lists the post’s comments. POST creates one.</td></tr>
@@ -1238,7 +1238,7 @@ curl 'http://127.0.0.1:3000/readings?q=Survey&amp;group=site&amp;sort=_count&amp
       <ol>
         <li>The server applies the parent route and search term.</li>
         <li>The server groups matching records, then applies the count and <a href="#group-totals">sum limits</a>.</li>
-        <li>The server sorts by the first key unless you specify a grouped column, <code>_count</code> or <code>_sum</code>. Other keys break ties in ascending order.</li>
+        <li>The server sorts by the first key unless you specify a grouped column, <code>_count</code>, <code>_sum</code> or <a href="#group-fields">a named sum</a>. Other keys break ties in ascending order.</li>
         <li>The server returns the requested groups. An empty page returns <code>[]</code>.</li>
       </ol>
       <p>Without <code>group</code>, a summary covers the selected records. With <code>group</code>, <code>limit</code> and <code>offset</code> refer to whole groups. The gateway defaults to 100 groups. Select up to 1,000 groups per page.</p>
@@ -1286,15 +1286,48 @@ curl 'http://localhost:3000/projects/1/estimates?group=activity&amp;stats=hours'
       <pre>let days = app.resource_expenses.scope().group(["spent_on"])?
 let selected = days.having_count(2)?.having_sum("amount", .Some("10000"), .Some("120000"))?
 let totals = selected.order("_sum", true)?.page(10)?.stats("amount")?</pre>
-      <p>Use <code>.None</code> for a missing bound. Call <code>count()</code> instead of <code>stats("amount")</code> for counts only. Each query accepts one <code>having_sum</code> call. Use the same field for filtering and statistics.</p>
+      <p>Use <code>.None</code> for a missing bound. Call <code>count()</code> instead of <code>stats("amount")</code> for counts only. Use one <code>having_sum</code> call per field. You can <a href="#group-fields">filter and sort by different fields</a>.</p>
       <h2>Check input and resource use</h2>
-      <p>For a collection request, supply both <code>group</code> and <code>stats</code> with a sum limit or <code>sort=_sum</code>. Use a decimal, integer or money field. A negative bound starts with a minus sign. Use a point for fractions. Leaves compares the full value without rounding it to the field scale.</p>
+      <p>For a plain <code>min_sum</code> or <code>max_sum</code> limit, specify both <code>group</code> and <code>stats</code>. Use a decimal, integer or money field. A negative bound starts with a minus sign. Use a point for fractions. Leaves compares the full value without rounding it to the field scale.</p>
       <p>Empty, repeated, malformed or reversed bounds return HTTP 400. A bound can have up to 1,024 bytes and 1,000 fractional digits. A total can exceed the precision of an individual field.</p>
       <p>PostgreSQL uses exact numeric calculations and returns one row per selected group. SQLite loads all values from groups that meet the count limits when a filter or sort depends on the sum. A small page can still require substantial memory. Narrow the input with a parent or search term.</p>
       <h2>Open the daily report</h2>
       <p>In Journal or Board, select <strong>Daily spending</strong>. The report covers all posts or projects. Enter lira or dollars with up to two decimal places. Use a comma or point for the decimal separator. Clear the fields to include all totals.</p>
       <pre>curl 'http://127.0.0.1:3000/spending?min=100&amp;max=1200'</pre>
       <p>The report accepts major units and returns JSON statistics in minor units. Use <code>offset=20</code> for the next 20 days.</p>
+    </article>
+    <article id="group-fields">
+      <h1>Filter and sort by different fields</h1>
+      <p>Which activities took at least an hour, and how much did they cost? Group shifts by activity, filter by total minutes and return cost statistics. Choose the sort field separately.</p>
+      <p>Start one of the <a href="#examples">examples</a> with fresh sample data. Use <code>curl -g</code> to send brackets in a URL. You can also encode <code>[</code> as <code>%5B</code> and <code>]</code> as <code>%5D</code>.</p>
+      <h2>Shift costs in Board</h2>
+      <p>Open <a href="http://127.0.0.1:3000/shift-totals">Shift costs</a>. Enter 60 for the minimum and 75 for the maximum. Select <strong>Filter</strong>. The two Printing records total 75 minutes. The report shows 53.75 USD. The Binding record takes 50 minutes and falls outside this range.</p>
+      <pre>curl 'http://127.0.0.1:3000/shift-totals?min=60&amp;max=75'
+curl -g 'http://127.0.0.1:3000/projects/1/shifts?group=activity&amp;stats=cost&amp;min_sum[minutes]=60&amp;max_sum[minutes]=75&amp;sort=_sum&amp;direction=desc'
+curl -g 'http://127.0.0.1:3000/projects/1/shifts?group=activity&amp;min_sum[minutes]=60&amp;sort=sum[minutes]&amp;direction=desc'</pre>
+      <p>The first request covers all projects. The other two use project 1. With the sample records, the second response has a sum of <code>5375</code>. The last request returns a count of two.</p>
+      <h2>Trail distances in Journal</h2>
+      <p>Open <a href="http://127.0.0.1:3000/outing-totals">Trail distances</a>. Enter 60 for the minimum and 75 for the maximum. Select <strong>Filter</strong>. The two Lake loop records total 75 minutes. The report shows 5.375 km. The Ridge record takes 50 minutes and falls outside this range.</p>
+      <pre>curl 'http://127.0.0.1:3000/outing-totals?min=60&amp;max=75'
+curl -g 'http://127.0.0.1:3000/posts/1/outings?group=trail&amp;stats=distance&amp;min_sum[minutes]=60&amp;max_sum[minutes]=75&amp;sort=_sum&amp;direction=desc'
+curl -g 'http://127.0.0.1:3000/posts/1/outings?group=trail&amp;min_sum[minutes]=60&amp;sort=sum[minutes]&amp;direction=desc'</pre>
+      <p>The first request covers all posts. The other two use post 1. With the sample records, the second response has a sum of <code>5.375</code>. The last request returns a count of two.</p>
+      <h2>Combine limits</h2>
+      <p>In Board, select activities with at least two shifts, 60 minutes or more and a total cost of at most 60 USD. Sort by total minutes. Costs use cents.</p>
+      <pre>curl -g 'http://127.0.0.1:3000/shifts?group=activity&amp;min_count=2&amp;min_sum[minutes]=60&amp;max_sum[cost]=6000&amp;stats=cost&amp;sort=sum[minutes]&amp;direction=desc'</pre>
+      <p>Use the same rules in an application with database access.</p>
+      <pre>let jobs = app.resource_shifts.scope().group(["activity"])?
+let long_jobs = jobs.having_count(2)?.having_sum("minutes", .Some("60"))?
+let selected = long_jobs.having_sum("cost", .None, .Some("6000"))?
+let costs = selected.order_sum("minutes", true)?.stats("cost")?</pre>
+      <p>Call <code>having_sum</code> once per field. All conditions must hold. Use <code>count()</code> in place of <code>stats("cost")</code> for counts only. Use a new scope for each query.</p>
+      <h2>Choose the result and order</h2>
+      <ul>
+        <li><code>stats=cost</code> selects the result field. Plain <code>min_sum</code> and <code>max_sum</code> apply to that field. Use named bounds to filter other fields or to request counts without statistics.</li>
+        <li><code>sort=_sum</code> uses the result field. With counts only, it requires exactly one field with a sum limit. Use <code>sort=sum[minutes]</code> to specify the order directly.</li>
+        <li>The server applies all group limits before pagination. Equal totals use the group keys in ascending order. See <a href="#group-totals">Group totals</a> for exact comparisons and memory use.</li>
+      </ul>
+      <p>Use decimal, integer or money fields for sums. Unknown fields, duplicate limits and reversed ranges return HTTP 400. Use either plain or named bounds for a given field. Specify <code>group</code> for every named limit.</p>
     </article>
     <article id="time-zones">
       <h1>Time zones</h1>
@@ -2237,6 +2270,9 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.54.0</h2>
+      <p>Use <a href="#group-fields">separate fields for grouped filters, ordering and results</a>. Journal adds trail distances. Board adds shift costs.</p>
+      <p>Generate a new application with the same adapter. Merge <code>app/groups.blood</code> and the query checks in each collection controller. Rebuild the application. The framework needs no schema change from 0.53. Journal and Board each add two migrations. Stop workers, back up the database and keep existing migrations. Run <code>./app-server db:migrate</code> and <code>./app-server db:verify</code> on each writer. Skip the seed step when you upgrade.</p>
       <h2>0.53.0</h2>
       <p>Use <a href="#mail-hooks">mail interceptors and observers</a> to change previews, route mail and record accepted deliveries. Journal and Board can send reports to one reviewer.</p>
       <p>Stop all workers and back up the database. Generate a project with the same adapter. Add <code>config/mail_hooks.blood</code> and <code>app/mail_interception.blood</code>. Merge <code>main.blood</code>, <code>app/delivery.blood</code>, <code>app/mail_recipients.blood</code>, <code>app/mailers.blood</code> and <code>app/mail_previews.blood</code>. Add <code>std.sys.Env</code> to the <code>around_deliver</code> requirements in <code>config/mail_callbacks.blood</code>. Rebuild. Run <code>./app-server db:migrate</code> and <code>./app-server db:verify</code> on each writer before restart. The migration adds <code>leaves_mail.submitted</code> and preserves queued messages. Older workers skip interceptors. Resolve held messages and unfinished callbacks before a downgrade.</p>

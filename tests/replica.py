@@ -297,6 +297,16 @@ def verify(base, databases, settings, replica, switch, name):
         totals = f"{path}/1/{table}?group={day}&stats={amount}&sort=_sum"
         assert check_read(totals + "&min_sum=123450") == [daily]
         assert check_read(totals + "&max_sum=123449") == []
+        logs, category, metric, report = (
+            ("outings", "trail", "distance", "/outing-totals")
+            if journal
+            else ("shifts", "activity", "cost", "/shift-totals")
+        )
+        (row,) = check_read(report + "?min=60")
+        assert row["stats"]["sum"] == ("5.375" if journal else "5375")
+        assert check_read(
+            f"{path}/1/{logs}?group={category}&stats={metric}&min_sum%5Bminutes%5D=60"
+        ) == [row]
         assert "<form" in check_read(path + "/1/edit", html=True)
         assert "data-live=" in check_read(f"/{child}/1", html=True)
         attachment = path + "/1/attachment"

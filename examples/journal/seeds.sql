@@ -14,4 +14,7 @@ INSERT INTO taggings(post_id,topic_id) SELECT p.id,t.id FROM posts p CROSS JOIN 
 INSERT INTO visits(visited_on,cost,post_id) SELECT '2024-02-29',123450,id FROM posts WHERE title='The first frost';
 INSERT INTO observations(observed_at,description,post_id) SELECT '2024-03-01T02:15:30Z','Ice along the north shore',id FROM posts WHERE title='The first frost';
 INSERT INTO readings(site,elevation,post_id) SELECT 'North ridge','1245.007500',id FROM posts WHERE title='The first frost';
+INSERT INTO outings(trail,minutes,distance,post_id) SELECT 'Lake loop',35,'2.125',id FROM posts WHERE title='The first frost';
+INSERT INTO outings(trail,minutes,distance,post_id) SELECT 'Lake loop',40,'3.250',id FROM posts WHERE title='The first frost';
+INSERT INTO outings(trail,minutes,distance,post_id) SELECT 'Ridge',50,'6.250',id FROM posts WHERE title='The first frost';
 COMMIT;

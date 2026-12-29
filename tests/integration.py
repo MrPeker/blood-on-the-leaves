@@ -1745,6 +1745,31 @@ def check_join_models(app):
         request(port, "POST", "/readings", 409, {**data, "value": "02.5"})
         assert request(port, "GET", "/readings", 200) == [updated]
         print("Decimal normalization, uniqueness and partial updates passed")
+        for value, ratio, count in [
+            ("9007199254740993.123456789011", "0.5", "5"),
+            ("-9007199254740993.123456789010", "0.5", "6"),
+            ("3", "-0.5", "15"),
+            ("4", "0.75", "1"),
+        ]:
+            request(
+                port,
+                "POST",
+                "/readings",
+                201,
+                {"value": value, "ratio": ratio, "count": count},
+            )
+        path = "/readings?group=ratio&stats=ratio&sort=sum%5Bcount%5D&direction=desc"
+        exact = path + "&min_sum%5Bvalue%5D=0.000000000001&max_sum%5Bvalue%5D=3"
+        rows = request(port, "GET", exact, 200)
+        assert [r["key"][0] for r in rows] == ["-0.500", "0.500", "0.000"]
+        assert rows[1]["stats"]["sum"] == "1.000"
+        assert request(port, "GET", exact + "&offset=1&limit=1", 200) == rows[1:2]
+        assert request(port, "GET", exact + "&min_sum=0.1", 200) == rows[1:2]
+        assert request(port, "GET", exact.replace("000001&", "0000011&"), 200) == [
+            rows[0],
+            rows[2],
+        ]
+        print("Independent sum filters, sorting and decimal results passed")
         parent = request(
             port,
             "POST",

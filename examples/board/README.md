@@ -1,6 +1,6 @@
 # Project board
 
-An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.53 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
+An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.54 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
 Run these commands from this directory. Seed a new database once.
 
@@ -26,6 +26,24 @@ Select **Open recent task** to view a task that someone recently saved. The link
 The [model callback](https://leaves.mrpeker.com/docs#callbacks) in `app/models/tasks.blood` stores the ID after the transaction commits. A rejected edit keeps the previous link. Direct SQL and seed data skip the callback.
 
 Use local test data only in development. The server listens on loopback. The default configuration lets any local client change data.
+
+## Shift costs
+
+Open [Shift costs](http://127.0.0.1:3000/shift-totals). Enter 60 for the minimum total minutes and 75 for the maximum. Select **Filter**.
+
+The two Printing records total 75 minutes. The report shows 53.75 USD. The Binding record takes 50 minutes and falls outside this range.
+
+```sh
+curl 'http://127.0.0.1:3000/shift-totals?min=60&max=75'
+curl -g 'http://127.0.0.1:3000/projects/1/shifts?group=activity&stats=cost&min_sum[minutes]=60&max_sum[minutes]=75&sort=_sum&direction=desc'
+curl -g 'http://127.0.0.1:3000/projects/1/shifts?group=activity&min_sum[minutes]=60&sort=sum[minutes]&direction=desc'
+```
+
+The report covers all projects. The next two requests use project 1. The first two responses show a sum of `5375` in cents. The third returns the count. The `-g` option keeps the brackets in the URL.
+
+From the [home page](http://127.0.0.1:3000/board), select **Log a shift** under a project. Enter an activity, positive whole minutes and a nonnegative cost. Save the record. Return to the report to check the new totals. Select **Shifts** on the report page to see individual records.
+
+The report sorts by cost and shows 20 groups per page. See [Filter and sort by different fields](https://leaves.mrpeker.com/docs#group-fields) for combined limits.
 
 ## Daily spending
 
@@ -638,7 +656,9 @@ The browser resumes the same subscription within the same session. The database 
 
 ### Upgrade the application
 
-Stop workers. Back up the database. Update the application, launcher and gateway together to 0.53. Keep existing migrations. Version 0.53 adds `leaves_mail.submitted`. Rebuild with `app/mail_interception.blood` and `config/mail_hooks.blood`. Review the worker environment before you release pending reports. Version 0.52 adds mailer action callbacks and keeps the 0.51 schema. Existing queued messages keep their original content. Version 0.50 adds a private envelope. Version 0.51 adds a mailer name and delivery callbacks. Run `./app-server db:migrate` and `./app-server db:verify` before restart. Older messages use `direct`. Review them before you enable delivery.
+Stop workers. Back up the database. Update the application, launcher and gateway together to 0.54. Keep existing migrations. Version 0.54 adds two migrations to create `shifts` and its lock version. Run `./app-server db:migrate` and `./app-server db:verify` on every writer. Skip the seed step. Add a record from the home page to test the new report.
+
+Version 0.53 adds `leaves_mail.submitted`. Rebuild with `app/mail_interception.blood` and `config/mail_hooks.blood`. Review the worker environment before you release pending reports. Version 0.52 adds mailer action callbacks and keeps the 0.51 schema. Existing queued messages keep their original content. Version 0.50 adds a private envelope. Version 0.51 adds a mailer name and delivery callbacks. Run `./app-server db:migrate` and `./app-server db:verify` before restart. Older messages use `direct`. Review them before you enable delivery.
 
 Version 0.49 adds editable mailers and previews. It uses the 0.48 schema. Version 0.48 adds multipart receipts and uses the 0.47 schema. Version 0.47 adds optional mail delivery and receipts. Review pending messages with `./app-server mail:status` before enabling delivery. Version 0.46 adds message recovery and uses the 0.45 schema. Rebuild assets before you restart. Version 0.45 adds the daily report and uses the 0.44 schema. Version 0.44 adds grouped queries and uses the 0.43 schema. Version 0.43 adds decimal calculations and uses the 0.42 schema. Version 0.42 adds two migrations for `estimates`. Version 0.41 adds an account settings table during migration. Version 0.40 adds two migrations for `milestones`. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
 

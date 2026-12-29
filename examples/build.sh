@@ -64,7 +64,9 @@ case "$1" in
     leaves g scaffold Reading site:string elevation:decimal:24:6 post:references --lock
     leaves g routes Post Reading
     leaves g nested Post Reading --allow-destroy
-    leaves g channel JournalChannel Post Location Masthead Label Clipping Credit Topic Tagging Visit Observation Reading
+    leaves g scaffold Outing trail:string minutes:integer distance:decimal:18:3 post:references --lock
+    leaves g routes Post Outing
+    leaves g channel JournalChannel Post Location Masthead Label Clipping Credit Topic Tagging Visit Observation Reading Outing
     leaves g channel CommentsChannel Comment --record
     cp "$src/actions.in" app/channels/comments_channel.blood
     leaves g action CommentsChannel reply post_id body
@@ -122,7 +124,9 @@ case "$1" in
     leaves g scaffold Estimate activity:string hours:decimal:8:3 project:references --lock
     leaves g routes Project Estimate
     leaves g nested Project Estimate --allow-destroy
-    leaves g channel BoardChannel Project Brief Note Idea Contact Member Membership Expense Milestone Estimate
+    leaves g scaffold Shift activity:string minutes:integer cost:money:USD project:references --lock
+    leaves g routes Project Shift
+    leaves g channel BoardChannel Project Brief Note Idea Contact Member Membership Expense Milestone Estimate Shift
     leaves g channel TasksChannel Task --record
     cp "$src/actions.in" app/channels/tasks_channel.blood
     leaves g action TasksChannel move_task task_id done
@@ -377,18 +381,42 @@ Path("app/controllers/review.blood").write_text(
 spending = Path(sys.argv[2]).with_name("spending.in").read_text()
 report = (("visits", "visited_on", "cost", "TRY", "/read", "journal") if name == "comments"
           else ("expenses", "spent_on", "amount", "USD", "/board", "board"))
-for slot, value in zip(("resource", "date", "amount", "currency", "feed", "home"), report):
+logs, category, metric, totals = (
+    ("outings", "trail", "distance", "/outing-totals") if name == "comments"
+    else ("shifts", "activity", "cost", "/shift-totals")
+)
+log_model = Path(f"app/models/{logs}.blood")
+source = log_model.read_text()
+negative = '.starts_with("-")' if metric == "distance" else ' < 0'
+for signature, rules in (
+    ("pub fn valid(input: Input) -> bool {", [
+        "input.r#minutes <= 0", f"input.r#{metric}{negative}"]),
+    ("pub fn valid_patch(input: Patch) -> bool {", [
+        "input.r#minutes is .Set(n) && n <= 0",
+        f"input.r#{metric} is .Set(v) && v{negative}"]),
+):
+    if source.count(signature) != 1:
+        raise SystemExit("Expected model validation functions")
+    source = source.replace(signature, signature + "".join("\n    if " + rule + " { return false }" for rule in rules))
+log_model.write_text(source)
+display = "report_money(row.stats.sum, locale)?"
+if metric == "distance":
+    display = 'if duration { "${locale.decimal(row.stats.sum)} km" } else { ' + display + ' }'
+slots = ("resource", "date", "amount", "currency", "feed", "home", "logs", "category", "metric", "totals", "display")
+for slot, value in zip(slots, report + (logs, category, metric, totals, display)):
     spending = spending.replace("@" + slot, value)
 Path("app/controllers/spending.blood").write_text(spending)
 routes = f"""
         Endpoint {{ method: .Post, path: "/imports/{parent}", id: CUSTOM_BASE + 1 }},
         Endpoint {{ method: .Get, path: "/review", id: CUSTOM_BASE + 2, replica: true, rule: HostRule {{ host: "localhost" }} }},
         Endpoint {{ method: .Get, path: "/review", id: CUSTOM_BASE + 3, replica: true, rule: HostRule {{ host: "desk.localhost" }} }},
-        Endpoint {{ method: .Get, path: "/spending", id: CUSTOM_BASE + 4, replica: true }},"""
+        Endpoint {{ method: .Get, path: "/spending", id: CUSTOM_BASE + 4, replica: true }},
+        Endpoint {{ method: .Get, path: "{totals}", id: CUSTOM_BASE + 5, replica: true }},"""
 handlers = """    if req.route_id == CUSTOM_BASE + 1 { return import_rows(req)? }
     if req.route_id == CUSTOM_BASE + 2 { return review_index(req, false)? }
     if req.route_id == CUSTOM_BASE + 3 { return review_index(req, true)? }
-    if req.route_id == CUSTOM_BASE + 4 { return spending_index(req)? }
+    if req.route_id == CUSTOM_BASE + 4 { return report_index(req, false)? }
+    if req.route_id == CUSTOM_BASE + 5 { return report_index(req, true)? }
     fail .NotFound"""
 config.write_text(
     custom.replace(line, line + routes)

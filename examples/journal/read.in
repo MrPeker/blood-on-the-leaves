@@ -24,7 +24,7 @@ priv fn render(locale: app.Locale, zone: app.Zone) -> http.Response needs { sql.
         .None => "<a href='${app.new_polymorphic_path(app.resource_mastheads.collection())?}'>${locale.text("journal.title")}</a>",
     }
     let header = "<header $streams><h1>$heading</h1><a class='button' href='/posts/new'>${locale.text("journal.write")}</a></header>"
-    header.push("<p><a href='/topics'>${locale.text("topics.all")}</a> · <a href='/topics/new'>${locale.text("topics.new")}</a> · <a href='/spending'>${locale.text("spending.title")}</a></p>")
+    header.push("<p><a href='/topics'>${locale.text("topics.all")}</a> · <a href='/topics/new'>${locale.text("topics.new")}</a> · <a href='/spending'>${locale.text("spending.title")}</a> · <a href='/outing-totals'>${locale.text("duration.title")}</a></p>")
     let shortcut = ""
     let body = ""
     if posts.is_empty() { body.push("<p>${locale.text("journal.empty")}</p>") }
@@ -62,6 +62,7 @@ priv fn render(locale: app.Locale, zone: app.Zone) -> http.Response needs { sql.
             body.push("<p><a href='${app.polymorphic_path(row, parent)?}'>${html.escape_text(row.site)} · $number ${locale.text("readings.unit")}</a></p>")
         }
         body.push("<p><a href='${app.route_post_readings(post.id).new_path()}'>${locale.text("readings.add")}</a></p>")
+        body.push("<p><a href='${app.route_post_outings(post.id).new_path()}'>${locale.text("duration.add")}</a></p>")
         let events = observations.remove(post.id) ?? []
         events.sort_by { a, b => if a.observed_at == b.observed_at { a.id.cmp(b.id) } else { b.observed_at.cmp(a.observed_at) } }
         for event in events {

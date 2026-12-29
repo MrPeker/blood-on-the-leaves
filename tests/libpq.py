@@ -171,6 +171,22 @@ def verify_estimate_totals(env, call, reader, editor, project_id):
     assert call("GET", totals + "&max_sum=100&offset=1", 200, reader) == [bulk]
     assert call("GET", totals + "&min_count=2&max_sum=99.999", 200, reader) == []
     call("GET", totals + "&min_sum=1.1&max_sum=1.09", 400, reader)
+    log = f"/projects/{project_id}/shifts"
+    sample = {"activity": "Layout", "minutes": 40, "cost": 2250}
+    query = (
+        log + "?group=activity&stats=cost&min_sum%5Bminutes%5D=60&sort=sum%5Bminutes%5D"
+    )
+    call("GET", query, 401)
+    call("POST", log, 403, reader, sample)
+    rows = [call("POST", log, 201, editor, sample) for _ in range(2)]
+    (item,) = call("GET", query, 200, reader)
+    assert item["key"] == ["Layout"] and item["stats"]["sum"] == "4500"
+    assert call("GET", "/shift-totals?min=60", 200, reader) == [item]
+    assert call("GET", query + "&max_sum=4000", 200, reader) == []
+    call("GET", query + "&min_sum%5Bminutes%5D=1", 400, reader)
+    for row in rows:
+        call("DELETE", f"{log}/{row['id']}?lock_version=0", 204, editor)
+    assert call("GET", query, 200, reader) == []
     call("GET", "/spending", 401)
     assert call("GET", "/spending?min=0", 200, reader) == []
     assert call("GET", path + "?group=activity&min_count=2", 200, reader) == [
