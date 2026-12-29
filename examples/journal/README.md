@@ -1,6 +1,6 @@
 # Field journal
 
-An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.64 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
+An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.65 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
 Run these commands from this directory.
 
@@ -127,6 +127,15 @@ curl -g 'http://127.0.0.1:3000/posts/1/outings?group=trail&min_sum[minutes]=60&s
 The report covers all posts. The next two requests use post 1. The first two responses show a sum of `5.375` in kilometres. The third returns the count. The `-g` option keeps the brackets in the URL.
 
 From the [home page](http://127.0.0.1:3000/read), select **Log an outing** under a post. Enter a trail, positive whole minutes and a nonnegative distance. Save the record. Return to the report to check the new totals. Select **Outings** on the report page to see individual records.
+
+Enter a blank trail, zero minutes and a negative distance. The form keeps your entries and marks all three fields. Correct the entries before you save. Send the same request as JSON to check the errors without adding a record.
+
+```sh
+curl -i -H 'Content-Type: application/json' -H 'Accept-Language: tr' \
+  -d '{"trail":" ","minutes":0,"distance":"-0.001"}' http://127.0.0.1:3000/posts/1/outings
+```
+
+Expect HTTP 422. The [field errors](https://leaves.mrpeker.com/docs#models) have the codes `blank`, `positive` and `nonnegative`. The totals stay the same. Edit `validate_patch` in `app/models/outings.blood` to change the rules.
 
 The report sorts by distance and shows 20 groups per page. See [Filter and sort by different fields](https://leaves.mrpeker.com/docs#group-fields) for combined limits.
 
@@ -741,7 +750,9 @@ The browser resumes the same subscription within the same session. The database 
 
 ### Upgrade the application
 
-Stop workers. Back up the database. Update the application, launcher and gateway together to 0.64. Keep the 0.63 schema. Update `package.blood` and `package.lock` for the Blood `image` package. Include `app/variants.blood` and merge the attachment handlers, layout, translations and browser script. Run `leaves assets:precompile` and rebuild. Check existing images and downloads.
+Stop workers. Back up the database. Update the application, launcher and gateway together to 0.65. Keep the 0.64 schema. Include `app/validation.blood`. Merge the models, controllers, views, nested forms, translations and editor script. Run `leaves assets:precompile` and rebuild. Test a rejected form and a corrected save.
+
+For versions before 0.64, update `package.blood` and `package.lock` for the Blood `image` package. Include `app/variants.blood` and merge the attachment handlers, layout, translations and browser script. Run `leaves assets:precompile` and rebuild. Check existing images and downloads.
 
 For versions before 0.63, update `app/inserts.blood`, the generated model methods and `app/controllers/import_links.blood` together. Rebuild the application. Version 0.63 keeps the 0.62 schema.
 

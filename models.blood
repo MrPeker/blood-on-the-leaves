@@ -16,14 +16,7 @@ pub struct Input {
 pub struct Patch {
 @patch}
 
-pub fn valid(input: Input) -> bool {
-@validate    true
-}
-
-pub fn valid_patch(input: Patch) -> bool {
-@validate_patch    true
-}
-
+@validation
 pub fn find(id: i64) -> Record needs { sql.Db } fails { sql.Error } {
     sql.query_one<Record>("SELECT id, @columns FROM \"@name\" WHERE id = ?", [sql.int(id)])?
 }
@@ -362,6 +355,7 @@ priv struct Features {
     inserts: bool = false,
     keyed_inserts: bool = false,
     rich_editor: bool = false,
+    field_errors: bool = false,
     rich_files: bool = false,
     versioned: bool = false,
 }
@@ -380,6 +374,10 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
     let patches = ""
     let validate = ""
     let check_patch = ""
+    let as_patch = ""
+    let form_checks = ""
+    let json_checks = ""
+    let detailed = features.field_errors
     let associations = ""
     let parents = ""
     let owners = ""
@@ -509,13 +507,13 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
                 validate.push("    if (input.$member is .None) != (input.r#$tag is .None) { return false }\n")
                 validate.push("    if input.$member is .Some(id) && id <= 0 { return false }\n")
                 validate.push("    if input.r#$tag is .Some(tag) && !valid_$tag(tag) { return false }\n")
-                check_patch.push("    if (input.$member is .Clear) != (input.r#$tag is .Clear) { return false }\n")
+                check_patch.push(validation_rule(detailed, "(input.$member is .Clear) != (input.r#$tag is .Clear)", tag, "pair"))
             } else {
                 validate.push("    if input.$member <= 0 || !valid_$tag(input.r#$tag) { return false }\n")
             }
-            check_patch.push("    if input.$member is .Set(value) && value <= 0 { return false }\n")
-            check_patch.push("    if input.r#$tag is .Set(value) && !valid_$tag(value) { return false }\n")
-            check_patch.push("    if (input.$member is .Set(_)) != (input.r#$tag is .Set(_)) { return false }\n")
+            check_patch.push(validation_rule(detailed, "input.$member is .Set(value) && value <= 0", key, "invalid"))
+            check_patch.push(validation_rule(detailed, "input.r#$tag is .Set(value) && !valid_$tag(value)", tag, "invalid"))
+            check_patch.push(validation_rule(detailed, "(input.$member is .Set(_)) != (input.r#$tag is .Set(_))", tag, "pair"))
         }
         if !field.parent.is_empty() {
             let parent = plural(field.parent)
@@ -539,7 +537,7 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
             if field.optional {
                 definition.push(" CHECK ($key IS NULL OR $key > 0)")
                 validate.push("    if input.$member is .Some(value) && value <= 0 { return false }\n")
-                check_patch.push("    if input.$member is .Set(value) && value <= 0 { return false }\n")
+                check_patch.push(validation_rule(detailed, "input.$member is .Set(value) && value <= 0", key, "invalid"))
                 associations.push("pub fn parent_$key(row: Record) -> Option<app.resource_$parent.Record> needs { sql.Db } fails { sql.Error } {\n    let id = row.$member ?? return .None\n    .Some(app.resource_$parent.find(id)?)\n}\n")
             } else {
                 associations.push("pub fn parent_$key(row: Record) -> app.resource_$parent.Record needs { sql.Db } fails { sql.Error } {\n    app.resource_$parent.find(row.$member)?\n}\n")
@@ -557,18 +555,18 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
             decimal_members.push("        \"$key\" => for row in rows { series.push(row.$member)? },\n")
             decimal_fields.push("        \"$key\" => .Some(\"${field.widget}\"),\n")
             validate.push("    if app.parse_decimal(input.$member, \"${field.widget}\").is_none() { return false }\n")
-            check_patch.push("    if input.$member is .Set(value) && app.parse_decimal(value, \"${field.widget}\").is_none() { return false }\n")
+            check_patch.push(validation_rule(detailed, "input.$member is .Set(value) && app.parse_decimal(value, \"${field.widget}\").is_none()", key, "decimal"))
         } else if date || datetime {
             validate.push("    if !app.valid_${field.widget}(input.$member) { return false }\n")
-            check_patch.push("    if input.$member is .Set(value) && !app.valid_${field.widget}(value) { return false }\n")
+            check_patch.push(validation_rule(detailed, "input.$member is .Set(value) && !app.valid_${field.widget}(value)", key, field.widget))
         } else if field.widget == "rich_text" && features.rich_editor {
             validate.push("    if app.rich_text_plain(input.$member).trim().is_empty() { return false }\n")
-            check_patch.push("    if input.$member is .Set(value) && app.rich_text_plain(value).trim().is_empty() { return false }\n")
+            check_patch.push(validation_rule(detailed, "input.$member is .Set(value) && app.rich_text_plain(value).trim().is_empty()", key, "blank"))
         } else if kind == "str" && !field.optional {
             validate.push("    if input.$member.trim().is_empty() { return false }\n")
-            check_patch.push("    if input.$member is .Set(value) && value.trim().is_empty() { return false }\n")
+            check_patch.push(validation_rule(detailed, "input.$member is .Set(value) && value.trim().is_empty()", key, "blank"))
         }
-        if !field.optional { check_patch.push("    if input.$member is .Clear { return false }\n") }
+        if !field.optional { check_patch.push(validation_rule(detailed, "input.$member is .Clear", key, "blank")) }
         if field.widget == "rich_text" {
             rich.push(literal(key))
             if features.rich_files {
@@ -618,6 +616,22 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
         let extra = if datetime { ", zone" } else if decimal { ", \"${field.widget}\"" } else { "" }
         let normalize = if field.widget == "rich_text" { r#".replace("\r\n", "\n").replace("\r", "\n")"# } else { "" }
         form.push("        $member: app.read_$reader(pairs, \"$key\"$extra)$propagate$normalize,\n")
+        if detailed {
+            let converted = if field.optional {
+                "match input.$member { .Some(x) => .Set(x$copy), .None => .Clear }"
+            } else { ".Set(input.$member$copy)" }
+            as_patch.push("        $member: $converted,\n")
+            let required = if initial.is_empty() { "!partial && !route.supplies(\"$key\")" } else { "false" }
+            json_checks.push("        $member: app.json_field<$kind>(root, \"$key\", $required, mut errors),\n")
+            let read = "app.read_$reader(pairs, \"$key\"$extra)"
+            if choice {
+                form_checks.push("    if $read is .Some(value) { parsed.$member = .Set(value) }\n")
+            } else {
+                let code = if decimal { "decimal" } else if money { "money" } else if date || datetime { reader.clone() } else { "type" }
+                let assign = if field.optional { "if value is .Some(id) { parsed.$member = .Set(id) }" } else { "parsed.$member = .Set(value$normalize)" }
+                form_checks.push("    if (try $read) is .Ok(value) { $assign }\n    else { app.form_issue(pairs, \"$key\", \"$code\", mut errors) }\n")
+            }
+        }
         widgets.push("(\"$key\", \"$widget\")")
         controls.push("    body.push(app.control(\"$key\", \"$widget\", pairs))\n")
         let display = if decimal {
@@ -708,6 +722,7 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
         .replace("@from_row", from_row)
         .replace("@from_input", from_input)
         .replace("@apply_patch", apply_patch)
+        .replace("@validation", if detailed { MODEL_VALIDATION.replace("@as_patch", as_patch).replace("@json_checks", json_checks) } else { OLD_VALIDATION })
         .replace("@validate_patch", check_patch)
         .replace("@validate", validate)
         .replace("@pg_search", std.text.join(terms, " OR ").replace("instr(", "strpos("))
@@ -726,6 +741,12 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
             let new_form = if defaults.is_empty() { " return editor(0, app.query(req)?, \"\", links) " }
                 else { "\n        let pairs = app.query(req)?\n${defaults}        return editor(0, pairs, \"\", links)\n    " }
             transaction_code(version_controller(versioned), callbacks)
+                .replace("@field_readers", if detailed { FIELD_READERS.replace("@form_checks", form_checks) } else { "" })
+                .replace("@check_form", if detailed { FIELD_FORM } else { OLD_FORM })
+                .replace("@check_changes", if detailed { FIELD_PATCH } else { OLD_PATCH })
+                .replace("@check_input", if detailed { FIELD_INPUT } else { OLD_INPUT })
+                .replace("@child_issues", if detailed { ", app.response_errors(answer)" } else { "" })
+                .replace("@child_locale", if detailed { ", links.locale" } else { "" })
                 .replace("@batch_request", if batches { BATCH_REQUEST } else { "" })
                 .replace("@batch_response", if batches { BATCH_RESPONSE } else { "" })
                 .replace("@result_request", if projections { RESULT_REQUEST } else { "" })
@@ -771,7 +792,10 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
             .replace("@name", name).replace("@form", form).replace("@keys", std.text.join(keys, ", "))
         },
         view: if routing {
-            scoped_view.replace("@batch_args", if batches { ", controls: str = \"\", footer: str = \"\"" } else { "" })
+            scoped_view.replace("@error_param", if detailed { ", errors: app.Errors = app.Errors {}" } else { "" })
+                .replace("@field_control", if detailed { "app.checked_control(field.0, field.1, pairs, \"\", locale, links.zone, errors)" } else { "app.control(field.0, field.1, pairs, \"\", locale@zone_arg)" })
+                .replace("@error_arg", if detailed { ", errors" } else { "" })
+                .replace("@batch_args", if batches { ", controls: str = \"\", footer: str = \"\"" } else { "" })
                 .replace("@batch_controls", if batches { "$$controls" } else { "" })
                 .replace("@batch_footer", if batches { "    body.push(footer)\n" } else { "" })
                 .replace("@selector_db", if features.selectors { " needs { sql.Db }" } else { "" })

@@ -1,5 +1,24 @@
 namespace app
 
+test "model validation collects field errors and preserves partial update semantics" {
+    let input = resource_posts.Input { title: " ", body: "   " }
+    let errors = resource_posts.validate(input)
+    assert !resource_posts.valid(input)
+    assert errors.items.len() == 2 && errors.has("title") && errors.has("body")
+    assert errors.items[0].code == "blank"
+    errors.add("title", "blank")
+    assert errors.items.len() == 2
+    let change = resource_posts.Patch { body: .Clear }
+    let issues = resource_posts.validate_patch(change)
+    assert !resource_posts.valid_patch(change)
+    assert issues.has("body") && !issues.has("title")
+    assert resource_posts.validate_patch(resource_posts.Patch {}).is_empty()
+    assert resource_posts.valid(resource_posts.Input { title: "Leaf", body: "Lake" })
+    let bad = resource_readings.Patch { value: .Set("not a number"), ratio: .Set("1.123") }
+    let numbers = resource_readings.validate_patch(bad)
+    assert numbers.items.len() == 2 && numbers.items[0].code == "decimal"
+}
+
 test "shared topics load in both directions and replacement keeps existing links" {
     provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
         let _ = migrate()?

@@ -1,0 +1,211 @@
+namespace leaves
+
+priv const VALIDATION: str = r###"namespace app
+
+@derive(std.Json)
+pub struct FieldError {
+    pub field: str,
+    pub code: str,
+}
+
+pub struct Errors {
+    pub items: Vec<FieldError> = [],
+}
+
+pub fn Errors.add(mut errors: Errors, field: str, code: str) {
+    for item in errors.items {
+        if item.field == field && item.code == code { return }
+    }
+    errors.items.push(FieldError { field: field.clone(), code: code.clone() })
+}
+
+pub fn Errors.is_empty(errors: Errors) -> bool { errors.items.is_empty() }
+
+pub fn Errors.summary(errors: Errors) -> str {
+    for item in errors.items {
+        if item.code != "blank" { return "errors.invalid_fields" }
+    }
+    "errors.required"
+}
+
+pub fn Errors.has(errors: Errors, field: str) -> bool {
+    for item in errors.items {
+        if item.field == field { return true }
+    }
+    false
+}
+
+pub fn Errors.merge(mut errors: Errors, other: Errors) {
+    for item in other.items { errors.add(item.field, item.code) }
+}
+
+priv fn validation_message(locale: Locale, code: str) -> str {
+    locale.t("validation.$code", [], locale.t("validation.invalid"))
+}
+
+@derive(std.Json)
+priv struct FieldMessage { field: str, code: str, message: str }
+
+@derive(std.Json)
+priv struct InvalidFields { errors: Vec<FieldMessage> }
+
+// Retain the HTTP library's error envelope and its original media type.
+pub fn invalid_fields(errors: Errors, locale: Locale) -> http.Response {
+    with_errors(errors, locale, http.Response.status_json(422))
+}
+
+pub fn with_errors(errors: Errors, locale: Locale, response: http.Response) -> http.Response {
+    if errors.is_empty() || response.status != 422 { return response.clone() }
+    let issues: Vec<FieldMessage> = []
+    for item in errors.items {
+        issues.push(FieldMessage { field: item.field.clone(), code: item.code.clone(), message: validation_message(locale, item.code) })
+    }
+    let data = std.json.decode_bytes<std.json.Value>(response.body.as_bytes()) ?? return response.clone()
+    let .Object { keys, values } = data else { return response.clone() }
+    keys.push("errors")
+    let details = std.json.decode<std.json.Value>(std.json.encode(issues)) ?? return response.clone()
+    values.push(move details)
+    let result = response.clone()
+    let body: std.json.Value = .Object { keys: move keys, values: move values }
+    result.body = .Text(std.json.encode(body))
+    result.with_header("Vary", "Accept-Language")
+}
+
+pub fn response_errors(answer: http.Response) -> Errors {
+    if answer.status != 422 { return Errors {} }
+    let decoded = std.json.decode_bytes<InvalidFields>(answer.body.as_bytes()) ?? return Errors {}
+    let errors = Errors {}
+    for item in decoded.errors { errors.add(item.field, item.code) }
+    errors
+}
+
+pub fn checked_control(key: str, kind: str, pairs: [(str, str)], prefix: str, locale: Locale, zone: Zone, errors: Errors) -> str {
+    let markup = control(key, kind, pairs, prefix, locale, zone)
+    if errors.is_empty() { return markup }
+    let name = if prefix.is_empty() { key.clone() } else { "${prefix}[$key]" }
+    field_feedback(markup, name, locale, errors)
+}
+
+pub fn field_feedback(markup: str, field: str, locale: Locale, errors: Errors, sources: Vec<str> = []) -> str {
+    let messages: Vec<str> = []
+    for item in errors.items {
+        if item.field == field || sources.contains(item.field) {
+            let message = html.escape_text(validation_message(locale, item.code))
+            if !messages.contains(message) { messages.push(move message) }
+        }
+    }
+    if messages.is_empty() { return markup.clone() }
+    let name = html.escape_attr(field)
+    let marked = markup.replace("name='$name'", "name='$name' aria-invalid='true' aria-errormessage='invalid-$name'")
+    if marked.contains("type='number'") { marked = marked.replace("type='number'", "type='text'") }
+    "$marked<small id='invalid-$name'>${std.text.join(messages, " ")}</small>"
+}
+
+// Recover well-typed fields after a conversion fails. The result is only
+// used for diagnostics and can never be passed to a write.
+pub fn json_field<T: std.Json>(root: std.json.Value, key: str, required: bool, mut errors: Errors) -> std.FieldPatch<T> {
+    let .Object { keys, values } = root else { return .Unchanged }
+    for i in 0..keys.len() {
+        if keys.get(i) != key { continue }
+        let raw = values.get(i)
+        if raw is .Null { return .Clear }
+        if (try std.json.decode<T>(std.json.encode(raw))) is .Ok(value) { return .Set(move value) }
+        errors.add(key, "type")
+        return .Unchanged
+    }
+    if required { errors.add(key, "blank") }
+    .Unchanged
+}
+
+pub fn form_issue(pairs: [(str, str)], key: str, code: str, mut errors: Errors) {
+    let raw = http.Form.get_cloned(pairs, key) ?? ""
+    errors.add(key, if raw.trim().is_empty() { "blank" } else { code })
+}
+
+pub fn child_errors(group: Collection, index: u64, single: bool, errors: Errors) -> http.Answered {
+    if index >= group.items.len() { return reject(422) }
+    let position = if index >= group.indices.len() { "$index" } else { group.indices[index].clone() }
+    let prefix = if single { group.name.clone() } else { "${group.name}[$position]" }
+    let result = Errors {}
+    for item in errors.items { result.add("${prefix}[${item.field}]", item.code) }
+    http.Answered { answer: invalid_fields(result, group.locale) }
+}
+"###
+
+priv const MODEL_VALIDATION: str = r###"pub fn validate(input: Input) -> app.Errors {
+    validate_patch(Patch {
+@as_patch    })
+}
+
+pub fn validate_patch(input: Patch) -> app.Errors {
+    let errors = app.Errors {}
+@validate_patch    errors
+}
+
+pub fn valid(input: Input) -> bool { validate(input).is_empty() }
+
+pub fn valid_patch(input: Patch) -> bool { validate_patch(input).is_empty() }
+
+priv fn input_errors(root: std.json.Value, partial: bool, route: app.Mount) -> app.Errors {
+    let errors = app.Errors {}
+    let parsed = Patch {
+@json_checks    }
+    errors.merge(validate_patch(parsed))
+    errors
+}
+"###
+
+priv const OLD_VALIDATION: str = r###"pub fn valid(input: Input) -> bool {
+@validate    true
+}
+
+pub fn valid_patch(input: Patch) -> bool {
+@validate_patch    true
+}
+"###
+
+priv fn validation_rule(enabled: bool, condition: str, key: str, code: str) -> str {
+    let action = if enabled { "errors.add(\"$key\", \"$code\")" } else { "return false" }
+    "    if $condition { $action }\n"
+}
+
+priv const FIELD_READERS: str = r###"priv fn form_errors(pairs: [(str, str)]@time_param) -> app.Errors {
+    let errors = app.Errors {}
+    let parsed = Patch {}
+@form_checks    errors.merge(validate_patch(parsed))
+    errors
+}
+
+priv fn checked_json<T: std.Json>(req: http.Request, links: app.Links, partial: bool) -> T fails { http.Answered } {
+    app.scoped_json<T>(req, links, partial) catch {
+        http.Answered { answer } => {
+            if answer.status != 422 { fail http.Answered { answer } }
+            let raw = req.json<std.json.Value>()?
+            let errors = input_errors(raw, partial, links.route)
+            fail http.Answered { answer: app.with_errors(errors, app.locale_for(req), answer) }
+        },
+    }
+}
+
+"###
+
+priv const FIELD_FORM: str = r###"    let input = read_form(pairs@time_arg) ?? return editor(id, pairs, @type_error, links, form_errors(pairs@time_arg))
+    let errors = validate(input)
+    if !errors.is_empty() { return editor(id, pairs, errors.summary(), links, errors) }"###
+
+priv const OLD_FORM: str = r###"    let input = read_form(pairs@time_arg) ?? return editor(id, pairs, @type_error, links)
+    if !valid(input) { return editor(id, pairs, "@missing_error", links) }"###
+
+priv const FIELD_PATCH: str = r###"        let changes = checked_json<Patch>(req, links, true)?
+        let errors = validate_patch(changes)
+        if !errors.is_empty() { return app.invalid_fields(errors, app.locale_for(req)) }"###
+
+priv const OLD_PATCH: str = r###"        let changes = app.scoped_json<Patch>(req, links, true)?
+        if !valid_patch(changes) { return http.Response.status_json(422) }"###
+
+priv const FIELD_INPUT: str = r###"    let input = checked_json<Input>(req, links, false)?
+    let errors = validate(input)
+    if !errors.is_empty() { return app.invalid_fields(errors, app.locale_for(req)) }"###
+
+priv const OLD_INPUT: str = r###"    let input = app.scoped_json<Input>(req, links, false)?
+    if !valid(input) { return http.Response.status_json(422) }"###

@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.64.0/leaves-0.64.0.zip">Leaves 0.64.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.64.0.zip
-cd leaves-0.64.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.65.0/leaves-0.65.0.zip">Leaves 0.65.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.65.0.zip
+cd leaves-0.65.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -70,8 +70,32 @@ leaves server</pre>
       <pre>leaves generate people name:string
 leaves g model Tag name:string:unique</pre>
       <p>The first command creates a resource at <code>/people</code>. The second creates a table and model without public routes.</p>
+      <h2>Check several fields at once</h2>
+      <p>Use the <a href="#start">blog</a> to try a failed save. Send two blank fields. The server returns HTTP 422 and saves no post.</p>
+      <pre>curl -i -H 'Content-Type: application/json' \
+  -d '{"title":" ","body":""}' http://127.0.0.1:3000/posts</pre>
+      <pre>{
+  "code": "unprocessable_content",
+  "message": "Unprocessable Content",
+  "errors": [
+    {"field":"title","code":"blank","message":"Enter a value."},
+    {"field":"body","code":"blank","message":"Enter a value."}
+  ]
+}</pre>
+      <p>Use <code>field</code> and <code>code</code> in application logic. Show the message to the user. Send <code>Accept-Language: tr</code> for Turkish. A type error can also return the original <code>application/problem+json</code> details. Check for an <code>errors</code> array before reading it. A request with an invalid structure can fail before field validation.</p>
+      <p>In HTML, Leaves keeps the input and connects each invalid control to its message. For a <a href="#nested">nested form</a>, the field name includes the submitted row number, such as <code>comments_attributes[4][body]</code>. JSON uses the zero-based position in the array. A single child uses a name such as <code>location_attributes[place]</code>. The first rejected child write stops the transaction. Leaves rolls back the parent and earlier child writes.</p>
+      <h2>Add a model rule</h2>
+      <pre>let draft = app.resource_posts.Input { title: " ", body: "Lake" }
+let errors = app.resource_posts.validate(draft)
+assert errors.has("title") &amp;&amp; !errors.has("body")</pre>
+      <p>Both full input and partial changes use <code>validate_patch</code>. Add checks before the final <code>errors</code> expression. For example, Journal uses this rule in <code>app/models/outings.blood</code>.</p>
+      <pre>if input.r#minutes is .Set(n) &amp;&amp; n &lt;= 0 {
+    errors.add("minutes", "positive")
+}</pre>
+      <p><code>.Unchanged</code> means the client omitted the field. <code>.Clear</code> removes an optional value. A required field rejects <code>.Clear</code>. Use <code>errors.items</code> to inspect all field and code pairs. Repeated pairs appear once. <code>valid</code> and <code>valid_patch</code> return a Boolean.</p>
+      <p>For a custom code, add a <a href="#localization">translation</a> named <code>validation.</code> followed by the code. The default message asks for a valid value. Use a save callback for rules that need the complete record. Database conflicts, stale edits and <a href="#bulk">bulk writes</a> have separate behavior.</p>
       <h2>Read and write</h2>
-      <p>Use model functions inside a handler with <code>needs { sql.Db }</code> and <code>fails { sql.Error }</code>. Add application validation to <code>valid</code> and <code>valid_patch</code>.</p>
+      <p>Use model functions inside a handler with <code>needs { sql.Db }</code> and <code>fails { sql.Error }</code>.</p>
       <pre>let post = app.resource_posts.create(.{
     title: "First post", body: "Hello"
 })?
@@ -2510,6 +2534,9 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.65.0</h2>
+      <p>Read <a href="#models">field errors</a> from a generated model, form or JSON response. Journal and Board report invalid durations and amounts together. A partial update checks only the fields it receives.</p>
+      <p>Keep the 0.64 schema. Add <code>app/validation.blood</code> from a fresh project. Merge the models, controllers, views, nested forms, translations and editor script together. Move custom field checks into <code>validate_patch</code>. Rebuild assets and the app. Test invalid requests and corrected saves.</p>
       <h2>0.64.0</h2>
       <p>Request <a href="#attachments">image variants</a> for attachments and embedded images. Journal and Board use thumbnails in the editor and previews on saved pages. Select a preview to download the original.</p>
       <p>Keep the 0.63 schema. Follow the <a href="#rich-text">rich text upgrade steps</a> to add the image package and handlers. Rebuild the assets and server. Test previously uploaded images against the new limits.</p>

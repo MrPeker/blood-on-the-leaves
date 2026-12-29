@@ -54,7 +54,7 @@ priv const LEGACY_OWNED: str = r###"match links.route.owner {
 
 priv const SCOPED_CONTROLLER: str = r###"namespace app.resource_@name
 
-priv fn read_form(pairs: [(str, str)]@time_param) -> Input fails { http.Answered } {
+@field_readerspriv fn read_form(pairs: [(str, str)]@time_param) -> Input fails { http.Answered } {
     Input {
 @form    }
 }
@@ -132,12 +132,11 @@ priv fn remove(id: i64, links: app.Links@lock_param) needs { sql.Db } fails { sq
             _ => return http.Response.status_json(405),
         }
     }
-@zone_check    let input = read_form(pairs@time_arg) ?? return editor(id, pairs, @type_error, links)
-    if !valid(input) { return editor(id, pairs, "@missing_error", links) }
+@zone_check@check_form
     let saved = try {
-        persist(id, .Full { input }, app.form_collections("@name", pairs@zone_arg)?, links@lock_arg)?
+        persist(id, .Full { input }, app.form_collections("@name", pairs@zone_arg@child_locale)?, links@lock_arg)?
     } catch {
-        http.Answered { answer } => return editor(id, pairs, if answer.status == 409 { "errors.stale" } else { "@nested_error" }, links),
+        http.Answered { answer } => return editor(id, pairs, if answer.status == 409 { "errors.stale" } else { "@nested_error" }, links@child_issues),
         sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint =>
             return editor(id, pairs, "@constraint_error", links),
         _ => ?,
@@ -172,12 +171,10 @@ pub fn handle(req: http.Request@zone_param) -> http.Response needs { sql.Db } fa
     if app.media(req) != "application/json" { return http.Response.status_json(415) }
 @json_version    let groups = app.collections(req, "@name", [@keys])?
     if action == 6 {
-        let changes = app.scoped_json<Patch>(req, links, true)?
-        if !valid_patch(changes) { return http.Response.status_json(422) }
+@check_changes
         return http.Response.json(200, persist(id, .Partial { changes }, groups, links@lock_arg)?)
     }
-    let input = app.scoped_json<Input>(req, links, false)?
-    if !valid(input) { return http.Response.status_json(422) }
+@check_input
     let created = persist(id, .Full { input }, groups, links@lock_arg)?
     if action == 5 { return http.Response.json(200, created) }
     let response = http.Response.json(201, created)
@@ -236,7 +233,7 @@ priv fn detail(row: Record, links: app.Links@live_param) -> http.Response {
     app.layout(200, "$name #${row.id}", body, locale)
 }
 
-priv fn editor(id: i64, pairs: [(str, str)], message: str, links: app.Links) -> http.Response@selector_db {
+priv fn editor(id: i64, pairs: [(str, str)], message: str, links: app.Links@error_param) -> http.Response@selector_db {
     let path = if id == 0 { links.base.clone() } else { links.member(id) }
     let locale = links.locale
     let title = if id == 0 { locale.t("records.new") } else { locale.t("records.edit", [("id", "$id")]) }
@@ -244,9 +241,9 @@ priv fn editor(id: i64, pairs: [(str, str)], message: str, links: app.Links) -> 
 @zone_input    if id > 0 { body.push("<input type='hidden' name='_method' value='patch'>@edit_guard@version_edit") }
     if !message.is_empty() { body.push("<p role='alert'>${locale.text(message)}</p>") }
     for field in form_fields() {
-        if @not_owner { body.push(app.control(field.0, field.1, pairs, "", locale@zone_arg)) }
+        if @not_owner { body.push(@field_control) }
     }
-    body.push(app.nested_forms("@name", pairs, locale@zone_arg))
+    body.push(app.nested_forms("@name", pairs, locale@zone_arg@error_arg))
 @selectors    let back = if id > 0 && links.allows(.Show) { path.clone() } else { links.back() }
     body.push("<footer>")
     if message == "errors.stale" {

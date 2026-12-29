@@ -206,8 +206,8 @@ view = Path(f"app/views/{optional}.blood")
 handler = Path(f"app/controllers/{optional}_controller.blood")
 source = view.read_text()
 actions = handler.read_text()
-editor = "priv fn editor(id: i64, pairs: [(str, str)], message: str, links: app.Links) -> http.Response needs { sql.Db }"
-control = '        if !links.route.supplies(field.0) { body.push(app.control(field.0, field.1, pairs, "", locale, links.zone)) }'
+editor = "priv fn editor(id: i64, pairs: [(str, str)], message: str, links: app.Links, errors: app.Errors = app.Errors {}) -> http.Response needs { sql.Db }"
+control = '        if !links.route.supplies(field.0) { body.push(app.checked_control(field.0, field.1, pairs, "", locale, links.zone, errors)) }'
 for marker in (signature, footer, editor, control):
     if source.count(marker) != 1:
         raise SystemExit("Expected an editable child view")
@@ -241,8 +241,9 @@ picker = """
             } catch {
                 err => return http.Response.status_json(app.error_status(err)),
             }
-            body.push(select)
-        } else { body.push(app.control(field.0, field.1, pairs, "", locale, links.zone)) }"""
+            if field.0 == "@key" { body.push(app.field_feedback(select, field.0, locale, errors)) }
+            else { body.push(app.field_feedback(select, "source", locale, errors, ["source_type", "source_id"])) }
+        } else { body.push(app.checked_control(field.0, field.1, pairs, "", locale, links.zone, errors)) }"""
 defaults = """
     let pairs: Vec<(str, str)> = []
     if id == 0 && message.is_empty() && links.route.via == "source" {
@@ -401,17 +402,14 @@ logs, category, metric, totals = (
 log_model = Path(f"app/models/{logs}.blood")
 source = log_model.read_text()
 negative = '.starts_with("-")' if metric == "distance" else ' < 0'
-for signature, rules in (
-    ("pub fn valid(input: Input) -> bool {", [
-        "input.r#minutes <= 0", f"input.r#{metric}{negative}"]),
-    ("pub fn valid_patch(input: Patch) -> bool {", [
-        "input.r#minutes is .Set(n) && n <= 0",
-        f"input.r#{metric} is .Set(v) && v{negative}"]),
-):
-    if source.count(signature) != 1:
-        raise SystemExit("Expected model validation functions")
-    source = source.replace(signature, signature + "".join("\n    if " + rule + " { return false }" for rule in rules))
-log_model.write_text(source)
+signature = "pub fn validate_patch(input: Patch) -> app.Errors {\n    let errors = app.Errors {}"
+if source.count(signature) != 1:
+    raise SystemExit("Expected the shared model validator")
+rules = (
+    '\n    if input.r#minutes is .Set(n) && n <= 0 { errors.add("minutes", "positive") }'
+    f'\n    if input.r#{metric} is .Set(v) && v{negative} {{ errors.add("{metric}", "nonnegative") }}'
+)
+log_model.write_text(source.replace(signature, signature + rules))
 display = "report_money(row.stats.sum, locale)?"
 if metric == "distance":
     display = 'if duration { "${locale.decimal(row.stats.sum)} km" } else { ' + display + ' }'

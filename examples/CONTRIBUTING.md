@@ -8,6 +8,8 @@ Run `leaves server` during development. Enter text in a form, then save a styles
 
 Run `leaves db:prepare` twice on a new development database. Check that each sample record appears once. Edit a record. Stop the server, prepare the database again and check the edit after restart.
 
+For validation changes, enter zero minutes and a negative amount for an outing or shift. Check both errors in English and Turkish. Repeat with JSON and check the field names and codes. Confirm that the totals stay the same. Correct the inputs and save.
+
 For changes to shared records, link two owners to the same record. Clear one selection and check the other owner. Try an old form after another edit.
 
 The [framework repository](https://github.com/MrPeker/blood-on-the-leaves/tree/main/examples) contains the files that generate this project.

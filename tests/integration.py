@@ -86,6 +86,41 @@ def request(
         client.close()
 
 
+def validation_errors(port, path, payload, method="POST", language="en", problem=False):
+    client = HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        client.request(
+            method,
+            path,
+            json.dumps(payload),
+            {
+                "Content-Type": "application/json",
+                "Accept-Language": language,
+            },
+        )
+        response = client.getresponse()
+        raw = response.read()
+        assert response.status == 422, (path, response.status, raw)
+        assert "Accept-Language" in response.getheader("Vary", ""), raw
+        data = json.loads(raw)
+        if problem:
+            assert response.getheader("Content-Type") == "application/problem+json"
+            assert data["status"] == 422
+            assert all(
+                key in data
+                for key in ("title", "detail", "at", "field", "expected", "found")
+            )
+        else:
+            assert response.getheader("Content-Type") == "application/json"
+            assert data["code"] == "unprocessable_content" and data["message"]
+        errors = data["errors"]
+        result = {(e["field"], e["code"]): e["message"] for e in errors}
+        assert len(result) == len(errors) and all(result.values()), data
+        return result
+    finally:
+        client.close()
+
+
 def check_forms(port):
     client = HTTPConnection("127.0.0.1", port, timeout=5)
     origin = f"http://127.0.0.1:{port}"
@@ -107,7 +142,14 @@ def check_forms(port):
         page, _ = submit("/comments/new", 200)
         css = page.split("href='/assets/")[1].split("'")[0]
         assert "box-sizing" in submit("/assets/" + css, 200)[0]
-        assert "role='alert'" in submit("/comments", 422, {"body": "   "})[0]
+        error, _ = submit("/comments", 422, {"body": "   "})
+        assert "role='alert'" in error and "aria-errormessage='invalid-body'" in error
+        error, _ = submit(
+            "/posts", 422, {"title": "   ", "views": "<missing>", "published": "true"}
+        )
+        assert error.count("aria-invalid='true'") == 2
+        assert "name='views'" in error and "value='&lt;missing&gt;'" in error
+        assert "value='true' selected" in error and "<missing>" not in error
         _, location = submit("/comments", 303, {"body": "<i>hello</i>"})
         assert "&lt;i&gt;hello&lt;/i&gt;" in submit(location, 200)[0]
         submit(location, 303, {"_method": "patch", "body": "edited"})
@@ -336,6 +378,21 @@ def exercise(directory, **options):
         request(port, "POST", "/posts", 415, post, "text/plain")
         request(port, "POST", "/posts", 422, {"title": "missing fields"})
         request(port, "POST", "/posts", 422, {**post, "views": "bad"})
+        errors = validation_errors(
+            port,
+            "/posts",
+            {"title": "   ", "views": "bad", "published": None},
+            language="tr",
+            problem=True,
+        )
+        assert errors == {
+            ("title", "blank"): "Bir değer girin.",
+            ("views", "type"): "Değer türünü kontrol edin.",
+            ("published", "blank"): "Bir değer girin.",
+        }, errors
+        assert set(
+            validation_errors(port, "/posts", {"title": "only"}, problem=True)
+        ) == {("views", "blank"), ("published", "blank")}
         assert request(port, "GET", "/posts", 200) == []
         # Unregistered collections cannot silently lose child data or create a parent.
         request(
@@ -386,6 +443,16 @@ def exercise(directory, **options):
         assert updated == {"id": 1, **post}
         request(port, "PUT", "/posts/1", 422, {})
         request(port, "PUT", "/posts/9", 404, post)
+        errors = validation_errors(
+            port, "/posts/1", {"title": " ", "views": None}, "PATCH"
+        )
+        assert errors == {
+            ("title", "blank"): "Enter a value.",
+            ("views", "blank"): "Enter a value.",
+        }, errors
+        assert validation_errors(port, "/posts/1", {"title": " "}, "PATCH") == {
+            ("title", "blank"): "Enter a value."
+        }
         request(port, "PATCH", "/posts/1", 422, {"views": 1, "replies_attributes": []})
         assert request(port, "GET", "/posts/1", 200) == updated
         request(port, "GET", "/posts/9223372036854775808", 404)

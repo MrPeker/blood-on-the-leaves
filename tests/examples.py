@@ -27,6 +27,7 @@ from integration import (
     request,
     sample_png,
     server,
+    validation_errors,
 )
 from outgoing import verify_receipt
 
@@ -209,6 +210,19 @@ def nested_comments(port):
     post = {"title": "First light", "body": "At dawn"}
     note = {"author": "Ela", "body": "One bird"}
     revision = request(port, "GET", "/_leaves/revision", 200)
+    errors = validation_errors(
+        port,
+        "/posts",
+        {**post, "comments_attributes": [note, {"author": False, "body": " "}]},
+    )
+    assert set(errors) == {
+        ("comments_attributes[1][author]", "type"),
+        ("comments_attributes[1][body]", "blank"),
+    }
+    errors = validation_errors(
+        port, "/posts", {**post, "location_attributes": {"place": " "}}
+    )
+    assert set(errors) == {("location_attributes[place]", "blank")}
     for invalid in (
         None,
         {},
@@ -250,6 +264,16 @@ def nested_comments(port):
         request(
             port, "PATCH", path, 422, {"comments_attributes": [{**edit, **invalid}]}
         )
+    errors = validation_errors(
+        port,
+        path,
+        {"title": "Rejected edit", "comments_attributes": [{**edit, "body": None}]},
+        "PATCH",
+        language="tr",
+    )
+    assert errors == {("comments_attributes[0][body]", "blank"): "Bir değer girin."}
+    assert request(port, "GET", path, 200) == created
+    assert request(port, "GET", f"/comments/{comment['id']}", 200) == comment
     request(port, "PUT", path, 200, {**post, "comments_attributes": [edit]})
     assert request(port, "GET", f"/comments/{comment['id']}", 200) == {
         **comment,
@@ -291,10 +315,25 @@ def nested_form(port):
             raw = response.read().decode()
             assert response.status == 422 and "role='alert'" in raw
             if not extra:
+                assert "aria-errormessage='invalid-comments_attributes[4][body]'" in raw
+                assert "invalid-comments_attributes[0][body]" not in raw
                 assert "Pine &lt;camp&gt;" in raw and "Pine <camp>" not in raw
                 assert "Ana" in raw and "&lt;Sam&gt;" in raw and "<Sam>" not in raw
             assert request(port, "GET", "/posts?q=Winter", 200) == []
             data["comments_attributes[4][body]"] = "Ice"
+        invalid = post_form(
+            port,
+            "/posts",
+            {
+                **data,
+                "visits_attributes[7][visited_on]": "2025-02-29",
+                "visits_attributes[7][cost]": "bad",
+            },
+            422,
+        )
+        for key in ["visited_on", "cost"]:
+            assert f"aria-errormessage='invalid-visits_attributes[7][{key}]'" in invalid
+        assert request(port, "GET", "/posts?q=Winter", 200) == []
         client.request("POST", "/posts", urlencode(data), headers)
         response = client.getresponse()
         response.read()
@@ -1601,6 +1640,26 @@ def check_duration_reports(app, options):
             metric: "0.001" if journal else 1,
             "minutes": 75,
         }
+        before = get(path)
+        bad = {category: " ", "minutes": 0, metric: "-1.125" if journal else -1}
+        errors = validation_errors(port, path, bad, language="tr")
+        assert errors == {
+            (category, "blank"): "Bir değer girin.",
+            ("minutes", "positive"): "Sıfırdan büyük bir değer girin.",
+            (metric, "nonnegative"): "Sıfır veya pozitif bir değer girin.",
+        }, errors
+        form = {**bad, metric: "-1.125" if journal else "-0.01"}
+        rejected = post_form(port, path, form, 422, language="tr")
+        for (field, _), message in errors.items():
+            assert f"aria-errormessage='invalid-{field}'" in rejected
+            assert f"id='invalid-{field}'>{message}</small>" in rejected
+        assert f"value='{form[metric]}'" in rejected
+        assert get(path) == before
+        assert set(validation_errors(port, path, {**bad, metric: False})) == {
+            (category, "blank"),
+            ("minutes", "positive"),
+            (metric, "type"),
+        }
         for invalid in (
             {"minutes": 0},
             {"minutes": -1},
@@ -1609,7 +1668,9 @@ def check_duration_reports(app, options):
             request(port, "POST", path, 422, {**data, **invalid})
         row = request(port, "POST", path, 201, data)
         url = f"{path}/{row['id']}"
-        request(port, "PATCH", url, 422, {"lock_version": 0, "minutes": -1})
+        assert validation_errors(
+            port, url, {"lock_version": 0, "minutes": -1}, "PATCH"
+        ) == {("minutes", "positive"): "Enter a value greater than zero."}
         assert get(url) == row
         assert "Test &lt;north&gt;" in page(port, selected)
         assert len(get(minutes)) == 2
@@ -3086,7 +3147,10 @@ def check_optional_reference(app, options):
             404,
             {**values, group: [{"id": unassigned["id"], **item}]},
         )
-        post_form(port, record, {"_method": "patch", **item, key: "bad"}, 422)
+        rejected = post_form(
+            port, record, {"_method": "patch", **item, key: "bad"}, 422
+        )
+        assert f"aria-errormessage='invalid-{key}'" in rejected
         assert request(port, "GET", record, 200) == unassigned
         assert channel_revisions(port) == revision
         linked = request(port, "PATCH", record, 200, {key: owner["id"]})
@@ -3299,6 +3363,10 @@ def check_sources(app, options):
         request(port, "PATCH", origin, 422, {group: [{**item, **pair}]})
         request(port, "PATCH", origin, 404, {group: [{**item, "id": saved["id"]}]})
         post_form(port, url, {"_method": "patch", **item, "source": "bad"}, 422)
+        rejected = post_form(
+            port, url, {"_method": "patch", **item, "source": "Other:1"}, 422
+        )
+        assert "aria-errormessage='invalid-source'" in rejected
         assert request(port, "GET", url, 200) == saved
         assert channel_revisions(port) == revision
         linked = request(port, "PATCH", url, 200, pair)

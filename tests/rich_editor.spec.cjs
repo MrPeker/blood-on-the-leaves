@@ -54,6 +54,42 @@ async function run(page, check) {
   }
 }
 
+test('server errors identify both controls and preserve a nested correction', async ({page}) => {
+  await run(page, async base => {
+    await page.goto(base + '/posts/new');
+    const submit = async () => {
+      const result = page.waitForResponse(r => r.request().method() === 'POST' && r.url() === base + '/posts');
+      await page.locator("form[action='/posts']").evaluate(form => form.submit());
+      expect((await result).status()).toBe(422);
+      await page.waitForURL(base + '/posts');
+    };
+    await submit();
+    const title = page.locator('[name=title]');
+    const editor = page.locator('.rich-input').first();
+    await expect(title).toHaveAttribute('aria-errormessage', 'invalid-title');
+    await expect(editor).toHaveAttribute('aria-errormessage', 'invalid-body');
+    await expect(editor).toHaveAttribute('aria-invalid', 'true');
+    await expect(page.locator('#invalid-body')).toHaveText('Enter a value.');
+    await title.fill('At the lake');
+    await editor.fill('Heading home');
+    await page.locator('[data-add]').click();
+    await submit();
+    const child = page.locator('fieldset .rich-input');
+    await expect(child).toHaveAttribute('aria-invalid', 'true');
+    const key = await child.getAttribute('aria-errormessage');
+    expect(key).toMatch(/^invalid-comments_attributes\[\d+\]\[body\]$/);
+    await expect(page.locator('[id="' + key + '"]')).toHaveText('Enter a value.');
+    await expect(title).toHaveValue('At the lake');
+    await expect(editor).toHaveText('Heading home');
+    expect(await (await page.request.get(base + '/posts')).json()).toEqual([]);
+    await child.fill('On foot');
+    await page.getByRole('button',{name:'Save'}).click();
+    await expect(page).toHaveURL(base + '/posts/1');
+    const rows = await (await page.request.get(base + '/posts/1/comments')).json();
+    expect(rows.map(row => row.body)).toEqual(['On foot']);
+  });
+});
+
 test('visual edits, text-only paste, source mode, undo, validation and nested records', async ({page}) => {
   await run(page, async base => {
     await page.goto(base + '/posts/new');

@@ -2,7 +2,7 @@
 
 Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite by default. You can generate a PostgreSQL application for development and testing.
 
-[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.64.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.64.0/leaves-0.64.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
+[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.65.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.65.0/leaves-0.65.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
 
 ## Run a blog
 
@@ -22,6 +22,25 @@ leaves server
 ```
 
 Open <http://127.0.0.1:3000/posts> and create a post. Run `curl http://127.0.0.1:3000/posts` in another terminal to see the same data. Commit the generated `package.lock` file with your app.
+
+## Check invalid fields
+
+Send a blank title and body to the blog.
+
+```sh
+curl -i -H 'Content-Type: application/json' -H 'Accept-Language: tr' \
+  -d '{"title":" ","body":""}' http://127.0.0.1:3000/posts
+```
+
+The server returns HTTP 422. The `errors` array contains a field name, a stable code and a translated message for each error. The form keeps the submitted values and marks both fields. A failed save leaves the database unchanged.
+
+```blood
+let draft = app.resource_posts.Input { title: " ", body: "River" }
+let errors = app.resource_posts.validate(draft)
+assert errors.has("title") && !errors.has("body")
+```
+
+Add rules to `validate_patch` in the model. Full inputs use those rules too. Check only supplied fields on a partial update. The [model guide](https://leaves.mrpeker.com/docs#models) covers nested fields, translation and database conflicts.
 
 ## Edit rich text
 
@@ -600,6 +619,7 @@ The journal accepts `POST /imports/posts`. The board accepts `POST /imports/proj
 | config/actions.blood | Registered actions, required fields and record scope |
 | app/channel_actions.blood | Validation and transaction handling for actions |
 | app/transactions.blood | Grouped writes, nested savepoints and transaction callbacks |
+| app/validation.blood | Field errors, translated messages and form controls |
 | app/models | Typed records, query functions, validation, callbacks and association loaders |
 | app/controllers | Request handling and response selection |
 | app/views | Layout, forms and record pages |
@@ -821,7 +841,9 @@ Leaves and the two examples use the [MIT + No Capture License, version 1.1](LICE
 
 ## Upgrading
 
-Install 0.64 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
+Install 0.65 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
+
+Version 0.65 keeps the 0.64 schema. Copy `app/validation.blood` from a new application. Merge `app/i18n.blood`, `app/nested.blood`, the generated models, controllers, views and `app/assets/javascripts/leaves.js` together. Move custom field checks from `valid` and `valid_patch` into `validate_patch`. Keep checks that need the complete record in the save callback. Run `leaves assets:precompile`, rebuild and test invalid submissions. Older projects without the validation file keep their previous scaffold output.
 
 Version 0.64 keeps the 0.63 schema. Add the Blood `image` dependency from the new `package.blood`. Run `blood pkg lock`. Copy `app/variants.blood`. Merge `app/attachments.blood`, `app/rich_files.blood`, `app/views/layout.blood`, `app/i18n.blood` and `app/assets/javascripts/leaves.js`. Run `leaves assets:precompile` and rebuild. Check existing images against the new limits. You can still download the originals.
 
@@ -903,7 +925,7 @@ The design draws on the [Rails guides](https://guides.rubyonrails.org/). Leaves 
 
 | Area | Available now | Remaining work |
 | --- | --- | --- |
-| Models | Typed CRUD, optimistic locking, filters, association preloading, read-only association chains, many-to-many links with extra fields and ID lists, optional links with deletion rules, polymorphic references with one or many children, one-to-one and collection writes, optional child replacement, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination, ID batches, bulk inserts and updates by ID, unique fields or a named unique index, scoped updates and deletions, field selection, scoped counts, first and last records, decimal arithmetic, filtered decimal summaries, grouped counts, grouped statistics, independent sum filters and ordering, and constraints | Partial and expression indexes for bulk imports, adding parent types without a schema change, cross-database associations, vertical partitioning and multiple replicas per primary |
+| Models | Typed CRUD, translated field errors for full and partial input, optimistic locking, filters, association preloading, read-only association chains, many-to-many links with extra fields and ID lists, optional links with deletion rules, polymorphic references with one or many children, one-to-one and collection writes, optional child replacement, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination, ID batches, bulk inserts and updates by ID, unique fields or a named unique index, scoped updates and deletions, field selection, scoped counts, first and last records, decimal arithmetic, filtered decimal summaries, grouped counts, grouped statistics, independent sum filters and ordering, and constraints | Conditional validators, application-specific validation contexts, partial and expression indexes for bulk imports, adding parent types without a schema change, cross-database associations, vertical partitioning and multiple replicas per primary |
 | Controllers and views | Singular, multi-level nested and shallow resource routes, host and subdomain rules, prefixes, action filters, named paths, polymorphic paths and URLs, standalone pages, HTML forms, JSON, PATCH, custom routes, local and shared HTTPS sessions, origin checks, one-time notices, English and Turkish pages, calendar dates, UTC timestamps with application and account time zones, exact decimals with configurable precision and scale, fixed-currency amounts, translation helpers and development page refresh | Mounted engines and code reload within a running process |
 | Operations | SQLite and PostgreSQL migrations, version targets, repeatable database setup, pooled PostgreSQL connections with verified TLS, host-based sharding across independent clusters and optional standby reads, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery, a service launcher, JSON access logs, health checks and local Prometheus metrics | Multi-node orchestration, distributed tracing, alerts and disaster recovery drills at scale |
 | Other Rails components | Shared layout, fingerprinted assets, automatic stylesheet updates, CSS and script references, binary attachments, inbound mailboxes, named mailers, action callbacks, editable layouts and development previews, plain text and HTML mail, multiple To, Cc and Bcc recipients, attachments and inline images, SMTP and sendmail delivery, preview and delivery interceptors, delivery observers, before, around and after delivery callbacks, optional mailbox receipts, cache, visual rich text editing, links, embedded images, PNG thumbnails and previews, file downloads and plain text extraction, named and per-record WebSocket subscriptions, ordered JSON broadcasts, reconnects with bounded replay, transactional channel actions and reader/editor roles | Provider-specific mail APIs, cloud storage adapters, file scanning, persistent variant storage and custom transformations, durable consumer acknowledgments and long-term event storage, account recovery, per-record permissions |

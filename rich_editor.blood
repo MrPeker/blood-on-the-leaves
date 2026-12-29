@@ -242,6 +242,10 @@ const activateRichFields = (() => {
     alert.id = 'error-' + field.id;
     alert.hidden = true;
     surface.setAttribute('aria-describedby', alert.id);
+    if (field.hasAttribute('aria-errormessage')) {
+      surface.setAttribute('aria-errormessage', field.getAttribute('aria-errormessage'));
+      surface.setAttribute('aria-invalid', 'true');
+    }
     wrapper.insertBefore(panel, field);
     panel.append(bar, surface, field);
     wrapper.append(alert, progress);
