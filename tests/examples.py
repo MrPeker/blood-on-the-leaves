@@ -16,10 +16,12 @@ from urllib.parse import urlencode
 from integration import CLI, ENV, channel_revisions, record_revision, request, server
 
 
-def page(port, path):
+def page(port, path, language="en"):
     client = HTTPConnection("127.0.0.1", port, timeout=5)
     try:
-        client.request("GET", path, headers={"Accept": "text/html"})
+        client.request(
+            "GET", path, headers={"Accept": "text/html", "Accept-Language": language}
+        )
         response = client.getresponse()
         assert response.status == 200
         return response.read().decode()
@@ -294,7 +296,7 @@ def nested_form(port):
         client.close()
 
 
-def post_form(port, path, data, status, target=None):
+def post_form(port, path, data, status, target=None, language="en"):
     client = HTTPConnection("127.0.0.1", port, timeout=5)
     headers = {
         "Content-Type": "application/x-www-form-urlencoded",
@@ -302,7 +304,9 @@ def post_form(port, path, data, status, target=None):
         "Accept": "text/html",
     }
     try:
-        client.request("POST", path, urlencode(data), headers)
+        client.request(
+            "POST", path, urlencode(data), {**headers, "Accept-Language": language}
+        )
         response = client.getresponse()
         raw = response.read().decode()
         assert response.status == status, (path, response.status, raw)
@@ -310,6 +314,91 @@ def post_form(port, path, data, status, target=None):
         return raw
     finally:
         client.close()
+
+
+def check_formats(app, options):
+    journal = app.name == "journal"
+    if journal:
+        owner, child, date, money = "/posts/1", "visits", "visited_on", "cost"
+        feed, english, turkish, unit = (
+            "/read",
+            "February 29, 2024",
+            "29 Şubat 2024",
+            "₺",
+        )
+        extra = {}
+    else:
+        owner, child, date, money = "/projects/1", "expenses", "spent_on", "amount"
+        feed, english, turkish, unit = "/board", "March 1, 2024", "1 Mart 2024", "$"
+        extra = {"description": "Field <lunch>"}
+    path = f"{owner}/{child}"
+    with server(app, **options) as port:
+        first = request(port, "GET", path + "/1", 200)
+        assert first[money] == 123450
+        for lang, label, value in (
+            ("en", english, unit + "1,234.50"),
+            ("tr", turkish, "1.234,50 " + unit),
+        ):
+            html = page(port, feed, lang)
+            assert label in html and value in html and f"href='{path}/1'" in html
+            assert value in page(port, path + "/1", lang)
+            form = page(port, path + "/1/edit", lang)
+            assert "value='1234.50'" in form and f"value='{first[date]}'" in form
+        data = {**extra, date: "2000-02-29", money: -1}
+        for bad in (
+            {date: "1900-02-29"},
+            {date: "2025-04-31"},
+            {money: "2.25"},
+            {money: 1.25},
+        ):
+            request(port, "POST", path, 422, {**data, **bad})
+            request(port, "PATCH", path + "/1", 422, bad)
+        assert request(port, "GET", path + "/1", 200) == first
+        assert request(port, "GET", path, 200) == [first]
+        created = request(port, "POST", path, 201, data)
+        member = f"{path}/{created['id']}"
+        assert f"-{unit}0.01" in page(port, member)
+        form = {**data, money: "98,70", "_method": "patch"}
+        for bad, message in [
+            ({date: "2024-02-30"}, "Geçerli bir tarih"),
+            ({money: "1.234"}, "ondalık basamak"),
+            ({money: "92233720368547758.08"}, "ondalık basamak"),
+        ]:
+            rejected = post_form(port, member, {**form, **bad}, 422, language="tr")
+            assert message in rejected and "role='alert'" in rejected
+        assert request(port, "GET", member, 200) == created
+        post_form(port, member, form, 303, member, language="tr")
+        assert request(port, "GET", member, 200)[money] == 9870
+        assert "98,70 " + unit in page(port, feed, "tr")
+        if extra:
+            assert "Field &lt;lunch&gt;" in page(
+                port, feed
+            ) and "Field <lunch>" not in page(port, feed)
+        current = request(port, "GET", owner, 200)
+        fields = {k: v for k, v in current.items() if k != "id"}
+        changes = {child + "_attributes": [data, {**data, date: "2023-02-29"}]}
+        request(
+            port, "PATCH", owner, 422, {**changes, **{k: "Changed" for k in fields}}
+        )
+        assert request(port, "GET", owner, 200) == current
+        assert len(request(port, "GET", path, 200)) == 2
+        prefix = child + "_attributes[3]"
+        nested = {f"{prefix}[{k}]": v for k, v in {**data, money: "0.05"}.items()}
+        payload = {**fields, "_method": "patch", **nested}
+        post_form(port, owner, {**payload, f"{prefix}[{money}]": "0.005"}, 422)
+        post_form(port, owner, payload, 303, owner)
+    with server(app, **options) as port:
+        rows = request(port, "GET", path, 200)
+        assert sorted(row[money] for row in rows) == [5, 9870, 123450]
+        assert request(port, "GET", member, 200)[date] == "2000-02-29"
+        for row in rows:
+            if row["id"] != 1:
+                request(port, "DELETE", f"{path}/{row['id']}", 204)
+        assert request(port, "GET", path, 200) == [first]
+    print(
+        child,
+        "dates, exact amounts, form and JSON validation, rollback and restart passed",
+    )
 
 
 def singular_paths(app, options, base):
@@ -735,6 +824,16 @@ def check_sqlite(app):
     db = sqlite3.connect(app / "development.sqlite3")
     try:
         db.execute("PRAGMA foreign_keys = ON")
+        for date, cost in [("2023-02-29", 15), ("2024-01-01", 1.1), ("0000-01-01", 10)]:
+            try:
+                db.execute(
+                    "INSERT INTO visits(visited_on,cost,post_id) VALUES (?,?,1)",
+                    (date, cost),
+                )
+            except sqlite3.IntegrityError as error:
+                assert "CHECK" in str(error)
+            else:
+                raise AssertionError("Invalid visit stored")
         for tag, ident, expected in [
             ("Unknown", 1, "CHECK"),
             ("Comment", 999999, "FOREIGN KEY"),
@@ -1406,6 +1505,8 @@ def check_sources(app, options):
     target, join = (
         ("topic", "taggings") if app.name == "journal" else ("member", "memberships")
     )
+    dated = "visits" if app.name == "journal" else "expenses"
+    assert f"create_{dated}" in task("db:rollback")
     assert f"index_{target}_id" in task("db:rollback")
     assert f"create_{join}" in task("db:rollback")
     assert f"create_{target}s" in task("db:rollback")
@@ -1416,11 +1517,12 @@ def check_sources(app, options):
         assert "create_contacts" in task("db:rollback")
     assert f"add_source_to_{child}" in task("db:rollback")
     task("db:verify", False)
-    count = 6 if app.name == "journal" else 5
+    count = 7 if app.name == "journal" else 6
     assert f"Applied {count} migration" in task("db:migrate")
     assert "Applied 0" in task("db:migrate")
     task("db:verify")
     with server(app, **options) as port:
+        assert request(port, "GET", f"/{dated}", 200) == []
         assert request(port, "GET", base, 200) == remaining
     print(f"{child} source forms, scopes, validation, deletion and restart passed")
 
@@ -1555,6 +1657,8 @@ def verify_mailbox(app, options, prefix, channel):
 def verify(base, databases=None):
     journal_options = databases["journal"] if databases else {}
     options = databases["board"] if databases else {}
+    check_formats(base / "journal", journal_options)
+    check_formats(base / "board", options)
     singular_paths(base / "journal", journal_options, "/masthead")
     singular_paths(base / "journal", journal_options, "/posts/:post_id/location")
     if "LEAVES_DATABASE_URL" not in journal_options:

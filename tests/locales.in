@@ -33,3 +33,40 @@ test "the selected locale controls grouping and plural forms" {
     assert tr.number(-123) == "-123"
     assert en.number(-1234567) == "-1,234,567"
 }
+
+test "calendar dates validate month boundaries and Gregorian leap years" {
+    for value in ["0001-01-01", "2000-02-29", "2024-02-29", "9999-12-31"] {
+        assert valid_date(value)
+    }
+    for value in ["", "0000-01-01", "1900-02-29", "2023-02-29", "2024-02-30", "2024-04-31", "2024-1-01", "2024-00-02", "2024-13-01", "2024-10-00", "2024-01-01Z", "2024/+1/01"] {
+        assert !valid_date(value)
+    }
+    let en: Locale = .En
+    let tr: Locale = .Tr
+    assert en.date("2024-02-09") == "02/09/2024"
+    assert tr.date("2024-02-09") == "09.02.2024"
+    assert tr.date("2024-02-09", .Long) == "9 Şubat 2024"
+    assert en.date("2024-02-09", .Long) == "February 9, 2024"
+    assert en.date("2024-02-09", .Short) == "Feb 9"
+    assert tr.date("2024-02-09", .Iso) == "2024-02-09"
+}
+
+test "amounts round trip exactly including negative values and the signed integer limits" {
+    let en: Locale = .En
+    let tr: Locale = .Tr
+    assert parse_money("23,4") == .Some(2340)
+    assert parse_money("0.09") == .Some(9)
+    assert parse_money("-0.01") == .Some(-1)
+    assert parse_money("23") == .Some(2300)
+    for value in ["-92233720368547758.08", "92233720368547758.07", "0.00", "-1.20"] {
+        let amount = parse_money(value) ?? fail std.Malformed { at: 0 }
+        assert money_input(amount) == value
+    }
+    for value in ["", "-", "1.", ".50", "1.222", "1,000", "1,2.3", "NaN", "1E5", "1 000", "-92233720368547758.09", "92233720368547758.08"] {
+        assert parse_money(value).is_none()
+    }
+    assert en.currency(-1, .USD) == "-$$0.01"
+    assert en.currency(123456, .GBP) == "£1,234.56"
+    assert tr.currency(-123456, .EUR) == "-1.234,56 €"
+    assert tr.currency(123456, .TRY) == "1.234,56 ₺"
+}

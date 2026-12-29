@@ -50,7 +50,10 @@ case "$1" in
     leaves g routes Topic Tagging
     leaves g nested Post Tagging --ids=topic --label=name
     leaves g nested Topic Tagging --ids=post --label=title
-    leaves g channel JournalChannel Post Location Masthead Label Clipping Credit Topic Tagging
+    leaves g scaffold Visit visited_on:date cost:money:TRY post:references
+    leaves g routes Post Visit
+    leaves g nested Post Visit
+    leaves g channel JournalChannel Post Location Masthead Label Clipping Credit Topic Tagging Visit
     leaves g channel CommentsChannel Comment --record
     cp "$src/actions.in" app/channels/comments_channel.blood
     leaves g action CommentsChannel reply post_id body
@@ -94,7 +97,10 @@ case "$1" in
     leaves g routes Member Membership
     leaves g nested Project Membership --ids=member --label=name
     leaves g nested Member Membership --ids=project --label=name
-    leaves g channel BoardChannel Project Brief Note Idea Contact Member Membership
+    leaves g scaffold Expense spent_on:date amount:money:USD description:string project:references
+    leaves g routes Project Expense
+    leaves g nested Project Expense
+    leaves g channel BoardChannel Project Brief Note Idea Contact Member Membership Expense
     leaves g channel TasksChannel Task --record
     cp "$src/actions.in" app/channels/tasks_channel.blood
     leaves g action TasksChannel move_task task_id done

@@ -143,6 +143,12 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
         let join = (mode == "scaffold" || mode == "model") && args[args.len()-1] == "--join"
         let end = if singleton || join { args.len()-1 } else { args.len() }
         let fields = parse_fields(args[pos + 1..end])?
+        for field in fields {
+            if (field.widget == "date" || field.widget.starts_with("money:")) && (!localized || !std.sys.Fs.exists("app/formats.blood")?) {
+                std.sys.Stdio.eprintln("Generate a fresh application with date and currency support.")
+                return 1
+            }
+        }
         if join {
             if !callbacks || !std.sys.Fs.read_text("db/database.blood")?.contains("unique_pairs:") {
                 std.sys.Stdio.eprintln("Generate a fresh application with join model support.")

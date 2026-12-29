@@ -11,6 +11,7 @@ priv fn render(locale: app.Locale) -> http.Response needs { sql.Db } fails { sql
     let posts = app.resource_posts.scope().order("id", true)?.page(20)?.load()?
     let topics = app.resource_taggings.preload_topics_for_post(posts.view_of())?
     let locations = app.resource_locations.preload_one_post_id(posts.view_of())?
+    let visits = app.resource_visits.preload_post_id(posts.view_of())?
     let credits = app.resource_credits.preload_one_via_owner_post_id(posts.view_of())?
     let labels = app.resource_labels.preload_via_subject_post_id(posts.view_of())?
     let replies = app.resource_comments.preload_post_id(posts.view_of())?
@@ -39,6 +40,14 @@ priv fn render(locale: app.Locale) -> http.Response needs { sql.Db } fails { sql
             body.push("<small><a href='${app.new_polymorphic_path(app.resource_locations.collection(), parent)?}'>${locale.text("location.add")}</a></small>")
         }
         body.push("<p>${app.rich_text(post.body)}</p>")
+        let trips = visits.remove(post.id) ?? []
+        trips.sort_by { a, b => if a.visited_on == b.visited_on { b.id.cmp(a.id) } else { b.visited_on.cmp(a.visited_on) } }
+        for trip in trips {
+            let date = html.escape_text(locale.date(trip.visited_on, .Long))
+            let cost = html.escape_text(locale.currency(trip.cost, .TRY))
+            body.push("<p><a href='${app.polymorphic_path(trip, parent)?}'><time datetime='${html.escape_attr(trip.visited_on)}'>$date</time> · $cost</a></p>")
+        }
+        body.push("<p><a href='${app.route_post_visits(post.id).new_path()}'>${locale.text("visits.add")}</a></p>")
         for topic in topics.remove(post.id) ?? [] {
             body.push("<a href='${app.polymorphic_path(topic)?}'>${html.escape_text(topic.name)}</a> ")
         }

@@ -75,7 +75,15 @@ pub fn control(key: str, kind: str, pairs: [(str, str)], prefix: str = "", local
         select.push("</select></label>")
         return select
     }
+    if kind.starts_with("money:") {
+        let unit = html.escape_text(kind[6..kind.len()].clone())
+        return "<label>$label ($unit)<input required inputmode='decimal' name='$name' value='$value' aria-describedby='hint-$name'><small id='hint-$name'>${locale.text("hint.money")}</small></label>"
+    }
     let field = match kind {
+        "date" => {
+            let input_type = if raw.is_empty() || valid_date(raw) { "date" } else { "text" }
+            "<input required name='$name' type='$input_type' value='$value' min='0001-01-01' max='9999-12-31'>"
+        },
         "boolean" => {
             let selected = if raw == "true" { " selected" } else { "" }
             "<select name='$name'><option value='false'>${locale.text("no")}</option><option value='true'$selected>${locale.text("yes")}</option></select>"

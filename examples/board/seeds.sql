@@ -10,4 +10,5 @@ INSERT INTO contacts(person,owner_type,owner_id) SELECT 'Mira Tan','Project',id 
 INSERT INTO contacts(person,owner_type,owner_id) SELECT 'Cem Kaya','Idea',id FROM ideas WHERE title='Plan a pocket edition';
 INSERT INTO members(name) VALUES ('Ece Yilmaz'), ('Lina Park');
 INSERT INTO memberships(project_id,member_id) SELECT p.id,m.id FROM projects p CROSS JOIN members m WHERE p.name='Field guide' AND m.name='Ece Yilmaz';
+INSERT INTO expenses(spent_on,amount,description,project_id) SELECT '2024-03-01',123450,'Paper and printing',id FROM projects WHERE name='Field guide';
 COMMIT;

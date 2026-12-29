@@ -4,6 +4,11 @@ priv fn application_message(locale: Locale, key: str) -> Option<str> {
     let pair = match key {
         "journal.title" => ("Field journal", "Doğa günlüğü"),
         "journal.write" => ("Write an entry", "Yazı yaz"),
+        "models.visits" => ("Visits", "Ziyaretler"),
+        "models.visit" => ("visit", "ziyaret"),
+        "visits.add" => ("Log a visit", "Ziyaret ekle"),
+        "fields.visited_on" => ("Visit date", "Ziyaret tarihi"),
+        "fields.cost" => ("Cost", "Gider"),
         "topics.all" => ("All topics", "Tüm konular"),
         "topics.new" => ("New topic", "Yeni konu"),
         "journal.empty" => ("No entries yet.", "Henüz yazı yok."),

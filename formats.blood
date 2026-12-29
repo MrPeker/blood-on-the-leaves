@@ -1,0 +1,116 @@
+namespace leaves
+
+priv const FORMATS: str = r###"namespace app
+
+@derive(Copy, Eq)
+pub enum DateFormat { Default, Short, Long, Iso }
+
+priv fn digits_only(s: str) -> bool {
+    if s.is_empty() { return false }
+    for c in s.chars() { if c < '0' || c > '9' { return false } }
+    true
+}
+
+pub fn valid_date(iso: str) -> bool {
+    if iso.len() != 10 || iso.byte(4) != '-' || iso.byte(7) != '-' { return false }
+    let y = iso[0..4]
+    let m = iso[5..7]
+    let d = iso[8..10]
+    if !digits_only(y) || !digits_only(m) || !digits_only(d) { return false }
+    let year = std.num.parse_i64(y) ?? return false
+    let month = std.num.parse_i64(m) ?? return false
+    let day = std.num.parse_i64(d) ?? return false
+    if year < 1 || month < 1 || month > 12 || day < 1 { return false }
+    let last = match month {
+        4 | 6 | 9 | 11 => 30,
+        2 => if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) { 29 } else { 28 },
+        _ => 31,
+    }
+    day <= last
+}
+
+pub fn Locale.date(locale: Locale, iso: str, format: DateFormat = .Default) -> str {
+    if format == .Iso || !valid_date(iso) { return iso.clone() }
+    let pattern = match format {
+        .Default => "dates.default",
+        .Short => "dates.short",
+        .Long => "dates.long",
+        .Iso => return iso.clone(),
+    }
+    let month = iso[5..7]
+    let day = iso[8..10]
+    let number = if day.starts_with("0") { day[1..2].clone() } else { day.clone() }
+    locale.t(pattern, [
+        ("year", iso[0..4].clone()), ("month", month.clone()), ("day", day.clone()),
+        ("number", number), ("name", locale.t("months.$month")), ("abbr", locale.t("months.short.$month")),
+    ])
+}
+
+pub fn read_date(pairs: [(str, str)], key: str) -> str fails { http.Answered } {
+    let value = read_str(pairs, key)?
+    if !valid_date(value) { fail reject(422) }
+    value
+}
+
+@derive(Copy, Eq)
+pub enum Currency { USD, EUR, GBP, TRY }
+
+pub fn Currency.symbol(unit: Currency) -> str {
+    match unit { .USD => "$$", .EUR => "€", .GBP => "£", .TRY => "₺" }
+}
+
+// Forms use ungrouped major units. JSON, models and the database use minor units.
+pub fn parse_money(text: str) -> Option<i64> {
+    let value = text.trim()
+    if value.is_empty() || value.len() > 24 { return .None }
+    let sign = if value.starts_with("-") { "-" } else { "" }
+    let parts = value[sign.len()..value.len()].clone().replace(",", ".").split(".")
+    if parts.len() > 2 || !digits_only(parts[0]) { return .None }
+    let fraction = "00"
+    if parts.len() == 2 {
+        if parts[1].len() > 2 || !digits_only(parts[1]) { return .None }
+        fraction = if parts[1].len() == 1 { "${parts[1]}0" } else { parts[1].clone() }
+    }
+    let amount = std.num.parse_i64("$sign${parts[0]}$fraction") ?? return .None
+    .Some(amount)
+}
+
+pub fn read_money(pairs: [(str, str)], key: str) -> i64 fails { http.Answered } {
+    parse_money(read_str(pairs, key)?) ?? fail reject(422)
+}
+
+pub fn format_error(pairs: [(str, str)], fields: Vec<(str, str)>) -> str {
+    for field in fields {
+        if field.1 == "date" || field.1.starts_with("money:") {
+            let value = http.Form.get_cloned(pairs, field.0) ?? ""
+            if value.trim().is_empty() { return "errors.required" }
+            if field.1 == "date" {
+                if !valid_date(value) { return "errors.date" }
+            } else if parse_money(value).is_none() { return "errors.money" }
+        }
+    }
+    "errors.types"
+}
+
+// Split before taking the absolute value so the minimum signed integer fits.
+priv fn money_parts(minor: i64) -> (str, i64, str) {
+    let whole = minor / 100
+    let rest = minor % 100
+    let sign = if minor < 0 { "-" } else { "" }
+    let cents = if rest < 0 { -rest } else { rest }
+    let fraction = if cents < 10 { "0$cents" } else { "$cents" }
+    (sign, if whole < 0 { -whole } else { whole }, fraction)
+}
+
+pub fn money_input(minor: i64) -> str {
+    let (sign, whole, fraction) = money_parts(minor)
+    "$sign$whole.$fraction"
+}
+
+pub fn Locale.currency(locale: Locale, minor: i64, unit: Currency) -> str {
+    let (sign, whole, fraction) = money_parts(minor)
+    locale.t("currency.format", [
+        ("sign", sign), ("unit", unit.symbol()), ("whole", locale.number(whole)), ("fraction", fraction),
+    ])
+}
+"###

@@ -44,6 +44,20 @@ test "model names, references and editable views" {
     assert (try parse_fields([])).is_err()
 }
 
+test "date and money declarations generate typed readers and preserve the currency" {
+    let fields = parse_fields(["spent_on:date", "amount:money:USD", "fare:money:TRY:unique"])?
+    let code = render("expenses", fields, Features { routing: true, localized: true })
+    assert code.schema.contains("[amount] INTEGER NOT NULL CHECK (typeof([amount]) = 'integer')")
+    assert code.pg_schema.contains("\"fare\" BIGINT NOT NULL UNIQUE")
+    assert code.pg_schema.contains("CAST(\"spent_on\" AS DATE)")
+    assert code.model.contains("app.valid_date")
+    assert code.controller.contains("app.read_money")
+    assert code.view.contains("locale.currency(row.r#fare, .TRY)")
+    for spec in ["price:money", "date:date:USD", "value:money:usd", "value:money:JPY", "value:money:USD:TRY", "value:money:USD:optional"] {
+        assert (try parse_fields([spec.clone()])).is_err()
+    }
+}
+
 test "optional references keep the foreign key and use an explicit deletion policy" {
     let fields = parse_fields(["project:references:optional:nullify", "task:references:unique:optional"])?
     let code = render("ideas", fields)

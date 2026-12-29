@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.30.0/leaves-0.30.0.zip">Leaves 0.30.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.30.0.zip
-cd leaves-0.30.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.31.0/leaves-0.31.0.zip">Leaves 0.31.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.31.0.zip
+cd leaves-0.31.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -60,6 +60,8 @@ leaves server</pre>
       <tr><td>string, text</td><td>Nonblank text. The form uses an input or a multiline text area.</td></tr>
       <tr><td>rich_text</td><td>Text with **bold**, inline code between backticks and line breaks. The detail page escapes HTML. JSON stores the original text.</td></tr>
       <tr><td>integer</td><td>Signed 64-bit integer</td></tr><tr><td>float</td><td>Double precision number</td></tr>
+      <tr><td>date</td><td>Calendar date in YYYY-MM-DD format</td></tr>
+      <tr><td>money:USD</td><td>Exact <a href="#formats">currency amount</a> in integer cents. EUR, TRY and GBP are also available.</td></tr>
       <tr><td>boolean</td><td>JSON true or false</td></tr><tr><td>references</td><td>Foreign key to an existing model. Required by default.</td></tr>
       <tr><td>polymorphic</td><td>Reference to one of two or more models. Use <a href="#sources">:optional</a> to allow no source. Use <a href="#one-owner">:unique</a> for one record per owner.</td></tr></table>
       <p>Use lowercase ASCII names starting with a letter. Digits and underscores can follow. The generator converts simple model names such as <code>BlogPost</code> to <code>blog_posts</code>. Use the exact path form for irregular names.</p>
@@ -134,7 +136,7 @@ for post in posts {
       <h1>Optional references</h1>
       <p>An idea can exist before it belongs to a project. An optional reference stores a database NULL until you assign a project. A foreign key checks every assigned ID.</p>
       <h2>Create an unassigned idea</h2>
-      <p>Use Leaves 0.30 in a new directory. Generate the parent first. This example keeps the idea when a project is deleted.</p>
+      <p>Use Leaves 0.31 in a new directory. Generate the parent first. This example keeps the idea when a project is deleted.</p>
       <pre>leaves new planning
 cd planning
 leaves g scaffold Project name:string
@@ -315,7 +317,7 @@ assert first.len() == topics.len()</pre>
       <h1>Nested writes</h1>
       <p>Save a post and its comments in one transaction. If any change fails, the database rolls back the entire request.</p>
       <h2>Enable a collection</h2>
-      <p>Start in a new directory with Leaves 0.30. Generate the parent first. The child needs a reference to the parent.</p>
+      <p>Start in a new directory with Leaves 0.31. Generate the parent first. The child needs a reference to the parent.</p>
       <pre>leaves new notebook
 cd notebook
 leaves g scaffold Post title:string body:text
@@ -723,7 +725,40 @@ leaves server</pre>
       <h2>Live updates and sign-in</h2>
       <p>The browser uses the page language for form feedback and session controls. For a live notice, send <code>notice</code> and an optional <code>notice_tr</code> in the same event. Each subscriber sees the matching text. The browser displays the default notice when a translation is missing.</p>
       <p>The HTTPS gateway selects English or Turkish for sign-in before the application receives the request. Its messages are separate from the application dictionary. Set your browser language before signing in. Reload open pages after a language change.</p>
-      <p>The default setup covers these two languages and integer counts. Currency, dates, time zones and translations of saved content need application code.</p>
+      <p>See <a href="#formats">Dates and currency</a> for calendar dates and amounts. Time zones and translations of saved content need application code.</p>
+    </article>
+    <article id="formats">
+      <h1>Dates and currency</h1>
+      <p>A visit has a calendar date and a cost. An expense has a date and an amount. Change your browser language to change the display. The saved date, amount and currency stay the same.</p>
+      <h2>Save an expense</h2>
+      <p>Start in a new directory with Leaves 0.31. Generate an expense form with a US dollar amount.</p>
+      <pre>leaves new ledger
+cd ledger
+leaves g scaffold Expense spent_on:date amount:money:USD description:string
+leaves db:migrate
+leaves server</pre>
+      <p>Open <a href="http://127.0.0.1:3000/expenses/new">the form</a>. Choose 29 February 2024. Enter <code>1234.50</code> and a description. Save the record. The English detail page shows <strong>02/29/2024</strong> and <strong>$1,234.50</strong>. Turkish shows <strong>29.02.2024</strong> and <strong>1.234,50 $</strong>.</p>
+      <h2>Send the same values as JSON</h2>
+      <pre>curl -i -H 'Content-Type: application/json' -d '{"spent_on":"2024-02-29","amount":123450,"description":"Printing"}' http://127.0.0.1:3000/expenses</pre>
+      <p>Use the record URL in the <code>Location</code> response header. Request it with <code>Accept: text/html</code> and <code>Accept-Language: tr</code> to check the Turkish version. Omit the HTML header to read JSON.</p>
+      <table><tr><th>Field</th><th>Form</th><th>JSON</th></tr>
+      <tr><td>date</td><td>Calendar date</td><td><code>"2024-02-29"</code></td></tr>
+      <tr><td>money:USD</td><td>1234.50</td><td>123450</td></tr>
+      <tr><td>money:TRY</td><td>1234,50</td><td>123450</td></tr>
+      <tr><td>Refund</td><td>-0.01</td><td>-1</td></tr></table>
+      <p>Use <code>YYYY-MM-DD</code> for dates from year 0001 through 9999. Each date represents one calendar day. No time zone conversion applies. Invalid dates such as <code>2023-02-29</code> return HTTP 422.</p>
+      <p>Forms accept a period or comma and up to two fractional digits. Omit thousands separators and currency symbols. Values such as <code>1,234</code> and <code>0.005</code> return HTTP 422. The server preserves the submitted amount for correction.</p>
+      <p>JSON, models and the database use signed 64-bit integers in minor units. For example, 125 cents represents $1.25. Use a JSON client that preserves large integers. JavaScript numbers can lose precision above 9,007,199,254,740,991.</p>
+      <h2>Choose a currency</h2>
+      <p>Set one currency per field with <code>money:USD</code>, <code>money:EUR</code>, <code>money:GBP</code> or <code>money:TRY</code>. All four use two fractional digits. The currency is part of the application code. Changing it reinterprets existing values. Leaves does not convert exchange rates.</p>
+      <h2>Format a custom view</h2>
+      <p>In a view with an expense record and a locale, use the helpers below. Both return plain text. Escape the result before you insert it into HTML.</p>
+      <pre>let day = html.escape_text(locale.date(row.spent_on, .Long))
+let amount = html.escape_text(locale.currency(row.amount, .USD))</pre>
+      <p>Choose <code>.Default</code>, <code>.Long</code>, <code>.Short</code> or <code>.Iso</code>. Override <code>dates.long</code>, <code>months.02</code> or <code>currency.format</code> in the <a href="#localization">translation file</a>. The browser controls the appearance of the date picker.</p>
+      <h2>Save a parent and its records</h2>
+      <p>In <a href="#examples">Journal</a>, edit a post and select <strong>Add visit</strong>. In Board, edit a project and select <strong>Add expense</strong>. The <a href="#nested">nested form</a> saves the group in one transaction. If any date or amount fails validation, the entire request rolls back.</p>
+      <p>From JSON, send <code>visits_attributes</code> on a post or <code>expenses_attributes</code> on a project. Use integer minor units in each child. To change an existing item, open its dated link and select <strong>Edit</strong>.</p>
     </article>
     <article id="assets">
       <h1>Assets</h1>
@@ -911,6 +946,7 @@ X-Leaves-Envelope-To: tasks+1@inbox.example.invalid</pre>
     </article>
     <article id="examples">
       <h1>Example projects</h1>
+      <p>Use <strong>Log a visit</strong> on a post or <strong>Add expense</strong> on a project. See <a href="#formats">Dates and currency</a> for form and JSON examples.</p>
       <p>Install the CLI from <a href="#start">Getting started</a>. Each example has its own database. Load the seed data once.</p>
       <p>Set Turkish as the first browser language. Look for <strong>Yazı yaz</strong> on the journal page and <strong>Proje panosu</strong> on the board. See <a href="#localization">Languages and translations</a>.</p>
       <p>Follow a label or note back to its parent. The examples use <a href="#route-helpers">polymorphic routes</a> to select the link from the associated record.</p>
@@ -1261,6 +1297,9 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.31.0</h2>
+      <p>Use <a href="#formats">dates and currency</a> in forms, JSON, lists and detail pages. Journal records visits in Turkish lira. Board records expenses in US dollars.</p>
+      <p>Back up your database. Generate a new application and port your custom changes. Include the formatting helpers, translations, nested forms and views. Preserve earlier migrations. Rebuild the server. Run <code>leaves db:migrate</code> and <code>leaves db:verify</code>. Each example adds one empty table. Skip seeds on existing databases. Rolling back drops the new table and its rows.</p>
       <h2>0.30.0</h2>
       <p>Serve <a href="#localization">English and Turkish pages</a> from one application. Journal and Board translate controls, validation messages and live notices. The gateway uses the browser language for sign-in.</p>
       <p>Back up your application. Generate a fresh project and port your changes. Update the language files, page signatures, views, router and browser assets together. Rebuild the application and gateway. Keep your database and migrations. This release adds no migrations to 0.29.</p>

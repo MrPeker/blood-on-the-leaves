@@ -261,10 +261,19 @@ priv fn parse_fields(specs: [str]) -> Vec<Field> fails { std.Malformed } {
         }
         if parts.len() < 2 { fail std.Malformed { at: 0 } }
         let widget = parts[1]
+        let money = widget == "money"
+        if money {
+            if parts.len() < 3 { fail std.Malformed { at: 0 } }
+            match parts[2] {
+                "USD" | "EUR" | "GBP" | "TRY" => {},
+                _ => fail std.Malformed { at: 0 },
+            }
+        }
+        let flags_at: u64 = if money { 3 } else { 2 }
         let unique = false
         let optional = false
         let nullify = false
-        for flag in parts[2..parts.len()] {
+        for flag in parts[flags_at..parts.len()] {
             if flag == "unique" && !unique { unique = true }
             else if flag == "optional" && !optional && widget == "references" { optional = true }
             else if flag == "nullify" && !nullify && widget == "references" { nullify = true }
@@ -279,14 +288,15 @@ priv fn parse_fields(specs: [str]) -> Vec<Field> fails { std.Malformed } {
             associations.push(key.clone())
         }
         let (kind, storage, bind) = match widget {
-            "string" | "text" | "rich_text" => ("str", "TEXT", "text"),
-            "integer" | "references" => ("i64", "INTEGER", "int"),
+            "string" | "text" | "rich_text" | "date" => ("str", "TEXT", "text"),
+            "integer" | "references" | "money" => ("i64", "INTEGER", "int"),
             "boolean" => ("bool", "INTEGER", "bool"),
             "float" => ("f64", "REAL", "real"),
             _ => fail std.Malformed { at: 0 },
         }
         keys.push(key.clone())
-        fields.push(Field { key, kind, storage, bind, widget: widget.clone(), parent, unique, optional, nullify })
+        let control = if money { "money:${parts[2]}" } else { widget.clone() }
+        fields.push(Field { key, kind, storage, bind, widget: control, parent, unique, optional, nullify })
     }
     if fields.len() > 100 { fail std.Malformed { at: 0 } }
     fields
@@ -353,6 +363,7 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
     let form = ""
     let controls = ""
     let widgets: Vec<str> = []
+    let formatted = false
     let pairs = ""
     let keys: Vec<str> = []
     let columns: Vec<str> = []
@@ -483,7 +494,13 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
             }
             associations.push("pub fn for_$key(id: i64) -> Vec<Record> needs { sql.Db } fails { sql.Error } {\n    where(\"$key\", sql.int(id))?\n}\n")
         }
-        if kind == "str" && !field.optional {
+        let date = field.widget == "date"
+        let money = field.widget.starts_with("money:")
+        if date || money { formatted = true }
+        if date {
+            validate.push("    if !app.valid_date(input.$member) { return false }\n")
+            check_patch.push("    if input.$member is .Set(value) && !app.valid_date(value) { return false }\n")
+        } else if kind == "str" && !field.optional {
             validate.push("    if input.$member.trim().is_empty() { return false }\n")
             check_patch.push("    if input.$member is .Set(value) && value.trim().is_empty() { return false }\n")
         }
@@ -497,7 +514,13 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
             _ => "TEXT",
         }
         if !field.optional || field.via.is_empty() {
-            pg_schema.push(definition.replace("] ${field.storage} ", "] $pg_type ").replace("[", "\"").replace("]", "\""))
+            let pg_definition = definition.replace("] ${field.storage} ", "] $pg_type ").replace("[", "\"").replace("]", "\"")
+            if date {
+                definition.push(" CHECK (length([$key]) = 10 AND [$key] >= '0001-01-01' AND date([$key], '+0 days') IS [$key])")
+                pg_definition.push(" CHECK (length(\"$key\") = 10 AND to_char(CAST(\"$key\" AS DATE), 'YYYY-MM-DD') = \"$key\")")
+            }
+            if money { definition.push(" CHECK (typeof([$key]) = 'integer')") }
+            pg_schema.push(pg_definition)
             schema.push(definition)
         }
         columns.push("\\\"$key\\\"")
@@ -507,13 +530,18 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
         assignments.push("\\\"$key\\\" = ?")
         params.push("?")
         let choice = field.optional && kind == "str"
-        let reader = if choice { "optional_choice" } else if field.optional { "optional_reference" } else { kind.clone() }
+        let reader = if date { "date" } else if money { "money" } else if choice { "optional_choice" } else if field.optional { "optional_reference" } else { kind.clone() }
         let widget = if choice { "optional_${field.widget}" } else if field.optional { "optional_reference" } else { field.widget.clone() }
         let propagate = if choice { "" } else { "?" }
         form.push("        $member: app.read_$reader(pairs, \"$key\")$propagate,\n")
         widgets.push("(\"$key\", \"$widget\")")
         controls.push("    body.push(app.control(\"$key\", \"$widget\", pairs))\n")
-        let display = if field.optional { "if row.$member is .Some(value) { std.text.show(value) } else { \"\" }" } else { "std.text.show(row.$member)" }
+        let display = if date {
+            "match language { .Some(locale) => locale.date(row.$member), .None => row.$member.clone() }"
+        } else if money {
+            let currency = field.widget[6..field.widget.len()]
+            "match language { .Some(locale) => locale.currency(row.$member, .$currency), .None => app.money_input(row.$member) }"
+        } else if field.optional { "if row.$member is .Some(value) { std.text.show(value) } else { \"\" }" } else { "std.text.show(row.$member)" }
         pairs.push("        (\"$key\", $display),\n")
     }
     if features.join {
@@ -570,7 +598,7 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
         model: "${model.trim()}\n",
         controller: if routing {
             transaction_code(SCOPED_CONTROLLER, callbacks)
-                .replace("@type_error", if features.localized { "errors.types" } else { "Check the field types." })
+                .replace("@type_error", if formatted { "app.format_error(pairs, form_fields())" } else if features.localized { "\"errors.types\"" } else { "\"Check the field types.\"" })
                 .replace("@missing_error", if features.localized { "errors.required" } else { "Complete all fields." })
                 .replace("@nested_error", if features.localized { "errors.related" } else { "Check the related records." })
                 .replace("@constraint_error", if features.localized { "errors.unique" } else { "Check the unique values and related records." })
@@ -599,6 +627,8 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
         },
         view: if routing {
             scoped_view.replace("@selector_db", if features.selectors { " needs { sql.Db }" } else { "" })
+                .replace("@format_param", if formatted { ", language: Option<app.Locale> = .None" } else { "" })
+                .replace("@format_arg", if formatted { ", .Some(locale)" } else { "" })
                 .replace("@selectors", if features.selectors { SELECTION_VIEW } else { "" })
                 .replace("@language", if features.localized { ", locale" } else { "" })
                 .replace("@name", name)

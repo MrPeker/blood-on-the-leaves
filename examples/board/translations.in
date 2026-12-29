@@ -3,6 +3,11 @@ namespace app
 priv fn application_message(locale: Locale, key: str) -> Option<str> {
     let pair = match key {
         "board.title" => ("Project board", "Proje panosu"),
+        "models.expenses" => ("Expenses", "Giderler"),
+        "models.expense" => ("expense", "gider"),
+        "expenses.add" => ("Add expense", "Gider ekle"),
+        "fields.spent_on" => ("Expense date", "Gider tarihi"),
+        "fields.amount" => ("Amount", "Tutar"),
         "board.new" => ("New project", "Yeni proje"),
         "members.all" => ("All members", "Tüm üyeler"),
         "members.new" => ("New member", "Yeni üye"),

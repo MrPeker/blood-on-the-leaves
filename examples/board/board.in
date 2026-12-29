@@ -16,6 +16,7 @@ priv fn render(locale: app.Locale) -> http.Response needs { sql.Db } fails { sql
     let projects = app.resource_projects.scope().order("name")?.load()?
     let members = app.resource_memberships.preload_members_for_project(projects.view_of())?
     let briefs = app.resource_briefs.preload_one_project_id(projects.view_of())?
+    let expenses = app.resource_expenses.preload_project_id(projects.view_of())?
     let contacts = app.resource_contacts.preload_one_via_owner_project_id(projects.view_of())?
     let notes = app.resource_notes.preload_via_subject_project_id(projects.view_of())?
     let by_project = app.resource_tasks.preload_project_id(projects.view_of())?
@@ -50,6 +51,14 @@ priv fn render(locale: app.Locale) -> http.Response needs { sql.Db } fails { sql
             body.push("<a href='${app.polymorphic_path(member)?}'>${html.escape_text(member.name)}</a> · ")
         }
         body.push("<a href='${app.edit_polymorphic_path(project)?}'>${locale.text("members.edit")}</a></p>")
+        let entries = expenses.remove(project.id) ?? []
+        entries.sort_by { a, b => if a.spent_on == b.spent_on { b.id.cmp(a.id) } else { b.spent_on.cmp(a.spent_on) } }
+        for entry in entries {
+            let date = html.escape_text(locale.date(entry.spent_on, .Long))
+            let amount = html.escape_text(locale.currency(entry.amount, .USD))
+            body.push("<p><a href='${app.polymorphic_path(entry, parent)?}'>${html.escape_text(entry.description)} · <time datetime='${html.escape_attr(entry.spent_on)}'>$date</time> · $amount</a></p>")
+        }
+        body.push("<p><a href='${app.route_project_expenses(project.id).new_path()}'>${locale.text("expenses.add")}</a></p>")
         if contacts.remove(project.id) is .Some(contact) {
             body.push("<p><a href='${app.polymorphic_path(contact, parent)?}'>${locale.text("contact.title")} · ${html.escape_text(contact.person)}</a></p>")
         } else {

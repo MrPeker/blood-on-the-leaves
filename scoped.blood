@@ -132,7 +132,7 @@ priv fn remove(id: i64, links: app.Links) needs { sql.Db } fails { sql.Error } {
             _ => return http.Response.status_json(405),
         }
     }
-    let input = read_form(pairs) ?? return editor(id, pairs, "@type_error", links)
+    let input = read_form(pairs) ?? return editor(id, pairs, @type_error, links)
     if !valid(input) { return editor(id, pairs, "@missing_error", links) }
     let saved = try {
         persist(id, .Full { input }, app.form_collections("@name", pairs)?, links)?
@@ -192,7 +192,7 @@ pub fn form_fields() -> Vec<(str, str)> { [@widgets] }
 
 priv fn rich_fields() -> Vec<str> { [@rich] }
 
-pub fn attributes(row: Record) -> Vec<(str, str)> {
+pub fn attributes(row: Record@format_param) -> Vec<(str, str)> {
     [
 @pairs    ]
 }
@@ -207,7 +207,7 @@ priv fn listing(rows: Vec<Record>, term: str, links: app.Links) -> http.Response
     body.push("</header><form method='get' action='${links.base}'><label>${locale.text("search")}<input type='search' name='q' value='${html.escape_attr(term)}'></label><button>${locale.text("search")}</button></form>")
     if rows.is_empty() { body.push("<p>${locale.text("records.empty")}</p>") }
     for row in rows {
-        let first = attributes(row)[0].1.clone()
+        let first = attributes(row@format_arg)[0].1.clone()
         let label = if links.allows(.Show) { "<a href='${links.member(row.id)}'>#${row.id}</a>" } else { "#${row.id}" }
         body.push("<article>$label<span>${html.escape_text(first)}</span></article>")
     }
@@ -223,7 +223,7 @@ priv fn detail(row: Record, links: app.Links@live_param) -> http.Response {
         body.push("<a class='button' href='${links.edit_path(row.id)}'>${locale.text("edit")}</a>")
     }
     body.push("</header><dl>")
-    for pair in attributes(row) {
+    for pair in attributes(row@format_arg) {
         let value = if rich_fields().contains(pair.0) { app.rich_text(pair.1) } else { html.escape_text(pair.1) }
         body.push("<dt>${html.escape_text(locale.label(pair.0))}</dt><dd>$value</dd>")
     }

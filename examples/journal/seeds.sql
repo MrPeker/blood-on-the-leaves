@@ -11,4 +11,5 @@ INSERT INTO credits(byline,owner_type,owner_id) SELECT 'Mira Tan','Post',id FROM
 INSERT INTO credits(byline,owner_type,owner_id) SELECT 'Cem Kaya','Clipping',id FROM clippings WHERE body='Look for tracks near the footbridge.';
 INSERT INTO topics(name) VALUES ('Waterways'), ('Wildlife');
 INSERT INTO taggings(post_id,topic_id) SELECT p.id,t.id FROM posts p CROSS JOIN topics t WHERE p.title IN ('The first frost','After the rain') AND t.name='Waterways';
+INSERT INTO visits(visited_on,cost,post_id) SELECT '2024-02-29',123450,id FROM posts WHERE title='The first frost';
 COMMIT;
