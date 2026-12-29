@@ -59,19 +59,25 @@ priv fn link_form(req: http.Request) -> Vec<Input> fails { http.Answered } {
     move rows
 }
 
-priv fn link_json(req: http.Request) -> Vec<Input> fails { http.Answered } {
+priv fn link_json(req: http.Request, identified: bool, mut ids: Vec<i64>) -> Vec<Input> fails { http.Answered } {
     if app.media(req) != "application/json" { fail app.reject(415) }
     let .List { items } = req.json<std.json.Value>()? else { fail app.reject(422) }
     if items.len() > 100 { fail app.reject(422) }
     let rows: Vec<Input> = []
     for i in 0..items.len() {
         let item = items.get(i)
-        let .Object { keys, .. } = item.clone() else { fail app.reject(422) }
-        if keys.len() != 3 { fail app.reject(422) }
+        let .Object { keys, values } = item.clone() else { fail app.reject(422) }
+        let expected = if identified { 4u64 } else { 3u64 }
+        if keys.len() != expected { fail app.reject(422) }
         let keys_seen: Vec<str> = []
         for j in 0..keys.len() {
             let key = keys.get(j)
-            if keys_seen.contains(key) || (key != "@owner_id" && key != "@target_id" && key != "@field") { fail app.reject(422) }
+            if keys_seen.contains(key) { fail app.reject(422) }
+            if identified && key == "id" {
+                let id = values.get(j).as_i64() ?? fail app.reject(422)
+                if id <= 0 || id > 9007199254740991 || ids.contains(id) { fail app.reject(422) }
+                ids.push(id)
+            } else if key != "@owner_id" && key != "@target_id" && key != "@field" { fail app.reject(422) }
             keys_seen.push(key.clone())
         }
         rows.push(std.json.decode<Input>(std.json.encode(item)) ?? fail app.reject(422))
@@ -81,21 +87,55 @@ priv fn link_json(req: http.Request) -> Vec<Input> fails { http.Answered } {
 
 priv fn save_links(req: http.Request, form: bool) -> Vec<Record> needs { sql.Db } fails { sql.Error, http.Answered } {
     let query = app.query(req)?
-    if query.len() > 1 || (query.len() == 1 && query[0].0 != "on_duplicate") { fail app.reject(400) }
+    let options: Vec<str> = []
+    for pair in query {
+        if options.contains(pair.0) || pair.1.is_empty() { fail app.reject(400) }
+        if pair.0 != "on_duplicate" && (form || pair.0 != "unique_by") { fail app.reject(400) }
+        options.push(pair.0.clone())
+    }
+    let key = http.Form.get_cloned(query, "unique_by") ?? ""
     let mode = http.Form.get_cloned(query, "on_duplicate") ?? "skip"
     if mode != "skip" && mode != "raise" && mode != "update" { fail app.reject(400) }
-    let rows = if form { link_form(req)? } else { link_json(req)? }
+    let ids: Vec<i64> = []
+    let rows = if form { link_form(req)? } else { link_json(req, key == "id", mut ids)? }
     if rows.is_empty() { fail app.reject(422) }
     let seen: Vec<str> = []
     for row in rows {
         let pair = (row.@owner_id, row.@target_id)
         let length = 0u64
         for _ in row.@field.chars() { length += 1 }
-        let key = "${pair.0}:${pair.1}"
-        if pair.0 <= 0 || pair.1 <= 0 || seen.contains(key) || !valid(row) || length > 120 { fail app.reject(422) }
-        seen.push(move key)
+        let link = "${pair.0}:${pair.1}"
+        if pair.0 <= 0 || pair.1 <= 0 || seen.contains(link) || !valid(row) || length > 120 { fail app.reject(422) }
+        seen.push(move link)
+    }
+    if key == "id" {
+        let identified: Vec<IdentifiedInput> = []
+        for i in 0..rows.len() { identified.push(IdentifiedInput { id: ids[i], input: rows[i].clone() }) }
+        if mode != "update" { return insert_all_by_id(identified.view_of(), mode == "raise")? }
+        return app.transaction(|mut tx: app.Transaction| -> Vec<Record> {
+            let saved = upsert_all_by_id_in(mut tx, identified.view_of(), ["@field"])?
+            // A supplied ID must never move a link or edit a different pair.
+            for row in saved {
+                let matches = for item in identified {
+                    if item.id == row.id {
+                        break item.input.@owner_id == row.@owner_id && item.input.@target_id == row.@target_id
+                    }
+                } else { false }
+                if !matches { fail sql.Error.Constraint }
+            }
+            saved
+        })?
     }
     let keys: Vec<str> = ["@owner_id", "@target_id"]
+    if !key.is_empty() {
+        if mode == "raise" { fail app.reject(400) }
+        let columns = app.unique_index_columns("@links", key) catch {
+            sql.Error.Usage => fail app.reject(400),
+            _ => ?,
+        }
+        if columns.len() != 2 || !columns.contains("@owner_id") || !columns.contains("@target_id") { fail app.reject(400) }
+        keys = columns.clone()
+    }
     match mode {
         "update" => upsert_all(rows.view_of(), keys, ["@field"])?,
         "raise" => insert_all_strict(rows.view_of())?,

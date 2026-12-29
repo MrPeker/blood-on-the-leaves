@@ -276,3 +276,67 @@ test "rich file claims roll back with a failed bulk write and expire independent
         assert sql.scalar<i64>("SELECT COUNT(*) FROM leaves_rich_posts", [])? == 0
     }
 }
+
+test "named indexes resolve to writable keys on the current table" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
+        let _ = migrate()?
+        let _ = sql.exec("CREATE UNIQUE INDEX post_titles ON posts(title)", [])?
+        let _ = sql.exec("CREATE UNIQUE INDEX topic_names ON topics(name)", [])?
+        let _ = sql.exec("CREATE INDEX post_bodies ON posts(body)", [])?
+        let _ = sql.exec("CREATE UNIQUE INDEX subset ON posts(body) WHERE id > 20", [])?
+        let post = resource_posts.Input { title: "Coast", body: "First" }
+        let saved = resource_posts.insert_all([post.clone()], ["post_titles"])?
+        assert saved.len() == 1
+        assert resource_posts.insert_all([post.clone()], ["post_titles"])?.is_empty()
+        let updates = resource_posts.upsert_all([.{ title: "Coast", body: "Last" }], ["post_titles"])?
+        assert updates[0].id == saved[0].id && updates[0].body == "Last"
+        for key in ["unknown", "topic_names", "post_bodies", "subset", "id", "post_titles'"] {
+            assert (try resource_posts.insert_all([post.clone()], [key.clone()])).is_err()
+        }
+        assert (try resource_posts.upsert_all([post], ["post_titles"], ["title"])).is_err()
+        assert resource_posts.find(saved[0].id)?.body == "Last"
+        let _ = sql.exec("DROP INDEX post_titles", [])?
+        assert (try resource_posts.insert_all([], ["post_titles"])).is_err()
+    }
+}
+
+test "explicit IDs skip or reject conflicts, increment lock versions and cancel transactions" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
+        let _ = migrate()?
+        let row = resource_projects.IdentifiedInput { id: 150, input: .{ name: "Road" } }
+        let edit = resource_projects.IdentifiedInput { id: 150, input: .{ name: "Park" } }
+        let first = resource_projects.insert_all_by_id([row.clone()])?
+        assert first[0].id == 150 && first[0].lock_version == 0
+        assert resource_projects.insert_all_by_id([edit.clone()])?.is_empty()
+        assert (try resource_projects.insert_all_by_id([edit.clone()], true)).is_err()
+        assert (try resource_projects.upsert_all_by_id([row.clone()], ["id"])).is_err()
+        assert (try resource_projects.upsert_all_by_id([row.clone()], ["lock_version"])).is_err()
+        assert (try resource_projects.upsert_all_by_id([row.clone(), edit.clone()])).is_err()
+        for id in [-1i64, 0i64, 9223372036854775807i64] {
+            assert (try resource_projects.insert_all_by_id([.{ id, input: .{ name: "Invalid" } }])).is_err()
+        }
+        let changed = resource_projects.upsert_all_by_id([edit.clone()], ["name"])?
+        assert changed[0].id == 150 && changed[0].lock_version == 1 && changed[0].name == "Park"
+        let next = resource_projects.create(.{ name: "Hill" })?
+        assert next.id > 150
+        let result = try transaction(|mut tx: Transaction| -> () {
+            let _ = resource_projects.upsert_all_by_id_in(mut tx, [row])?
+            let _ = (try resource_projects.insert_all_by_id_in(mut tx, [edit], true)).ok()
+        })
+        assert result.is_err() && resource_projects.find(150)?.name == "Park"
+    }
+}
+
+test "a duplicate primary ID across batches rolls back the entire import" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
+        let _ = migrate()?
+        let rows: Vec<resource_topics.IdentifiedInput> = []
+        for i in 1u64..252u64 { rows.push(.{ id: i.to_i64(), input: .{ name: "Topic $i" } }) }
+        rows.push(.{ id: 1, input: .{ name: "Again" } })
+        assert (try resource_topics.upsert_all_by_id(rows.view_of())).is_err()
+        assert resource_topics.count()? == 0
+        let _ = rows.pop() ?? fail sql.Error.Internal
+        assert resource_topics.upsert_all_by_id(rows.view_of())?.len() == 251
+        assert resource_topics.find(251)?.name == "Topic 251"
+    }
+}

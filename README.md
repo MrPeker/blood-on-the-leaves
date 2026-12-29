@@ -2,7 +2,7 @@
 
 Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite by default. You can generate a PostgreSQL application for development and testing.
 
-[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.62.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.62.0/leaves-0.62.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
+[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.63.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.63.0/leaves-0.63.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
 
 ## Run a blog
 
@@ -116,6 +116,20 @@ let saved = app.resource_memberships.upsert_all(
 ```
 
 Use `insert_all` to skip duplicates. Use `insert_all_strict` to reject the entire group on a duplicate. Each method returns the records it writes. Each call uses one transaction across all batches. Validate external data first. Direct writes skip model validations and callbacks.
+
+To import known primary IDs, use `IdentifiedInput`. Keep the ID outside the normal form input.
+
+```blood
+let members: Vec<app.resource_members.IdentifiedInput> = [
+    .{ id: 101, input: .{ name: "Rana" } },
+    .{ id: 102, input: .{ name: "Deniz" } },
+]
+let saved = app.resource_members.upsert_all_by_id(members.view_of())?
+```
+
+Use `insert_all_by_id` to skip existing IDs. Pass `true` as the second argument to reject conflicts. Use `upsert_all_by_id` to update matching IDs. The optional second argument limits the fields to update. PostgreSQL serializes writes to that table during the import. The generated ID sequence can have gaps after rollback.
+
+You can also pass one unique index name to `insert_all` or `upsert_all` in the `unique_by` list. Leaves checks the index on the current database. Use a unique index on ordinary input columns that covers all rows. See the [examples and restrictions](https://leaves.mrpeker.com/docs#bulk).
 
 ## Update or delete a group of records
 
@@ -803,7 +817,9 @@ Leaves and the two examples use the [MIT + No Capture License, version 1.1](LICE
 
 ## Upgrading
 
-Install 0.62 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
+Install 0.63 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
+
+Version 0.63 keeps the 0.62 schema. Update `app/inserts.blood` and the generated bulk write methods in each model together. Rebuild and verify the database. Check sequence permissions before importing explicit IDs on PostgreSQL.
 
 Version 0.62 adds file storage for rich text. Back up the database. Stop old writers. Merge the new application files and migration metadata. Keep existing migration SQL unchanged. Run `leaves assets:precompile`, rebuild the app and run `leaves db:migrate`. Verify the database before restart. Follow the [upgrade steps](https://leaves.mrpeker.com/docs#rich-text).
 
@@ -881,7 +897,7 @@ The design draws on the [Rails guides](https://guides.rubyonrails.org/). Leaves 
 
 | Area | Available now | Remaining work |
 | --- | --- | --- |
-| Models | Typed CRUD, optimistic locking, filters, association preloading, read-only association chains, many-to-many links with extra fields and ID lists, optional links with deletion rules, polymorphic references with one or many children, one-to-one and collection writes, optional child replacement, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination, ID batches, bulk inserts and updates by unique fields, scoped updates and deletions, field selection, scoped counts, first and last records, decimal arithmetic, filtered decimal summaries, grouped counts, grouped statistics, independent sum filters and ordering, and constraints | Upserts by primary ID or custom index name, adding parent types without a schema change, cross-database associations, vertical partitioning and multiple replicas per primary |
+| Models | Typed CRUD, optimistic locking, filters, association preloading, read-only association chains, many-to-many links with extra fields and ID lists, optional links with deletion rules, polymorphic references with one or many children, one-to-one and collection writes, optional child replacement, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination, ID batches, bulk inserts and updates by ID, unique fields or a named unique index, scoped updates and deletions, field selection, scoped counts, first and last records, decimal arithmetic, filtered decimal summaries, grouped counts, grouped statistics, independent sum filters and ordering, and constraints | Partial and expression indexes for bulk imports, adding parent types without a schema change, cross-database associations, vertical partitioning and multiple replicas per primary |
 | Controllers and views | Singular, multi-level nested and shallow resource routes, host and subdomain rules, prefixes, action filters, named paths, polymorphic paths and URLs, standalone pages, HTML forms, JSON, PATCH, custom routes, local and shared HTTPS sessions, origin checks, one-time notices, English and Turkish pages, calendar dates, UTC timestamps with application and account time zones, exact decimals with configurable precision and scale, fixed-currency amounts, translation helpers and development page refresh | Mounted engines and code reload within a running process |
 | Operations | SQLite and PostgreSQL migrations, version targets, repeatable database setup, pooled PostgreSQL connections with verified TLS, host-based sharding across independent clusters and optional standby reads, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery, a service launcher, JSON access logs, health checks and local Prometheus metrics | Multi-node orchestration, distributed tracing, alerts and disaster recovery drills at scale |
 | Other Rails components | Shared layout, fingerprinted assets, automatic stylesheet updates, CSS and script references, binary attachments, inbound mailboxes, named mailers, action callbacks, editable layouts and development previews, plain text and HTML mail, multiple To, Cc and Bcc recipients, attachments and inline images, SMTP and sendmail delivery, preview and delivery interceptors, delivery observers, before, around and after delivery callbacks, optional mailbox receipts, cache, visual rich text editing, links, embedded images, file downloads and plain text extraction, named and per-record WebSocket subscriptions, ordered JSON broadcasts, reconnects with bounded replay, transactional channel actions and reader/editor roles | Provider-specific mail APIs, cloud storage adapters, file scanning, image variants, durable consumer acknowledgments and long-term event storage, account recovery, per-record permissions |

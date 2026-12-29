@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.62.0/leaves-0.62.0.zip">Leaves 0.62.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.62.0.zip
-cd leaves-0.62.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.63.0/leaves-0.63.0.zip">Leaves 0.63.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.63.0.zip
+cd leaves-0.63.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -1304,7 +1304,26 @@ let saved = app.resource_memberships.upsert_all(
       <tr><td><code>insert_all(rows)</code></td><td>Skip rows that violate a unique constraint. Supply <code>unique_by</code> to skip only conflicts on that key.</td></tr>
       <tr><td><code>insert_all_strict(rows)</code></td><td>Reject the entire group.</td></tr>
       <tr><td><code>upsert_all(rows, unique_by, update_only)</code></td><td>Update the listed fields. Omit the last argument to replace all input fields outside the key. If none remain, skip the conflict.</td></tr></table>
-      <p>Pass a slice of the generated <code>Input</code> type. For <code>unique_by</code>, use a field declared with <code>:unique</code> or both references of a <code>--join</code> model. The database assigns IDs. Custom index names and primary IDs cannot select a conflict. A null key does not match another null key. Supply each update key only once per call.</p>
+      <p>Pass a slice of the generated <code>Input</code> type. For <code>unique_by</code>, use a field declared with <code>:unique</code> or both references of a <code>--join</code> model. A null key does not match another null key. Supply each update key only once per call.</p>
+      <h2>Select a unique index by name</h2>
+      <p>Pass the database index name as the only item in <code>unique_by</code>. For example, use the Board membership index on SQLite with the <code>rows</code> above.</p>
+      <pre>let saved = app.resource_memberships.upsert_all(
+    rows.view_of(), ["sqlite_autoindex_memberships_1"], ["role"]
+)?</pre>
+      <p>On PostgreSQL, use <code>memberships_project_id_member_id_key</code>. Check the index name in your database. Leaves looks it up on the current table. The same option works with <code>insert_all</code>. A declared unique field takes precedence over an index with the same name.</p>
+      <p>Use an immediate unique index on ordinary model input columns that covers all rows. Partial indexes, expressions and indexes on other tables are invalid. Leaves uses the key columns as the conflict target. PostgreSQL columns in an <code>INCLUDE</code> clause are outside the key.</p>
+      <h2>Import records by primary ID</h2>
+      <p>Use explicit IDs to keep the identifiers from another system. In Board, run this example twice on a fresh database. The second call updates the same two members.</p>
+      <pre>let members: Vec&lt;app.resource_members.IdentifiedInput&gt; = [
+    .{ id: 101, input: .{ name: "Rana" } },
+    .{ id: 102, input: .{ name: "Deniz" } },
+]
+let saved = app.resource_members.upsert_all_by_id(members.view_of())?</pre>
+      <p>Each <code>IdentifiedInput</code> contains a positive 64-bit ID below 9223372036854775807 and a complete <code>Input</code>. The normal <code>Input</code> type excludes the ID. Keep external identifiers out of form parameters unless your application explicitly permits them.</p>
+      <p>Use <code>upsert_all_by_id(rows, ["name"])</code> to limit the updated columns. Omit the second argument to update all input fields. Supply each ID once. Use <code>insert_all_by_id(rows)</code> to skip existing IDs or <code>insert_all_by_id(rows, true)</code> to reject them. Other unique constraints still apply.</p>
+      <p>In a transaction, use <code>insert_all_by_id_in</code> or <code>upsert_all_by_id_in</code> with <code>mut tx</code> first. A failed batch cancels all row changes in the call.</p>
+      <p>SQLite tracks the highest inserted ID. On PostgreSQL, explicit ID imports lock the table against other writes until the transaction ends. Leaves advances the generated sequence when necessary. Use the generated sequence settings. Grant the writer <code>SELECT</code> and <code>UPDATE</code> on the sequence in addition to normal insert permissions. A rollback can leave gaps in the sequence.</p>
+      <h2>Results and transactions</h2>
       <p>The result contains the full records written, excluding skipped rows. Match results by key. A versioned update increments <code>lock_version</code> without checking a previous version. Use the normal <a href="#locking">version check</a> for concurrent user edits that must detect stale data.</p>
       <p>Check input before you write. These methods skip model validation and callbacks. Database constraints and triggers still apply. One call can issue several SQL statements in a single transaction. A failed batch rolls back earlier batches. In an existing transaction, use <code>insert_all_in</code>, <code>insert_all_strict_in</code> or <code>upsert_all_in</code> with <code>mut tx</code> first.</p>
       <h2>Set topic contexts and member roles</h2>
@@ -1313,6 +1332,11 @@ let saved = app.resource_memberships.upsert_all(
       <pre>curl -H 'Content-Type: application/json' -d '[{"post_id":1,"topic_id":1,"context":"Guide"},{"post_id":1,"topic_id":2,"context":"Compare"}]' 'http://127.0.0.1:3000/imports/taggings?on_duplicate=update'</pre>
       <pre>curl -H 'Content-Type: application/json' -d '[{"project_id":1,"member_id":1,"role":"Lead"},{"project_id":1,"member_id":2,"role":"Reviewer"}]' 'http://127.0.0.1:3000/imports/memberships?on_duplicate=update'</pre>
       <p>Send 1 to 100 distinct pairs with positive IDs and nonblank text of at most 120 characters. The default <code>on_duplicate=skip</code> returns only new links. Use <code>raise</code> to reject existing pairs or <code>update</code> to change the context or role. Invalid rows return HTTP 422. A missing reference or a rejected conflict returns HTTP 409. The entire request rolls back on failure.</p>
+      <p>For a known link ID, use <code>unique_by=id</code> in a JSON import. Check <code>GET /taggings</code> or <code>GET /memberships</code> first. These examples update the first link in a fresh database.</p>
+      <pre>curl -H 'Content-Type: application/json' -d '[{"id":1,"post_id":1,"topic_id":1,"context":"Field notes"}]' 'http://127.0.0.1:3000/imports/taggings?on_duplicate=update&amp;unique_by=id'</pre>
+      <pre>curl -H 'Content-Type: application/json' -d '[{"id":1,"project_id":1,"member_id":1,"role":"Editor"}]' 'http://127.0.0.1:3000/imports/memberships?on_duplicate=update&amp;unique_by=id'</pre>
+      <p>Include a distinct integer <code>id</code> from 1 to 9007199254740991 in every row. A missing ID value returns 422. A new ID inserts the pair. An update that assigns an existing ID to a different pair returns 409.</p>
+      <p>To select the pair index, use the original payload without IDs. Set <code>unique_by</code> to the index name with <code>skip</code> or <code>update</code>. For Journal, use <code>sqlite_autoindex_taggings_1</code> on SQLite or <code>taggings_post_id_topic_id_key</code> on PostgreSQL. An unknown or unsuitable index returns 400.</p>
       <h2>Assign several records together</h2>
       <p>On the Journal home page, select <strong>Assign clippings</strong>. In Board, select <strong>Assign ideas</strong>. Check the records, choose a post or project, then select <strong>Assign selected</strong>. The destination list opens after the change.</p>
       <p>Try the following requests on separate, freshly seeded <a href="#examples">example projects</a>. Each command changes one unassigned record.</p>
@@ -2473,6 +2497,9 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.63.0</h2>
+      <p><a href="#bulk">Import records by primary ID or unique index name</a>. Journal and Board accept both options for topic contexts and member roles. The standard forms keep matching the two references.</p>
+      <p>Version 0.63 uses the 0.62 schema. Update <code>app/inserts.blood</code> and the generated insert methods in each model. Merge the link import controller in both examples. Rebuild and run <code>leaves db:verify</code>.</p>
       <h2>0.62.0</h2>
       <p><a href="#rich-text">Attach files and images</a> to a new or existing record. Journal posts and Board briefs support file uploads, captions, undo and downloads. Board also accepts uploads on the project form.</p>
       <p>Follow the rich text upgrade steps and run <code>leaves db:migrate</code> to create the file tables before deployment.</p>

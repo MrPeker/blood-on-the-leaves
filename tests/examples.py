@@ -1161,6 +1161,54 @@ def check_link_import(app, options):
     print(
         f"{links} conflict modes, validation, form origin, rollback and restart passed"
     )
+    index = (
+        f"{links}_{owner}_{target}_key"
+        if options.get("PGDATABASE") or options.get("LEAVES_DATABASE_URL")
+        else f"sqlite_autoindex_{links}_1"
+    )
+    by_name = update + "&unique_by=" + index
+    by_id = update + "&unique_by=id"
+    high = {**second, "id": 7010}
+    retained = {**saved, field: "By ID"}
+    with server(app, **options) as port:
+        for suffix in ("", "missing", "id&unique_by=id", "wrong%27name", "id&x=no"):
+            request(port, "POST", update + "&unique_by=" + suffix, 400, [first])
+        request(
+            port, "POST", url + "?on_duplicate=raise&unique_by=" + index, 400, [first]
+        )
+        request(port, "POST", by_name, 422, [retained])
+        for bad in (
+            [second],
+            [{**high, "id": "7010"}],
+            [{**high, "id": False}],
+            [{**high, "id": 0}],
+            [{**high, "id": -1}],
+            [{**high, "id": 9007199254740992}],
+            [{**high, "id": saved["id"]}, retained],
+        ):
+            request(port, "POST", by_id, 422, bad)
+        request(port, "POST", by_id, 409, [{**high, "id": saved["id"]}])
+        request(port, "POST", by_id, 409, [retained, {**high, target: 999999}])
+        assert records(port) == original
+        assert request(port, "POST", by_name, 200, [first]) == [{**saved, **first}]
+        assert request(port, "POST", url + "?unique_by=" + index, 200, [first]) == []
+        inserted = request(port, "POST", by_id, 200, [retained, high])
+        assert {r["id"]: r for r in inserted} == {saved["id"]: retained, 7010: high}
+        assert request(port, "POST", url + "?unique_by=id", 200, [high]) == []
+        request(port, "POST", url + "?unique_by=id&on_duplicate=raise", 409, [high])
+        request(port, "POST", by_id, 409, [saved, {**high, "id": 7009}])
+        assert records(port) == {**original, saved["id"]: retained, 7010: high}
+    with server(app, **options) as port:
+        assert request(port, "GET", f"/{links}/7010", 200) == high
+        request(port, "DELETE", f"/{links}/7010", 204)
+        assert request(port, "POST", by_id, 200, [saved]) == [saved]
+        generated = request(port, "POST", f"/{links}", 201, second)
+        assert generated["id"] > high["id"]
+        request(port, "DELETE", f"/{links}/{generated['id']}", 204)
+        assert records(port) == original
+    print(
+        f"{links} primary IDs, index names, rollback, restart and automatic IDs passed"
+    )
 
 
 def check_assignment(app, options):

@@ -11,34 +11,83 @@ pub struct InsertPlan {
     priv seen: Set<str>,
 }
 
-// Field names come from the generated Input type. Only declared unique
-// columns and the two references of a join table can select a conflict.
+// Resolve the actual index on this connection. Only model fields can
+// enter the conflict clause. Match the index name against the catalog.
+pub fn unique_index_columns(table: str, index: str) -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    let keys: Vec<IndexKey> = []
+    if postgres() {
+        let query = "SELECT a.attname::text AS name FROM pg_index i
+         JOIN pg_class t ON t.oid=i.indrelid JOIN pg_namespace n ON n.oid=t.relnamespace
+         JOIN pg_class idx ON idx.oid=i.indexrelid
+         CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS k(num,pos)
+         JOIN pg_attribute a ON a.attrelid=t.oid AND a.attnum=k.num
+         WHERE n.nspname=current_schema() AND t.relname=? AND idx.relname=?
+           AND i.indisunique AND i.indisvalid AND i.indisready AND i.indimmediate
+           AND i.indpred IS NULL AND i.indexprs IS NULL AND k.pos<=i.indnkeyatts ORDER BY k.pos"
+        keys = sql.query_as<IndexKey>(query, [sql.text(table), sql.text(index)])?
+    } else {
+        let source = table.replace("'", "''")
+        for entry in sql.query_as<IndexEntry>("PRAGMA index_list('$source')", [])? {
+            if entry.name != index || entry.r#unique != 1 || entry.partial != 0 { continue }
+            let name = entry.name.replace("'", "''")
+            keys = sql.query_as<IndexKey>("PRAGMA index_info('$name')", [])?
+            break
+        }
+    }
+    let columns: Vec<str> = []
+    for key in keys {
+        let name = key.name.clone() ?? fail sql.Error.Usage
+        if columns.contains(name) { fail .Usage }
+        columns.push(move name)
+    }
+    if columns.is_empty() { fail .Usage }
+    move columns
+}
+
+// The caller holds SHARE ROW EXCLUSIVE on the table. Ordinary INSERTs
+// cannot allocate a new ID between the sequence read and the advance.
+pub fn advance_serial(table: str, highest: i64) needs { sql.Db } fails { sql.Error } {
+    let statement = "SELECT CASE WHEN COALESCE(pg_sequence_last_value(s),0) < ?
+        THEN setval(s,?) ELSE 0 END FROM (SELECT pg_get_serial_sequence(?, 'id')::regclass AS s) seq
+        WHERE s IS NOT NULL AND has_sequence_privilege(s, 'SELECT')"
+    let _ = sql.scalar<i64>(statement, [sql.int(highest), sql.int(highest), sql.text(table)])?
+}
+
+priv fn conflict_columns(table: str, fields: Vec<str>, unique: Vec<Vec<str>>, keys: Vec<str>) -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    if keys.is_empty() { return [] }
+    for key in unique {
+        if keys.len() != key.len() { continue }
+        let same = for field in key {
+            if !keys.contains(field) { break false }
+        } else { true }
+        if same { return key.clone() }
+    }
+    if keys.len() != 1 { fail .Usage }
+    let columns = unique_index_columns(table, keys[0])?
+    for column in columns {
+        if !fields.contains(column) { fail .Usage }
+    }
+    move columns
+}
+
 pub fn insert_plan(table: str, fields: Vec<str>, unique: Vec<Vec<str>>, versioned: bool,
-    conflict: Conflict, unique_by: Vec<str>, update_only: Vec<str>) -> InsertPlan fails { sql.Error } {
+    conflict: Conflict, unique_by: Vec<str>, update_only: Vec<str>) -> InsertPlan needs { sql.Db } fails { sql.Error } {
     let plan = InsertPlan { clause: "", positions: [], seen: Set.new<str>() }
     if conflict == .Raise { return plan }
+    let keys = conflict_columns(table, fields, unique, unique_by)?
+    if keys.is_empty() && conflict == .Update { fail .Usage }
     let names: Vec<str> = []
-    if !unique_by.is_empty() {
-        let matched = for key in unique {
-            if unique_by.len() != key.len() { continue }
-            let same = for field in key {
-                if !unique_by.contains(field) { break false }
-            } else { true }
-            if same { break true }
-        } else { false }
-        if !matched { fail .Usage }
-        for i in 0..fields.len() {
-            if unique_by.contains(fields[i]) {
-                names.push("\"${fields[i]}\"")
-                plan.positions.push(i)
-            }
+    for i in 0..fields.len() {
+        if keys.contains(fields[i]) {
+            names.push("\"${fields[i]}\"")
+            plan.positions.push(i)
         }
-    } else if conflict == .Update { fail .Usage }
+    }
     let target = if names.is_empty() { "" } else { " (${std.text.join(names, ", ")})" }
     let sets: Vec<str> = []
     if conflict == .Update {
         for key in fields {
-            if unique_by.contains(key) || (!update_only.is_empty() && !update_only.contains(key)) { continue }
+            if keys.contains(key) || (!update_only.is_empty() && !update_only.contains(key)) { continue }
             sets.push("\"$key\" = excluded.\"$key\"")
         }
         if !update_only.is_empty() && sets.len() != update_only.len() { fail .Usage }
@@ -72,6 +121,52 @@ pub fn InsertPlan.check(mut plan: InsertPlan, row: [sql.Val]) fails { sql.Error 
 }
 "###
 
+priv const IDENTIFIED_INSERTS: str = r###"pub struct IdentifiedInput {
+    pub id: i64,
+    pub input: Input,
+}
+
+pub fn upsert_all_by_id(rows: [IdentifiedInput], update_only: Vec<str> = []) -> Vec<Record> needs { sql.Db } fails { sql.Error } {
+    app.transaction(|mut tx: app.Transaction| -> Vec<Record> { upsert_all_by_id_in(mut tx, rows, update_only)? })?
+}
+
+pub fn upsert_all_by_id_in(mut tx: app.Transaction, rows: [IdentifiedInput], update_only: Vec<str> = []) -> Vec<Record> needs { sql.Db } fails { sql.Error } {
+    identified_rows(mut tx, rows, .Update, update_only)?
+}
+
+pub fn insert_all_by_id(rows: [IdentifiedInput], strict: bool = false) -> Vec<Record> needs { sql.Db } fails { sql.Error } {
+    app.transaction(|mut tx: app.Transaction| -> Vec<Record> { insert_all_by_id_in(mut tx, rows, strict)? })?
+}
+
+pub fn insert_all_by_id_in(mut tx: app.Transaction, rows: [IdentifiedInput], strict: bool = false) -> Vec<Record> needs { sql.Db } fails { sql.Error } {
+    identified_rows(mut tx, rows, if strict { .Raise } else { .Skip }, [])?
+}
+
+priv fn identified_rows(mut tx: app.Transaction, rows: [IdentifiedInput], conflict: app.Conflict, update_only: Vec<str>) -> Vec<Record> needs { sql.Db } fails { sql.Error } {
+    errdefer { tx.cancel() }
+    if rows.len == 0 { return [] }
+    let inputs: Vec<Input> = []
+    let ids: Vec<i64> = []
+    for row in rows {
+        if row.id <= 0 || row.id == 9223372036854775807 { fail .Usage }
+        inputs.push(row.input.clone())
+        ids.push(row.id)
+    }
+    provide { sql.InTx(tx.id()) } {
+        let pg = sql.Db.dialect() is .Postgres
+        if pg { let _ = sql.exec("LOCK TABLE \"@name\" IN SHARE ROW EXCLUSIVE MODE", [])? }
+        let saved = insert_rows(mut tx, inputs.view_of(), conflict, ["id"], update_only, ids)?
+        if pg && !saved.is_empty() {
+            let highest = 0i64
+            for row in saved { if row.id > highest { highest = row.id } }
+            app.advance_serial("@name", highest)?
+        }
+        move saved
+    }
+}
+
+"###
+
 priv const INSERT_MODEL: str = r###"pub fn insert_all(rows: [Input], unique_by: Vec<str> = []) -> Vec<Record> needs { sql.Db } fails { sql.Error } {
     app.transaction(|mut tx: app.Transaction| -> Vec<Record> { insert_all_in(mut tx, rows, unique_by)? })?
 }
@@ -96,11 +191,22 @@ pub fn upsert_all_in(mut tx: app.Transaction, rows: [Input], unique_by: Vec<str>
     insert_rows(mut tx, rows, .Update, unique_by, update_only)?
 }
 
-priv fn insert_rows(mut tx: app.Transaction, rows: [Input], conflict: app.Conflict, unique_by: Vec<str>, update_only: Vec<str>) -> Vec<Record> needs { sql.Db } fails { sql.Error } {
+@identified_methodspriv fn insert_rows(mut tx: app.Transaction, rows: [Input], conflict: app.Conflict, unique_by: Vec<str>, update_only: Vec<str>, ids: Vec<i64> = []) -> Vec<Record> needs { sql.Db } fails { sql.Error } {
     errdefer { tx.cancel() }
-    let plan = app.insert_plan("@name", [@insert_names], [@unique_fields], @is_locked, conflict, unique_by, update_only)?
+    let names: Vec<str> = [@insert_names]
+    let unique: Vec<Vec<str>> = [@unique_fields]
+    let columns = "@insert_columns"
+    let group = "(@params)"
+    if !ids.is_empty() {
+        if ids.len() != rows.len { fail .Usage }
+        names.push("id")
+        unique.push(["id"])
+        columns.push(", id")
+        group = "(@params, ?)"
+    }
     let results: Vec<Record> = []
     provide { sql.InTx(tx.id()) } {
+        let plan = app.insert_plan("@name", names, unique, @is_locked, conflict, unique_by, update_only)?
         let cursor = 0u64
         while cursor < rows.len {
             let marks: Vec<str> = []
@@ -108,12 +214,13 @@ priv fn insert_rows(mut tx: app.Transaction, rows: [Input], conflict: app.Confli
             while cursor < rows.len && marks.len() < @insert_limit {
                 let input = rows[cursor]
                 let values: Vec<sql.Val> = [@insert_values]
+                if !ids.is_empty() { values.push(sql.int(ids[cursor])) }
                 plan.check(values.view_of())?
                 for value in values { params.push(value.clone()) }
-                marks.push("(@params)")
+                marks.push(group.clone())
                 cursor += 1
             }
-            let statement = "INSERT INTO \"@name\" (@insert_columns) VALUES ${std.text.join(marks, ", ")}${plan.clause} RETURNING id, @columns"
+            let statement = "INSERT INTO \"@name\" ($columns) VALUES ${std.text.join(marks, ", ")}${plan.clause} RETURNING id, @columns"
             for row in sql.returning_all<Record>(statement, params)? {@insert_syncresults.push(row.clone())@insert_end}
         }
     }
@@ -122,7 +229,7 @@ priv fn insert_rows(mut tx: app.Transaction, rows: [Input], conflict: app.Confli
 
 "###
 
-priv fn insert_methods(fields: Vec<Field>, join: bool, versioned: bool) -> str {
+priv fn insert_methods(fields: Vec<Field>, join: bool, versioned: bool, keyed: bool) -> str {
     let names: Vec<str> = []
     let unique: Vec<str> = []
     let values: Vec<str> = []
@@ -138,9 +245,10 @@ priv fn insert_methods(fields: Vec<Field>, join: bool, versioned: bool) -> str {
     }
     if join { unique.push("[${names[0]}, ${names[1]}]") }
     // Bound the number of parameters and the SQLite parser token count.
-    let capacity = 8192u64 / fields.len()
+    let capacity = 8192u64 / (fields.len() + 1)
     let limit = if capacity > 250 { 250u64 } else { capacity }
     INSERT_MODEL.replace("@insert_names", std.text.join(names, ", "))
+        .replace("@identified_methods", if keyed { IDENTIFIED_INSERTS } else { "" })
         .replace("@unique_fields", std.text.join(unique, ", "))
         .replace("@insert_values", std.text.join(values, ", "))
         .replace("@is_locked", if versioned { "true" } else { "false" })

@@ -1,6 +1,6 @@
 # Field journal
 
-An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.62 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
+An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.63 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
 Run these commands from this directory.
 
@@ -59,6 +59,16 @@ curl -H 'Content-Type: application/json' -d '[{"post_id":1,"topic_id":1,"context
 Both responses contain the same two IDs. The server updates only the context of an existing link. Omit the query to skip existing links. Use `?on_duplicate=raise` to reject the entire request on a conflict (HTTP 409).
 
 Send 1 to 100 distinct pairs with positive IDs. Each context must contain text and have at most 120 characters. Invalid rows return HTTP 422. A missing post or topic returns HTTP 409. A failed import leaves all links unchanged.
+
+To use a known tagging ID, check `GET /taggings` first. The following command updates the first link in a freshly seeded database.
+
+```sh
+curl -H 'Content-Type: application/json' -d '[{"id":1,"post_id":1,"topic_id":1,"context":"Field notes"}]' 'http://127.0.0.1:3000/imports/taggings?on_duplicate=update&unique_by=id'
+```
+
+Include a distinct integer `id` in every row. Use values from 1 to 9007199254740991. A new ID inserts the pair. An existing ID must refer to the same pair. A mismatch returns HTTP 409 and cancels the import. Omit `id` in the standard request.
+
+To select the pair index by name, append `&unique_by=sqlite_autoindex_taggings_1` to the first command's URL on SQLite. Use `&unique_by=taggings_post_id_topic_id_key` on PostgreSQL. A missing or unsuitable index returns HTTP 400. See [bulk imports](https://leaves.mrpeker.com/docs#bulk) for sequence permissions and restrictions.
 
 ## Assign clippings
 
@@ -729,7 +739,9 @@ The browser resumes the same subscription within the same session. The database 
 
 ### Upgrade the application
 
-Stop workers. Back up the database. Update the application, launcher and gateway together to 0.62. Review existing text for links. Escape the opening bracket in `\[text](/path)` to display the markup literally. Keep the original migration SQL. Include the new `rich_table` setting in the migration that creates `posts`. Rebuild and run `./app-server db:migrate` to create `leaves_rich_posts`. Run `./app-server db:verify` before restart.
+Stop workers. Back up the database. Update the application, launcher and gateway together to 0.63. Update `app/inserts.blood`, the generated model methods and `app/controllers/import_links.blood` together. Rebuild the application. Version 0.63 keeps the 0.62 schema.
+
+For versions before 0.62, review existing text for links. Escape the opening bracket in `\[text](/path)` to display the markup literally. Keep the original migration SQL. Include the new `rich_table` setting in the migration that creates `posts`. Rebuild and run `./app-server db:migrate` to create `leaves_rich_posts`. Run `./app-server db:verify` before restart.
 
 Version 0.54 adds two migrations to create `outings` and its lock version. Run `./app-server db:migrate` and `./app-server db:verify` on every writer. Skip the seed step. Add a record from the home page to test the new report.
 

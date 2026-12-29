@@ -853,6 +853,49 @@ def verify_service(base, options):
             {**link, "role": "Reviewer"}
         ]
         assert call("GET", link_url, 200, reader)["role"] == "Reviewer"
+        by_id = import_path + "&unique_by=id"
+        by_index = import_path + "&unique_by=memberships_project_id_member_id_key"
+        call("POST", by_id, 403, reader, [link])
+        call("POST", by_index, 403, reader, roles)
+        with ThreadPoolExecutor(2) as clients:
+            results = list(
+                clients.map(
+                    lambda label: call(
+                        "POST", by_id, 200, editor, [{**link, "role": label}]
+                    ),
+                    ("Owner", "Writer"),
+                )
+            )
+        assert results == [[{**link, "role": label}] for label in ("Owner", "Writer")]
+        assert call("GET", link_url, 200, reader) in (results[0][0], results[1][0])
+        assert call("POST", by_index, 200, editor, roles) == [
+            {**link, "role": "Reviewer"}
+        ]
+        psql(
+            env,
+            "CREATE UNIQUE INDEX import_pair ON memberships(member_id,project_id) INCLUDE (role)",
+        )
+        psql(
+            env,
+            "CREATE UNIQUE INDEX import_expression ON memberships(project_id,lower(role),member_id)",
+        )
+        psql(
+            env,
+            "CREATE UNIQUE INDEX import_partial ON memberships(project_id,member_id) WHERE id > 0",
+        )
+        try:
+            custom = import_path + "&unique_by=import_"
+            assert call("POST", custom + "pair", 200, editor, roles) == [
+                {**link, "role": "Reviewer"}
+            ]
+            for invalid in ("expression", "partial"):
+                call("POST", custom + invalid, 400, editor, roles)
+        finally:
+            psql(env, "DROP INDEX import_pair, import_expression, import_partial")
+        call("POST", custom + "pair", 400, editor, roles)
+        print(
+            "HTTPS primary ID races, reader restrictions and live index selection passed"
+        )
         call("PATCH", link_url, 403, reader, {"role": "Lead"})
         assert call("PATCH", link_url, 200, editor, {"role": "Lead"}) == {
             **link,

@@ -360,6 +360,7 @@ priv struct Features {
     batches: bool = false,
     bulk: bool = false,
     inserts: bool = false,
+    keyed_inserts: bool = false,
     rich_editor: bool = false,
     rich_files: bool = false,
     versioned: bool = false,
@@ -680,7 +681,7 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
         .replace("@matching", GROUP_MATCH.replace("@check_owner", owner_check))
         .replace("@owner_shortcut", owner_shortcut)
         .replace("@load_matching", GROUP_SEARCH)
-        .replace("@insert_model", if callbacks && features.inserts && !fields.is_empty() { insert_methods(fields, features.join, versioned) } else { "" })
+        .replace("@insert_model", if callbacks && features.inserts && !fields.is_empty() { insert_methods(fields, features.join, versioned, features.keyed_inserts) } else { "" })
         .replace("@bulk_model", if callbacks && features.bulk { bulk_methods(fields, versioned, sync) } else { "" })
         .replace("@batch_model", if batches { BATCH_MODEL } else { "" })
         .replace("@projection_methods", if projections { SCOPE_READS } else { "" })

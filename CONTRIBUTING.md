@@ -16,7 +16,7 @@ Start with an empty directory. Record the generator commands, the request and th
 | Browser assets and caching | `assets.blood`, `asset_*.blood`, `gateway/main.go`, `tests/asset_pipeline.py` | `make test` and `make test-production` |
 | Database setup and migration commands | `main.blood`, `server.blood`, `live.blood`, `tests/integration.py`, `tests/postgres.py` | `make test`, `make test-postgres`, `make test-libpq` and `make test-clusters` |
 | Models, HTML, HTTP, migrations and jobs | Root Blood templates | `make test` |
-| Bulk inserts and conflict handling | `inserts.blood`, `models.blood`, `examples/import_links.in`, `tests/through.in`, `tests/integration.py` | `make test`, `make test-examples`, `make test-postgres` and `make test-libpq` |
+| Bulk inserts and conflict handling | `inserts.blood`, `models.blood`, `examples/import_links.in`, `tests/through.in`, `tests/examples.py`, `tests/libpq.py` | `make test`, `make test-examples`, `make test-postgres` and `make test-libpq` |
 | Scoped writes and assignments | `bulk.blood`, `models.blood`, `examples/assign_selected.in`, `tests/locking.in`, `tests/through.in` | `make test`, `make test-examples`, `make test-postgres` and `make test-libpq` |
 | Batch reads and list navigation | `batches.blood`, `models.blood`, `scoped.blood`, `examples/build.sh`, `tests/through.in` | `make test`, `make test-examples`, `make test-postgres`, `make test-libpq` and `make test-replica` |
 | Field selection and scoped reads | `projections.blood`, `models.blood`, `scoped.blood`, `examples/review.in`, `examples/assignment.in`, `examples/source.in` | `make test`, `make test-examples`, `make test-postgres`, `make test-libpq` and `make test-replica` |
