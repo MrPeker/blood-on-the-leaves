@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.32.0/leaves-0.32.0.zip">Leaves 0.32.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.32.0.zip
-cd leaves-0.32.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.33.0/leaves-0.33.0.zip">Leaves 0.33.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.33.0.zip
+cd leaves-0.33.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -136,7 +136,7 @@ for post in posts {
       <h1>Optional references</h1>
       <p>An idea can exist before it belongs to a project. An optional reference stores a database NULL until you assign a project. A foreign key checks every assigned ID.</p>
       <h2>Create an unassigned idea</h2>
-      <p>Use Leaves 0.32 in a new directory. Generate the parent first. This example keeps the idea when a project is deleted.</p>
+      <p>Use Leaves 0.33 in a new directory. Generate the parent first. This example keeps the idea when a project is deleted.</p>
       <pre>leaves new planning
 cd planning
 leaves g scaffold Project name:string
@@ -311,13 +311,41 @@ let first = by_post.remove(1) ?? []
 assert first.len() == topics.len()</pre>
       <p>Use <code>posts_for_topic(id)</code> or <code>preload_posts_for_topic(rows)</code> for the reverse direction. Results use ascending target IDs. The map omits owners with no links.</p>
       <p>Call <code>app.resource_taggings.replace_topics_for_post(1, [1, 2])?</code> to set both links. Inside an existing transaction, use <code>replace_topics_for_post_in(mut tx, 1, [1, 2])?</code>. The writer preserves unchanged links. It runs model callbacks for created and deleted links.</p>
-      <p>See <a href="#examples">Journal and Board</a> for complete examples. The generator supports direct pairs. Join models with additional fields and chains across several join tables need custom code.</p>
+      <h2>Store a value on a link</h2>
+      <p>One topic can be the main subject of a post and a related subject of another post. Store that context on each tagging. Stop the server in the notes project. Back up the database. Run these commands with Leaves 0.33.</p>
+      <pre>leaves g join_fields Tagging post:references topic:references context:string:default=Related
+leaves db:migrate
+leaves db:verify
+leaves server</pre>
+      <p>The generator compares the model, controller and view with the original declarations. It stops if it finds custom changes. Keep your changes. Generate the same project in another directory and merge the differences. Preserve existing migration files.</p>
+      <p>Each new field gets a reversible migration. Existing rows keep their IDs and receive the default. A rollback removes the column and its values. Run the next commands in a second terminal. Check the ID of the remaining Wildlife link first. This example assumes ID 2.</p>
+      <pre>curl http://127.0.0.1:3000/posts/1/taggings
+curl -X PATCH http://127.0.0.1:3000/posts/1/taggings/2 -H 'Content-Type: application/json' -d '{"context":"Main"}'
+curl http://127.0.0.1:3000/topics/2/taggings
+curl -X PATCH http://127.0.0.1:3000/posts/1 -H 'Content-Type: application/json' -d '{"topic_ids":[1,2]}'
+curl http://127.0.0.1:3000/posts/1/taggings</pre>
+      <p>Wildlife keeps its ID and <strong>Main</strong> context. Waterways gets a new link with <strong>Related</strong> as its context. A checkbox form opened before the context changed returns 422 when submitted. Reload the form and check the current values. A JSON ID list replaces the collection without a form snapshot.</p>
+      <h2>Declare a new join</h2>
+      <p>For a new model, put the two references first. Append the extra fields before <code>--join</code>. Each extra field needs a default if you use checkbox forms or ID lists. Use a text, integer or Boolean default.</p>
+      <pre>leaves g scaffold Membership project:references member:references role:string:default=Contributor active:boolean:default=true --join
+leaves g nested Project Membership --ids=member --label=name</pre>
+      <p>Generate Project and Member first. Member needs a name. To require a value on every new link, omit the default and use individual link routes or nested rows. For example, use <code>leaves g scaffold Assignment project:references member:references scheduled:date --join</code>. The ID list generator rejects this declaration because it cannot infer the date.</p>
+      <h2>Load each link with its target</h2>
+      <p>Use the following code in the notes project after the upgrade. It loads the taggings and topics in batches. Each pair contains the join record in <code>link</code> and the shared record in <code>target</code>.</p>
+      <pre>let posts = app.resource_posts.all(20)?
+let groups = app.resource_taggings.preload_linked_topics_for_post(posts.view_of())?
+for item in groups.remove(1) ?? [] {
+    let topic = item.target.name
+    let context = item.link.context
+    body.push("&lt;p&gt;${html.escape_text(topic)} · ${html.escape_text(context)}&lt;/p&gt;")
+}</pre>
+      <p>Use <code>preload_linked_posts_for_topic</code> in the other direction. See <a href="#examples">Journal and Board</a> for examples. Chains across several join tables still need custom code.</p>
     </article>
     <article id="nested">
       <h1>Nested writes</h1>
       <p>Save a post and its comments in one transaction. If any change fails, the database rolls back the entire request.</p>
       <h2>Enable a collection</h2>
-      <p>Start in a new directory with Leaves 0.32. Generate the parent first. The child needs a reference to the parent.</p>
+      <p>Start in a new directory with Leaves 0.33. Generate the parent first. The child needs a reference to the parent.</p>
       <pre>leaves new notebook
 cd notebook
 leaves g scaffold Post title:string body:text
@@ -402,7 +430,7 @@ curl http://127.0.0.1:3200/projects/1/brief</pre>
       <h1>Optimistic locking</h1>
       <p>Two people open the same invoice. The first person saves a change. The second person still sees the old invoice. Optimistic locking checks the version at save time. It keeps the first change and gives the second person a chance to review it.</p>
       <h2>Try two edits</h2>
-      <p>Use Leaves 0.32 in a new directory. Put <code>--lock</code> last.</p>
+      <p>Use Leaves 0.33 in a new directory. Put <code>--lock</code> last.</p>
       <pre>leaves new billing
 cd billing
 leaves g scaffold Invoice number:integer --lock
@@ -765,7 +793,7 @@ leaves server</pre>
       <h1>Dates and currency</h1>
       <p>A visit has a calendar date and a cost. An expense has a date and an amount. Change your browser language to change the display. The saved date, amount and currency stay the same.</p>
       <h2>Save an expense</h2>
-      <p>Start in a new directory with Leaves 0.32. Generate an expense form with a US dollar amount.</p>
+      <p>Start in a new directory with Leaves 0.33. Generate an expense form with a US dollar amount.</p>
       <pre>leaves new ledger
 cd ledger
 leaves g scaffold Expense spent_on:date amount:money:USD description:string
@@ -1008,7 +1036,7 @@ leaves server -p 3200</pre>
       <p>Open <strong>By Mira Tan</strong> in Journal or <strong>Contact · Mira Tan</strong> in Board. Then open the first clipping or idea. Each record has <a href="#one-owner">its own credit or contact</a>.</p>
       <h2>Edit shared records</h2>
       <p>In Journal, open <strong>Waterways</strong> to see both posts. Select <strong>Edit topics</strong> on a post. Select <strong>Wildlife</strong> and save. In Board, use <strong>Edit members</strong> to add <strong>Lina Park</strong> to the project. A project membership gives no sign-in permissions.</p>
-      <p>Both apps use <a href="#through">join models</a>. The links work in both directions. Open a topic or member and select <strong>Edit</strong> to change its linked posts or projects.</p>
+      <p>Both apps use <a href="#through">join models</a>. Select the context next to a topic or the role next to a member to edit that link. A project role gives no sign-in or editing privileges. Open a topic or member and select <strong>Edit</strong> to change its linked posts or projects.</p>
       <h2>Import several records</h2>
       <p>Each example accepts a JSON array of new records. Each item has its own <a href="#callbacks">savepoint</a>. The first command imports a post with a credit, location, label and comment. The second imports a project with a note and rejects a second project with the same name.</p>
       <pre>curl http://127.0.0.1:3100/imports/posts \
@@ -1333,6 +1361,8 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.33.0</h2>
+      <p>Store fields on <a href="#through">join models</a>. Load links with their shared records and keep custom values when changing a selection. Journal stores the context of each topic. Board stores a project role for each member. Each example adds one migration.</p>
       <h2>0.32.0</h2>
       <p>Use <a href="#locking">optimistic locking</a> to protect edits and deletes. Upgrade Journal and Board with one migration each. JSON clients must send the version for existing visits and expenses.</p>
       <h2>0.31.0</h2>

@@ -1,0 +1,38 @@
+namespace leaves
+
+priv struct JoinUpdate { path: str, before: str, after: str }
+
+priv fn join_updates(name: str, prior: Code, updated: Code, scaffolded: bool) -> Vec<JoinUpdate> {
+    let files: Vec<JoinUpdate> = [JoinUpdate { path: "app/models/$name.blood", before: prior.model.clone(), after: updated.model.clone() }]
+    if scaffolded {
+        files.push(JoinUpdate { path: "app/controllers/${name}_controller.blood", before: prior.controller.clone(), after: updated.controller.clone() })
+        files.push(JoinUpdate { path: "app/views/$name.blood", before: prior.view.clone(), after: updated.view.clone() })
+    }
+    move files
+}
+
+priv fn extend_join(fileset: Vec<JoinUpdate>, pending: Vec<(str, str)>, config: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let written: u64 = 0
+    errdefer {
+        for i in 0..written {
+            std.sys.Fs.write_atomic(fileset[i].path, fileset[i].before) catch {
+                _ => std.sys.Stdio.eprintln("Could not restore ${fileset[i].path}. Restore it before you run the generator again."),
+            }
+        }
+    }
+    for file in fileset {
+        std.sys.Fs.write_atomic(file.path, file.after)?
+        written += 1
+    }
+    install(pending, config)?
+}
+
+priv fn join_migration(key: str, version: u64, table: str, field: Field, verify: bool) -> str {
+    let pg_type = match field.kind { "bool" => "BOOLEAN", "i64" => "BIGINT", _ => "TEXT" }
+    let add = "ALTER TABLE \"$table\" ADD COLUMN \"${field.key}\""
+    let up = "$add ${field.storage} NOT NULL DEFAULT ${join_sql_default(field, false)}"
+    let pg_up = "$add $pg_type NOT NULL DEFAULT ${join_sql_default(field, true)}"
+    let down = "ALTER TABLE \"$table\" DROP COLUMN \"${field.key}\""
+    let check = if verify { "        join_columns: [(\"$table\", \"${field.key}\")],\n" } else { "" }
+    "namespace app\n\npriv fn $key() -> Change {\n    Change {\n        version: $version,\n        name: \"add_${field.key}_to_$table\",\n        link_table: \"$table\",\n${check}        up: ${literal(up)},\n        pg_up: ${literal(pg_up)},\n        down: ${literal(down)},\n        pg_down: ${literal(down)},\n    }\n}\n"
+}

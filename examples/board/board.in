@@ -14,7 +14,7 @@ priv fn render(locale: app.Locale) -> http.Response needs { sql.Db } fails { sql
     let shortcut = ""
     let body = ""
     let projects = app.resource_projects.scope().order("name")?.load()?
-    let members = app.resource_memberships.preload_members_for_project(projects.view_of())?
+    let members = app.resource_memberships.preload_linked_members_for_project(projects.view_of())?
     let briefs = app.resource_briefs.preload_one_project_id(projects.view_of())?
     let expenses = app.resource_expenses.preload_project_id(projects.view_of())?
     let contacts = app.resource_contacts.preload_one_via_owner_project_id(projects.view_of())?
@@ -47,8 +47,9 @@ priv fn render(locale: app.Locale) -> http.Response needs { sql.Db } fails { sql
         }
         body.push("<section><header><h2><a data-read='${app.polymorphic_path(project)?}' href='${app.edit_polymorphic_path(project)?}'>${html.escape_text(project.name)}</a></h2><a href='${app.route_project_tasks(project.id).new_path()}'>${locale.text("board.add", [("id", "${project.id}")])}</a></header>")
         body.push("<p>")
-        for member in members.remove(project.id) ?? [] {
-            body.push("<a href='${app.polymorphic_path(member)?}'>${html.escape_text(member.name)}</a> · ")
+        for item in members.remove(project.id) ?? [] {
+            let link = app.polymorphic_path(item.link, parent)?
+            body.push("<a href='${app.polymorphic_path(item.target)?}'>${html.escape_text(item.target.name)}</a> (<a href='$link'>${html.escape_text(item.link.role)}</a>) · ")
         }
         body.push("<a href='${app.edit_polymorphic_path(project)?}'>${locale.text("members.edit")}</a></p>")
         let entries = expenses.remove(project.id) ?? []

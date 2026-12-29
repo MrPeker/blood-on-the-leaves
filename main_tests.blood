@@ -147,6 +147,7 @@ test "join models require two distinct references and explicit ID selection" {
         std.sys.write_text("app/nested.blood", "$NESTED$NESTED_FORMS")?
         std.sys.write_text("app/transactions.blood", TRANSACTIONS)?
         std.sys.write_text("app/routing.blood", ROUTING)?
+        std.sys.write_text("app/live.blood", "")?
         std.sys.write_text("config/nested.blood", NESTED_CONFIG)?
         std.sys.write_text("config/routes.blood", callback_registry(routes([], [], [], []), [], true))?
         std.sys.write_text("db/database.blood", DATABASE)?
@@ -156,7 +157,7 @@ test "join models require two distinct references and explicit ID selection" {
         for field in ["rank:integer", "category:references:optional", "category:references:unique", "absent:references"] {
             assert scaffold(["g", "scaffold", "Tagging", "blog_post:references", field.clone(), "--join"])? == 1
         }
-        assert scaffold(["g", "scaffold", "Tagging", "blog_post:references", "category:references", "role:string", "--join"])? == 1
+        assert scaffold(["g", "scaffold", "Tagging", "blog_post:references", "category:references", "rank:references", "--join"])? == 1
         assert !std.sys.Fs.exists("app/models/taggings.blood")?
         assert std.sys.Fs.read_text("config/routes.blood")? == index
         assert scaffold(["g", "scaffold", "Tagging", "blog_post:references", "category:references", "--join"])? == 0
@@ -172,6 +173,22 @@ test "join models require two distinct references and explicit ID selection" {
         assert nested(["g", "nested", "BlogPost", "Tagging"])? == 1
         assert std.sys.Fs.read_text("config/nested.blood")? == saved
         assert nested(["g", "nested", "Category", "Tagging", "--ids=blog_post", "--label=title"])? == 0
+        let args: Vec<str> = ["g", "join_fields", "Tagging", "blog_post:references", "category:references", "role:string:default=Reader"]
+        assert scaffold(["g", "join_fields", "Tagging", "blog_post:references", "category:references", "role:string"])? == 1
+        let view = std.sys.Fs.read_text("app/views/taggings.blood")?
+        std.sys.write_text("app/views/taggings.blood", "edited")?
+        assert scaffold(args)? == 1
+        assert std.sys.Fs.read_text("app/views/taggings.blood")? == "edited"
+        assert std.sys.Fs.read_text("app/models/taggings.blood")? == model
+        assert !std.sys.Fs.exists("db/migrate/m100005_add_join_field.blood")?
+        std.sys.write_text("app/views/taggings.blood", view)?
+        assert scaffold(args)? == 0
+        assert scaffold(args)? == 1
+        assert std.sys.Fs.exists("db/migrate/m100005_add_join_field.blood")?
+        assert std.sys.Fs.read_text("app/models/taggings.blood")?.contains("pub fn preload_linked_categories_for_blog_post(")
+        assert scaffold(["g", "scaffold", "Link", "blog_post:references", "category:references", "role:string", "--join"])? == 0
+        assert nested(["g", "nested", "BlogPost", "Link", "--ids=category", "--label=name"])? == 1
+        assert !std.sys.Fs.read_text("app/models/links.blood")?.contains("replace_categories_for_blog_post")
     }
 }
 

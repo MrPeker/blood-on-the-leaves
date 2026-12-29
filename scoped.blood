@@ -150,7 +150,7 @@ pub fn handle(req: http.Request) -> http.Response needs { sql.Db } fails { sql.E
     let links = app.links_for(req, "@name")?
     check_parent(links)?
     if action == 0 { return index(req, links)? }
-    if action == 2 { return editor(0, app.query(req)?, "", links) }
+    if action == 2 {@new_form}
     let position: u64 = if links.parent_id > 0 { 1 } else { 0 }
     let id = std.num.parse_i64(req.param(position) ?? "") ?? 0
 @single_id    if action != 1 && id <= 0 { fail .NotFound }

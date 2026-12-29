@@ -390,6 +390,11 @@ def verify_service(base, options):
     task("server", ok=False)
     task("db:migrate")
     task("db:verify")
+    psql(env, "ALTER TABLE memberships RENAME COLUMN role TO missing_role")
+    task("db:verify", ok=False)
+    task("server", ok=False)
+    psql(env, "ALTER TABLE memberships RENAME COLUMN missing_role TO role")
+    task("db:verify")
     psql(env, "ALTER TABLE expenses ALTER COLUMN lock_version DROP DEFAULT")
     task("db:verify", ok=False)
     task("server", ok=False)
@@ -613,6 +618,15 @@ def verify_service(base, options):
         assert sorted(statuses) == [201, 409]
         (link,) = call("GET", membership_path, 200, reader)
         assert link["member_id"] == member["id"] and link["project_id"] == saved["id"]
+        assert link["role"] == "Contributor"
+        link_url = membership_path + f"/{link['id']}"
+        call("PATCH", link_url, 403, reader, {"role": "Lead"})
+        assert call("PATCH", link_url, 200, editor, {"role": "Lead"}) == {
+            **link,
+            "role": "Lead",
+        }
+        call("PATCH", path, 200, editor, {"member_ids": [member["id"]]})
+        assert call("GET", link_url, 200, reader)["role"] == "Lead"
         other = call("POST", "/members", 201, editor, {"name": "Tuna"})
         with ThreadPoolExecutor(2) as clients:
             list(

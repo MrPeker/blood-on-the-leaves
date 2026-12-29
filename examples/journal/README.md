@@ -1,6 +1,6 @@
 # Field journal
 
-An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.32 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
+An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.33 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
 Run these commands from this directory. Seed a new database once.
 
@@ -80,6 +80,22 @@ curl http://127.0.0.1:3000/topics/2/taggings
 ```
 
 Omit `topic_ids` to keep the current links. Send an empty array to clear them. The topics remain available. Remove all links before deleting a linked record. See [Shared records](https://leaves.mrpeker.com/docs#through).
+
+## Set a topic context
+
+Select the context next to a topic on a journal entry. Select **Edit** to change the context. Each post keeps its own context for a shared topic.
+
+On a freshly seeded database, run the following requests.
+
+```sh
+curl http://127.0.0.1:3000/posts/1/taggings
+curl -X PATCH http://127.0.0.1:3000/posts/1/taggings/1 -H 'Content-Type: application/json' -d '{"context":"Main"}'
+curl http://127.0.0.1:3000/topics/1/taggings
+```
+
+Check the returned link ID before updating an existing database. A retained link keeps its context when you change the selection. A new link receives `Related`. Reload an older checkbox form if another editor changes the context.
+
+To upgrade from 0.32, stop writers and back up the database. Run `leaves db:migrate` and `leaves db:verify`. The migration adds one column to `taggings`. It preserves existing links. A rollback discards the context values.
 
 The upgrade from 0.28 adds the topics table, the taggings table and a reverse index. Existing posts start without links. Skip seeds on an existing database.
 
@@ -336,7 +352,7 @@ To send a notice to everyone on the feed, run this command with the same databas
 
 A notice appears as plain text. It does not reload the page. New subscribers receive future messages only. The database retains up to 256 messages across all channels. Keep sensitive data out of messages and shell arguments. See [live updates](https://leaves.mrpeker.com/docs#access).
 
-Back up the database. Update the application and gateway together to 0.32. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
+Back up the database. Update the application and gateway together to 0.33. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
 
 Open `/read` over HTTPS. Run `./app-server broadcast JournalChannel` in the same database environment to refresh connected pages. Run `./app-server broadcast ReviewChannel` to notify subscribers to the editor-only channel. The feed does not subscribe to that channel.
 

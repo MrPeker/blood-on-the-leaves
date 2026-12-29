@@ -9,10 +9,27 @@ test "shared topics load in both directions and replacement keeps existing links
         let other = resource_topics.create(resource_topics.Input { name: "Spring" })?
         resource_taggings.replace_posts_for_topic(shared.id, [second.id, first.id])?
         let before = resource_taggings.for_post_id(first.id)?
+        assert before[0].context == "Related" && before[0].priority == 3
+        let _ = resource_taggings.patch(before[0].id, resource_taggings.Patch { context: .Set("Source"), priority: .Set(5) })?
         resource_taggings.replace_topics_for_post(first.id, [other.id, shared.id])?
         let links = resource_taggings.for_post_id(first.id)?
         assert links.len() == 2 && links[0].id == before[0].id
+        assert links[0].context == "Source" && links[0].priority == 5
+        assert links[1].context == "Related" && links[1].priority == 3
         let posts = resource_posts.all()?
+        let joined = resource_taggings.preload_linked_topics_for_post(posts.view_of())?
+        let first_links = joined.remove(first.id) ?? []
+        assert first_links[0].link.context == "Source" && first_links[0].target.id == shared.id
+        assert first_links[1].link.priority == 3 && first_links[1].target.id == other.id
+        assert (joined.remove(second.id) ?? [])[0].link.context == "Related"
+        resource_categories.replace_topics_for_post(first.id, [shared.id])?
+        let category = resource_categories.for_post_id(first.id)?[0]
+        assert category.enabled && category.label == "Guest's choice"
+        let required = resource_mentions.Input { post_id: first.id, topic_id: other.id, summary: "Map", written: "2025-02-29" }
+        assert (try resource_mentions.create(required)).is_err()
+        required.written = "2024-02-29"
+        let _ = resource_mentions.create(required)?
+        assert resource_mentions.topics_for_post(first.id)?[0].id == other.id
         let topics = resource_taggings.preload_topics_for_post(posts.view_of())?
         let results = topics.remove(first.id) ?? []
         assert results.len() == 2 && results[0].id == shared.id && results[1].id == other.id

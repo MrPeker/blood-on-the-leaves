@@ -9,7 +9,7 @@ pub fn index(locale: app.Locale) -> http.Response needs { sql.Db } {
 priv fn render(locale: app.Locale) -> http.Response needs { sql.Db } fails { sql.Error } {
     let streams = app.live_attributes(["JournalChannel", "CommentsChannel"])?
     let posts = app.resource_posts.scope().order("id", true)?.page(20)?.load()?
-    let topics = app.resource_taggings.preload_topics_for_post(posts.view_of())?
+    let topics = app.resource_taggings.preload_linked_topics_for_post(posts.view_of())?
     let locations = app.resource_locations.preload_one_post_id(posts.view_of())?
     let visits = app.resource_visits.preload_post_id(posts.view_of())?
     let credits = app.resource_credits.preload_one_via_owner_post_id(posts.view_of())?
@@ -48,8 +48,9 @@ priv fn render(locale: app.Locale) -> http.Response needs { sql.Db } fails { sql
             body.push("<p><a href='${app.polymorphic_path(trip, parent)?}'><time datetime='${html.escape_attr(trip.visited_on)}'>$date</time> · $cost</a></p>")
         }
         body.push("<p><a href='${app.route_post_visits(post.id).new_path()}'>${locale.text("visits.add")}</a></p>")
-        for topic in topics.remove(post.id) ?? [] {
-            body.push("<a href='${app.polymorphic_path(topic)?}'>${html.escape_text(topic.name)}</a> ")
+        for item in topics.remove(post.id) ?? [] {
+            let link = app.polymorphic_path(item.link, parent)?
+            body.push("<a href='${app.polymorphic_path(item.target)?}'>${html.escape_text(item.target.name)}</a> (<a href='$link'>${html.escape_text(item.link.context)}</a>) · ")
         }
         body.push("<a href='${app.edit_polymorphic_path(post)?}'>${locale.text("topics.edit")}</a>")
         for clipping in clippings.remove(post.id) ?? [] {

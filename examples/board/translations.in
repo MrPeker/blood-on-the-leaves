@@ -28,6 +28,7 @@ priv fn application_message(locale: Locale, key: str) -> Option<str> {
         "ideas.none" => ("No unassigned ideas.", "Atanmamış fikir yok."),
         "ideas.all" => ("All ideas", "Tüm fikirler"),
         "source.save" => ("Save idea", "Fikri kaydet"),
+        "fields.role" => ("Role", "Görev"),
         "owners.title" => ("Projects", "Projeler"),
         "owners.empty" => ("No projects yet.", "Henüz proje yok."),
         "task.reopen" => ("Reopen", "Yeniden aç"),

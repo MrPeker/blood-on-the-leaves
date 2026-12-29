@@ -1,6 +1,6 @@
 # Project board
 
-An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.32 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
+An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.33 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
 Run these commands from this directory. Seed a new database once.
 
@@ -83,6 +83,22 @@ curl http://127.0.0.1:3000/members/2/memberships
 ```
 
 Omit `member_ids` to keep the current links. Send an empty array to clear them. The members remain available. Remove all links before deleting a linked record. See [Shared records](https://leaves.mrpeker.com/docs#through).
+
+## Set a project role
+
+Select the role next to a member on the board. Select **Edit** to change the role. A role describes project work. It gives no access permissions.
+
+On a freshly seeded database, run the following requests.
+
+```sh
+curl http://127.0.0.1:3000/projects/1/memberships
+curl -X PATCH http://127.0.0.1:3000/projects/1/memberships/1 -H 'Content-Type: application/json' -d '{"role":"Illustrator"}'
+curl http://127.0.0.1:3000/members/1/memberships
+```
+
+Check the returned link ID before updating an existing database. A retained link keeps its role when you change the selection. A new link receives `Contributor`. Reload an older checkbox form if another editor changes the role.
+
+To upgrade from 0.32, stop writers and back up the database. Run `leaves db:migrate` and `leaves db:verify`. The migration adds one column to `memberships`. It preserves existing links. A rollback discards the role values.
 
 The upgrade from 0.28 adds the members table, the memberships table and a reverse index. Existing projects start without links. Skip seeds on an existing database.
 
@@ -335,7 +351,7 @@ The first notice appears on the board. The second appears only on the page for t
 
 A notice appears as plain text. It does not reload the page. New subscribers receive future messages only. The database retains up to 256 messages across all channels. Keep sensitive data out of messages and shell arguments. See [live updates](https://leaves.mrpeker.com/docs#access).
 
-Back up the database. Update the application and gateway together to 0.32. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
+Back up the database. Update the application and gateway together to 0.33. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
 
 Open `/board` over HTTPS. Run `./app-server broadcast BoardChannel` in the same database environment to refresh connected pages. Run `./app-server broadcast ReviewChannel` to notify subscribers to the editor-only channel. The board does not subscribe to that channel.
 

@@ -29,6 +29,7 @@ priv fn application_message(locale: Locale, key: str) -> Option<str> {
         "clippings.all" => ("All clippings", "Tüm alıntılar"),
         "credit.title" => ("Credit", "Yazar"),
         "source.save" => ("Save clipping", "Alıntıyı kaydet"),
+        "fields.context" => ("Context", "Bağlam"),
         "owners.title" => ("Posts", "Yazılar"),
         "owners.empty" => ("No posts yet.", "Henüz yazı yok."),
         "models.post" => ("post", "yazı"),

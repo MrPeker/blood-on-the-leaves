@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import json
+import re
 import secrets
 import sqlite3
 import subprocess
@@ -991,6 +992,14 @@ def check_sqlite(app):
                     test.execute(f'DROP INDEX "{name}"')
                 test.execute(create)
                 verify(True)
+            test.execute(
+                "ALTER TABLE taggings RENAME COLUMN context TO missing_context"
+            )
+            verify(False)
+            test.execute(
+                "ALTER TABLE taggings RENAME COLUMN missing_context TO context"
+            )
+            verify(True)
             test.execute("ALTER TABLE visits DROP COLUMN lock_version")
             verify(False)
 
@@ -1024,7 +1033,63 @@ def check_join(app, options):
         assert "Shared &lt;test&gt;" in page(port, listing)
         assert "Linked &lt;owner&gt;" in page(port, target_path)
         assert page(port, path + "/edit").count(f"name='{key}[]'") == 3
-        original = ",".join(f"{v['id']}:{v[field]}" for v in values)
+
+        def selection_stamp():
+            match = re.search(
+                rf"name='{key}\[original\]' value='([^']+)'", page(port, path + "/edit")
+            )
+            assert match
+            return match[1]
+
+        attribute, default, label = (
+            ("context", "Related", "Bağlam")
+            if journal
+            else ("role", "Contributor", "Görev")
+        )
+        assert all(v[attribute] == default for v in values)
+        assert f"value='{default}'" in page(port, related + "/new")
+        link = related + f"/{values[1]['id']}"
+        inverse = target_path + f"/{join}/{values[1]['id']}"
+        assert label in page(port, inverse + "/edit", "tr")
+        assert get(link) == get(inverse)
+        stamp = selection_stamp()
+        request(port, "PATCH", link, 422, {attribute: "  "})
+        request(port, "PATCH", link, 422, {attribute: None})
+        assert get(related) == values
+        revision = channel_revisions(port)[channel]
+        changed = {**values[1], attribute: "Lead <A>"}
+        assert request(port, "PATCH", link, 200, {attribute: "Lead <A>"}) == changed
+        assert (
+            channel_revisions(port)[channel] > revision and selection_stamp() != stamp
+        )
+        for url, href in [(listing, link), (target_path, inverse)]:
+            markup = page(port, url)
+            assert (
+                f"href='{href}'>Lead &lt;A&gt;" in markup and "Lead <A>" not in markup
+            )
+        post_form(
+            port,
+            path,
+            {
+                **item,
+                "_method": "patch",
+                primary: "Stale",
+                key + "[original]": stamp,
+                key + "[]": 1,
+            },
+            422,
+        )
+        assert get(path) == first and get(inverse) == changed
+        post_form(
+            port,
+            inverse,
+            {"_method": "patch", owner + "_id": first["id"], attribute: "Editor"},
+            303,
+            inverse,
+        )
+        values[1] = {**values[1], attribute: "Editor"}
+        assert get(link) == values[1] and get(related) == values
+        original = selection_stamp()
         before = channel_revisions(port)
         for invalid in [
             None,
@@ -1055,7 +1120,8 @@ def check_join(app, options):
         form = {**item, "_method": "patch", key + "[original]": original, key + "[]": 1}
         post_form(port, path, {**form, primary: "Stale"}, 422)
         assert get(path) == first and get(related) == [kept, added]
-        form[key + "[original]"] = f"{kept['id']}:{shared},{added['id']}:2"
+        assert kept[attribute] == "Editor" and added[attribute] == default
+        form[key + "[original]"] = selection_stamp()
         retry = post_form(port, path, {**form, primary: ""}, 422)
         assert f"name='{key}[]' value='1' checked" in retry
         post_form(port, path, [*form.items(), (key + "[]", shared)], 303, path)
@@ -1063,6 +1129,7 @@ def check_join(app, options):
         old = channel_revisions(port)[channel]
         request(port, "PATCH", target_path, 200, {reverse: [1, first["id"]]})
         assert channel_revisions(port)[channel] > old
+        assert get(inverse) == kept
         assert page(port, listing).count("Shared &lt;test&gt;") == 2
         request(port, "PATCH", path, 200, {key: []})
         assert get(related) == [] and get(target_path)["name"] == "Shared <test>"
@@ -1088,8 +1155,18 @@ def check_join(app, options):
         assert [r["status"] for r in result] == [409, 422, 201], result
         imported = f"{owners}/{result[2]['id']}"
         assert not get(owners + "?q=Unlinked")
+        imported_link = get(imported + "/" + join)[0]
+        assert imported_link[attribute] == default
+        request(
+            port,
+            "PATCH",
+            imported + f"/{join}/{imported_link['id']}",
+            200,
+            {attribute: "Lead"},
+        )
     with server(app, **options) as port:
-        assert get(imported + "/" + join)[0][field] == shared
+        assert get(imported + "/" + join)[0] == {**imported_link, attribute: "Lead"}
+        assert imported_link[field] == shared
         assert len(get(target_path + "/" + join)) == 2
         request(port, "PATCH", target_path, 200, {reverse: []})
         assert get(imported + "/" + join) == [] and get(owners + "/1")["id"] == 1
@@ -1573,6 +1650,8 @@ def check_sources(app, options):
         ("topic", "taggings") if app.name == "journal" else ("member", "memberships")
     )
     dated = "visits" if app.name == "journal" else "expenses"
+    column = "context" if app.name == "journal" else "role"
+    assert f"add_{column}_to_{join}" in task("db:rollback")
     assert f"lock_{dated}" in task("db:rollback")
     assert f"create_{dated}" in task("db:rollback")
     assert f"index_{target}_id" in task("db:rollback")
@@ -1585,7 +1664,7 @@ def check_sources(app, options):
         assert "create_contacts" in task("db:rollback")
     assert f"add_source_to_{child}" in task("db:rollback")
     task("db:verify", False)
-    count = 8 if app.name == "journal" else 7
+    count = 9 if app.name == "journal" else 8
     assert f"Applied {count} migration" in task("db:migrate")
     assert "Applied 0" in task("db:migrate")
     task("db:verify")

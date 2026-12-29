@@ -1117,10 +1117,34 @@ def check_join_models(app):
         ["Post", "title:string", "body:text"],
         ["Topic", "name:string"],
         ["Tagging", "post:references", "topic:references", "--join"],
+        [
+            "Mention",
+            "post:references",
+            "topic:references",
+            "summary:string",
+            "written:date",
+            "--join",
+        ],
+        [
+            "Category",
+            "post:references",
+            "topic:references",
+            "label:string:default=Guest's choice",
+            "enabled:boolean:default=true",
+            "--join",
+        ],
         ["Invoice", "number:integer", "--lock"],
     ):
         subprocess.run([CLI, "g", "model", *model], cwd=app, check=True)
     for args in (
+        [
+            "join_fields",
+            "Tagging",
+            "post:references",
+            "topic:references",
+            "context:string:default=Related",
+            "priority:integer:default=3",
+        ],
         ["scaffold", "Project", "name:string", "--lock"],
         ["scaffold", "Brief", "project:references:unique", "summary:string", "--lock"],
         ["routes", "Project", "Brief", "--singular"],

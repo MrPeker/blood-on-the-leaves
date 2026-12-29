@@ -1,17 +1,85 @@
 namespace leaves
 
+priv fn join_default(widget: str, value: str) -> str fails { std.Malformed } {
+    if value.trim().is_empty() || value.len() > 128 { fail std.Malformed { at: 0 } }
+    match widget {
+        "string" | "text" | "rich_text" => {
+            for c in value.chars() {
+                if c < ' ' || c == '@' || c == '?' || c == '\\' || c == '$' { fail std.Malformed { at: 0 } }
+            }
+        },
+        "integer" => {
+            let number = std.num.parse_i64(value) ?? fail std.Malformed { at: 0 }
+            if "$number" != value || value == "-9223372036854775808" { fail std.Malformed { at: 0 } }
+        },
+        "boolean" => if value != "true" && value != "false" { fail std.Malformed { at: 0 } },
+        _ => fail std.Malformed { at: 0 },
+    }
+    value.clone()
+}
+
+priv fn join_sql_default(field: Field, postgres: bool) -> str {
+    if field.kind == "str" { return "'${field.initial.replace("'", "''")}'" }
+    if field.kind == "bool" && !postgres { return if field.initial == "true" { "1" } else { "0" } }
+    field.initial.clone()
+}
+
 priv fn join_fields(fields: Vec<Field>) -> bool {
-    if fields.len() != 2 { return false }
-    for field in fields {
-        if field.parent.is_empty() || field.optional || field.unique { return false }
+    if fields.len() < 2 { return false }
+    for i in 0..fields.len() {
+        let field = fields[i]
+        if i < 2 {
+            if field.parent.is_empty() || field.optional || field.unique || !field.initial.is_empty() { return false }
+        } else if !field.parent.is_empty() || !field.via.is_empty() || field.key == "lock_version" { return false }
     }
     plural(fields[0].parent) != plural(fields[1].parent)
 }
 
-priv fn join_methods(owner: str, target: str) -> str {
-    JOIN_METHODS.replace("@owners", plural(owner)).replace("@targets", plural(target))
+// ID-only assignment can create links only if every extra field has a value.
+priv fn join_methods(owner: str, target: str, fields: Vec<Field>, copy_join: bool) -> str {
+    let code = JOIN_METHODS.clone()
+    let can_assign = true
+    for field in fields[2..fields.len()] {
+        if field.initial.is_empty() { can_assign = false }
+    }
+    if can_assign {
+        let stamp = if fields.len() == 2 { r#""${row.id}:${row.@target_id}""# }
+            else { "std.enc.hex_32(std.crypto.sha256(std.json.encode(row)))" }
+        code.push(JOIN_ASSIGNMENT.replace("@stamp", stamp))
+    }
+    if fields.len() > 2 { code.push(LINKED_TARGETS.replace("@copy_link", if copy_join { "" } else { ".clone()" })) }
+    code.replace("@owners", plural(owner)).replace("@targets", plural(target))
         .replace("@owner", owner).replace("@target", target)
 }
+
+priv const LINKED_TARGETS: str = r###"
+pub struct Linked_@target {
+    pub link: Record,
+    pub target: app.resource_@targets.Record,
+}
+
+// Batch both sides and retain the join attributes beside the corresponding target.
+pub fn preload_linked_@targets_for_@owner(owners: [app.resource_@owners.Record]) -> Map<i64, Vec<Linked_@target>> needs { sql.Db } fails { sql.Error } {
+    let links = preload_@owner_id(owners)?
+    let ids: Vec<i64> = []
+    for owner in owners {
+        for link in links.get(owner.id) ?? [] { ids.push(link.@target_id) }
+    }
+    let targets = sql.load_many<app.resource_@targets.Record, i64>("@targets", "id", ids.view_of(), |row: app.resource_@targets.Record| -> i64 { row.id })?
+    let result = Map.new<i64, Vec<Linked_@target>>()
+    for owner in owners {
+        let rows: Vec<Linked_@target> = []
+        for link in links.remove(owner.id) ?? [] {
+            let found = targets.get(link.@target_id) ?? fail sql.Error.NotFound
+            rows.push(Linked_@target { link: link@copy_link, target: found[0].clone() })
+        }
+        if rows.is_empty() { continue }
+        rows.sort_by { a, b => a.target.id.cmp(b.target.id) }
+        result.insert(owner.id, move rows)
+    }
+    result
+}
+"###
 
 priv const JOIN_METHODS: str = r###"
 pub fn @targets_for_@owner(id: i64) -> Vec<app.resource_@targets.Record> needs { sql.Db } fails { sql.Error } {
@@ -39,9 +107,11 @@ pub fn preload_@targets_for_@owner(owners: [app.resource_@owners.Record]) -> Map
     result
 }
 
-pub fn @targets_stamp(rows: [Record]) -> str {
+"###
+
+priv const JOIN_ASSIGNMENT: str = r###"pub fn @targets_stamp(rows: [Record]) -> str {
     let keys: Vec<str> = []
-    for row in rows { keys.push("${row.id}:${row.@target_id}") }
+    for row in rows { keys.push(@stamp) }
     std.text.join(keys, ",")
 }
 
@@ -123,7 +193,7 @@ priv fn register_selection(args: Vec<str>, model: str, config: str, marker: str)
     let targets = plural(target)
     let key = "${target}_ids"
     if !model.contains("pub fn replace_${targets}_for_${owner}_in(") || !reference_target(model, "${target}_id", targets) || !reference_target(model, "${owner}_id", owners) {
-        std.sys.Stdio.eprintln("Use --ids with a --join scaffold that links $owners and $targets.")
+        std.sys.Stdio.eprintln("Use a --join scaffold that links $owners and $targets. Give every extra field a default for --ids.")
         return 1
     }
     if !std.sys.Fs.read_text("app/models/$targets.blood")?.contains("    pub r#$label: str,") {

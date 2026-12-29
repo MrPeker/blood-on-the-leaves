@@ -53,6 +53,7 @@ case "$1" in
     leaves g scaffold Visit visited_on:date cost:money:TRY post:references --lock
     leaves g routes Post Visit
     leaves g nested Post Visit --allow-destroy
+    leaves g join_fields Tagging post:references topic:references context:string:default=Related
     leaves g channel JournalChannel Post Location Masthead Label Clipping Credit Topic Tagging Visit
     leaves g channel CommentsChannel Comment --record
     cp "$src/actions.in" app/channels/comments_channel.blood
@@ -100,6 +101,7 @@ case "$1" in
     leaves g scaffold Expense spent_on:date amount:money:USD description:string project:references --lock
     leaves g routes Project Expense
     leaves g nested Project Expense --allow-destroy
+    leaves g join_fields Membership project:references member:references role:string:default=Contributor
     leaves g channel BoardChannel Project Brief Note Idea Contact Member Membership Expense
     leaves g channel TasksChannel Task --record
     cp "$src/actions.in" app/channels/tasks_channel.blood
@@ -248,13 +250,20 @@ if source.count(signature) != 1 or source.count(footer) != 1 or actions.count(sh
 owners = """
     body.push("</dl><h2>${locale.text("owners.title")}</h2>")
     let owners = app.resource_@join.@parent_for_@target(row.id)?
+    let by_owner = Map.new<i64, app.resource_@join.Record>()
+    for item in app.resource_@join.for_@target_id(row.id)? {
+        by_owner.insert(item.@owner_id, item.clone())
+    }
     if owners.is_empty() { body.push("<p>${locale.text("owners.empty")}</p>") }
     for item in owners {
-        body.push("<p><a href='${app.polymorphic_path(item)?}'>${html.escape_text(item.@field)}</a></p>")
+        let link = by_owner.remove(item.id) ?? continue
+        let link_path = app.polymorphic_path(link, app.under(row))?
+        body.push("<p><a href='${app.polymorphic_path(item)?}'>${html.escape_text(item.@field)}</a> · <a href='$link_path'>${html.escape_text(link.@attribute)}</a></p>")
     }
     body.push("<footer>")"""
 owners = (owners.replace("@join", join).replace("@parent", parent).replace("@target", target)
-          .replace("@field", main_field))
+          .replace("@owner_id", parent[:-1] + "_id").replace("@field", main_field)
+          .replace("@attribute", "context" if name == "comments" else "role"))
 view.write_text(source.replace(signature, signature + " needs { sql.Db } fails { sql.Error }")
                 .replace(footer, owners.strip("\n")))
 handler.write_text(actions.replace(show, show + "?"))

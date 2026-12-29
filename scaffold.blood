@@ -81,7 +81,9 @@ priv fn install(fileset: Vec<(str, str)>, config: str, registry: str = "config/r
 }
 
 priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let extending = args[1] == "join_fields"
     let mode = match args[1] {
+        "join_fields" => "scaffold",
         "model" | "scaffold" | "controller" | "migration" | "job" => args[1].clone(),
         _ => "resource",
     }
@@ -90,6 +92,7 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
     if !identifier(base) || base.len() > 48 { fail std.Malformed { at: 0 } }
     let name = if mode == "model" || mode == "scaffold" { plural(base) } else { base.clone() }
     if name.starts_with("sqlite_") || name == "schema_migrations" || name.starts_with("leaves_") || name == "session" || name == "up" { fail std.Malformed { at: 0 } }
+    if extending && !std.sys.Fs.exists("app/controllers/${name}_controller.blood")? { mode = "model" }
     let callbacks = std.sys.Fs.exists("app/transactions.blood")?
     let models = if callbacks { files("app/models", ".blood")? } else { [] }
     let resources = files("app/controllers", "_controller.blood")?
@@ -101,7 +104,11 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
         std.sys.Stdio.eprintln("The generated route index differs from the project. Restore it before generating files.")
         return 1
     }
-    if resources.contains(name) || pages.contains(name) || std.sys.Fs.exists("app/models/$name.blood")? {
+    if extending && !models.contains(name) {
+        std.sys.Stdio.eprintln("Generate a join model first.")
+        return 1
+    }
+    if !extending && (resources.contains(name) || pages.contains(name) || std.sys.Fs.exists("app/models/$name.blood")?) {
         std.sys.Stdio.eprintln("Name already in use. No files written.")
         return 1
     }
@@ -120,6 +127,7 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
     let indexes: Vec<str> = []
     let links: Vec<Field> = []
     let unique_links: Vec<str> = []
+    let verify_join = false
     let polymorphic = false
     let versioned = (mode == "model" || mode == "scaffold") && args[args.len()-1] == "--lock"
     if mode == "job" {
@@ -141,13 +149,14 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
         label = name.clone()
     } else {
         let singleton = mode == "scaffold" && args[args.len()-1] == "--singleton"
-        let join = (mode == "scaffold" || mode == "model") && args[args.len()-1] == "--join"
-        let end = if singleton || join || versioned { args.len()-1 } else { args.len() }
+        let join = extending || ((mode == "scaffold" || mode == "model") && args[args.len()-1] == "--join")
+        let end = if singleton || (join && !extending) || versioned { args.len()-1 } else { args.len() }
         if versioned && (!callbacks || !localized || !std.sys.Fs.exists("app/locking.blood")?) {
             std.sys.Stdio.eprintln("Generate a fresh application with optimistic locking support.")
             return 1
         }
-        let fields = parse_fields(args[pos + 1..end])?
+        if extending && (singleton || versioned) { fail std.Malformed { at: 0 } }
+        let fields = parse_fields(args[pos + 1..end], join)?
         for field in fields {
             if versioned && field.key == "lock_version" { fail std.Malformed { at: 0 } }
             if (field.widget == "date" || field.widget.starts_with("money:")) && (!localized || !std.sys.Fs.exists("app/formats.blood")?) {
@@ -161,8 +170,14 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
                 return 1
             }
             if !join_fields(fields) {
-                std.sys.Stdio.eprintln("--join requires two distinct, required references without :unique.")
+                std.sys.Stdio.eprintln("Start with two distinct required references without :unique. Use scalar fields after them.")
                 return 1
+            }
+            verify_join = std.sys.Fs.read_text("db/database.blood")?.contains("join_columns:")
+            if verify_join && !extending && fields.len() > 2 {
+                let checks: Vec<str> = []
+                for field in fields[2..fields.len()] { checks.push("(\"$name\", \"${field.key}\")") }
+                extra.push("        join_columns: [${std.text.join(checks, ", ")}],\n")
             }
             // The unique index starts with the first key. Index the other direction too.
             indexes.push(fields[1].key.clone())
@@ -219,12 +234,44 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
             return 1
         }
         let record_streams = routing && std.sys.Fs.exists("app/channels.blood")? && std.sys.Fs.read_text("app/channels.blood")?.contains("pub fn record_attributes(")
-        let code = render(name, fields, Features {
+        let features = Features {
             nested: nested_writes, routing, callbacks, singles, singular_routes, singleton, record_streams, join, localized, versioned,
             selectors: singles && std.sys.Fs.read_text("config/nested.blood")?.contains("pub fn selection_forms("),
             replacement: singles && callbacks && std.sys.Fs.read_text("app/nested.blood")?.contains("pub enum Replacement"),
             routable: std.sys.Fs.exists("app/route_helpers.blood")?,
-        })
+        }
+        let code = render(name, fields, features)
+        if extending {
+            let current = std.sys.Fs.read_text("app/models/$name.blood")?
+            let header = current.split("pub struct Input {")[0]
+            let count = header.split("    pub r#").len() - 1
+            if count < 2 || count >= fields.len() {
+                std.sys.Stdio.eprintln("Specify the original declarations followed by the new join fields.")
+                return 1
+            }
+            let prior = render(name, parse_fields(args[pos + 1..pos + 1 + count], true)?, features)
+            let fileset = join_updates(name, prior, code, mode == "scaffold")
+            for item in fileset {
+                if std.sys.Fs.read_text(item.path)? != item.before {
+                    std.sys.Stdio.eprintln("The generated join differs from ${item.path}. No files written.")
+                    return 1
+                }
+            }
+            for field in fields[count..fields.len()] {
+                if field.unique || field.initial.is_empty() {
+                    std.sys.Stdio.eprintln("New join fields require a default and cannot be unique.")
+                    return 1
+                }
+                let version = changes.len() + 1
+                let key = "m${100000 + version}_add_join_field"
+                changes.push(key.clone())
+                pending.push(("db/migrate/$key.blood", join_migration(key, version, name, field, verify_join)))
+            }
+            let config = callback_registry(routes(resources, pages, changes, jobs, localized), models, callbacks)
+            extend_join(fileset, pending, config)?
+            std.sys.Stdio.eprintln("Updated $name and created ${pending.len()} migration(s)")
+            return 0
+        }
         models.push(name.clone())
         models.sort()
         let modern = std.sys.Fs.exists("app/live.blood")?

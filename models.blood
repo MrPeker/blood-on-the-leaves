@@ -216,9 +216,10 @@ priv struct Field {
     nullify: bool = false,
     via: str = "",
     targets: Vec<str> = [],
+    initial: str = "",
 }
 
-priv fn parse_fields(specs: [str]) -> Vec<Field> fails { std.Malformed } {
+priv fn parse_fields(specs: [str], join: bool = false) -> Vec<Field> fails { std.Malformed } {
     if specs.len == 0 || specs.len > 100 { fail std.Malformed { at: 0 } }
     let keys: Vec<str> = []
     let fields: Vec<Field> = []
@@ -275,7 +276,12 @@ priv fn parse_fields(specs: [str]) -> Vec<Field> fails { std.Malformed } {
         let unique = false
         let optional = false
         let nullify = false
+        let initial = ""
         for flag in parts[flags_at..parts.len()] {
+            if join && fields.len() >= 2 && initial.is_empty() && flag.starts_with("default=") {
+                initial = join_default(widget, flag[8..flag.len()].clone())?
+                continue
+            }
             if flag == "unique" && !unique { unique = true }
             else if flag == "optional" && !optional && widget == "references" { optional = true }
             else if flag == "nullify" && !nullify && widget == "references" { nullify = true }
@@ -298,7 +304,7 @@ priv fn parse_fields(specs: [str]) -> Vec<Field> fails { std.Malformed } {
         }
         keys.push(key.clone())
         let control = if money { "money:${parts[2]}" } else { widget.clone() }
-        fields.push(Field { key, kind, storage, bind, widget: control, parent, unique, optional, nullify })
+        fields.push(Field { key, kind, storage, bind, widget: control, parent, unique, optional, nullify, initial })
     }
     if fields.len() > 100 { fail std.Malformed { at: 0 } }
     fields
@@ -375,6 +381,8 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
     let rich: Vec<str> = []
     let schema: Vec<str> = []
     let pg_schema: Vec<str> = []
+    let copy_join = features.join
+    let defaults = ""
     let bindings: Vec<str> = []
     let assignments: Vec<str> = []
     let params: Vec<str> = []
@@ -388,10 +396,15 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
     for field in fields {
         let key = field.key
         let kind = field.kind
+        if kind == "str" { copy_join = false }
         let member = "r#$key"
         let column_kind = if field.optional { "Option<$kind>" } else { kind.clone() }
         members.push("    pub $member: $column_kind,\n")
-        let initial = if field.optional { " = .None" } else { "" }
+        let initial = if field.optional { " = .None" } else if !field.initial.is_empty() {
+            let value = literal(field.initial)
+            defaults.push("        if http.Form.get_cloned(pairs, \"$key\").is_none() { pairs.push((\"$key\", $value)) }\n")
+            if kind == "str" { " = $value" } else { " = ${field.initial}" }
+        } else { "" }
         inputs.push("    pub $member: $column_kind$initial,\n")
         if field.optional { patches.push("    @sql.Patch(not_null: false)\n") }
         patches.push("    pub $member: std.FieldPatch<$kind> = .Unchanged,\n")
@@ -519,6 +532,10 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
         }
         if !field.optional || field.via.is_empty() {
             let pg_definition = definition.replace("] ${field.storage} ", "] $pg_type ").replace("[", "\"").replace("]", "\"")
+            if !field.initial.is_empty() {
+                definition.push(" DEFAULT ${join_sql_default(field, false)}")
+                pg_definition.push(" DEFAULT ${join_sql_default(field, true)}")
+            }
             if date {
                 definition.push(" CHECK (length([$key]) = 10 AND [$key] >= '0001-01-01' AND date([$key], '+0 days') IS [$key])")
                 pg_definition.push(" CHECK (length(\"$key\") = 10 AND to_char(CAST(\"$key\" AS DATE), 'YYYY-MM-DD') = \"$key\")")
@@ -552,8 +569,8 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
         let pair = "UNIQUE (\"${fields[0].key}\", \"${fields[1].key}\")"
         schema.push(pair.clone())
         pg_schema.push(pair)
-        associations.push(join_methods(fields[0].parent, fields[1].parent))
-        associations.push(join_methods(fields[1].parent, fields[0].parent))
+        associations.push(join_methods(fields[0].parent, fields[1].parent, fields, copy_join))
+        associations.push(join_methods(fields[1].parent, fields[0].parent, fields, copy_join))
     }
     if features.routable {
         associations.push(ROUTE_RECORD.replace("@owners", owners)
@@ -574,8 +591,8 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
     let owner_check = if guards.is_empty() { "check_column(owner)?" } else {
         "let guards: Vec<str> = [${std.text.join(guards, ", ")}]\n        if !guards.contains(owner) { check_column(owner)? }\n        if term.is_empty() && order == \"id\" && !descending {\n            match owner {\n${collections}                _ => {},\n            }\n        }"
     }
-    let source = if features.join { MODEL.replace("@derive(std.Json", "@derive(Copy, std.Json") } else { MODEL.clone() }
-    let snapshot_copy = if features.join { "" } else { ".clone()" }
+    let source = if copy_join { MODEL.replace("@derive(std.Json", "@derive(Copy, std.Json") } else { MODEL.clone() }
+    let snapshot_copy = if copy_join { "" } else { ".clone()" }
     let scoped_view = if features.localized { SCOPED_VIEW } else { LEGACY_SCOPED_VIEW }
     let mutations = if versioned { LOCKED_WRITES } else { MODEL_WRITES }
     let model = transaction_code(source.replace("@mutations", mutations).replace("@associations", associations), callbacks)
@@ -610,12 +627,15 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
         schema: "CREATE TABLE [$name] (id INTEGER PRIMARY KEY AUTOINCREMENT$separator${std.text.join(schema, ", ")})",
         model: "${model.trim()}\n",
         controller: if routing {
+            let new_form = if defaults.is_empty() { " return editor(0, app.query(req)?, \"\", links) " }
+                else { "\n        let pairs = app.query(req)?\n${defaults}        return editor(0, pairs, \"\", links)\n    " }
             transaction_code(version_controller(versioned), callbacks)
+                .replace("@new_form", new_form)
                 .replace("@type_error", if formatted { "app.format_error(pairs, form_fields())" } else if features.localized { "\"errors.types\"" } else { "\"Check the field types.\"" })
                 .replace("@missing_error", if features.localized { "errors.required" } else { "Complete all fields." })
                 .replace("@nested_error", if features.localized { "errors.related" } else { "Check the related records." })
                 .replace("@constraint_error", if features.localized { "errors.unique" } else { "Check the unique values and related records." })
-                .replace("@copy_submission", if features.join { "@derive(Copy)\n" } else { "" })
+                .replace("@copy_submission", if copy_join { "@derive(Copy)\n" } else { "" })
                 .replace("@owned", if features.routable { "app.Routable.matches_route(row, links)" } else { LEGACY_OWNED })
                 .replace("@saved_path", if features.routable { "links.path_for(saved, .Show)?" } else { "links.member(saved.id)" })
                 .replace("@created_path", if features.routable { "links.path_for(created, .Show)?" } else { "links.member(created.id)" })
