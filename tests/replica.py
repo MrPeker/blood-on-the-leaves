@@ -286,6 +286,17 @@ def verify(base, databases, settings, replica, switch, name):
         assert seed in [item[field] for item in check_read(path)]
         assert seed in [item["title"] for item in check_read("/review")]
         assert check_read(f"/review/{parent}/1/{child}")
+        (daily,) = check_read("/spending?min=1234.50&max=1234.50")
+        assert daily["stats"]["sum"] == "123450"
+        assert "1,234.50" in check_read("/spending", html=True)
+        table, day, amount = (
+            ("visits", "visited_on", "cost")
+            if journal
+            else ("expenses", "spent_on", "amount")
+        )
+        totals = f"{path}/1/{table}?group={day}&stats={amount}&sort=_sum"
+        assert check_read(totals + "&min_sum=123450") == [daily]
+        assert check_read(totals + "&max_sum=123449") == []
         assert "<form" in check_read(path + "/1/edit", html=True)
         assert "data-live=" in check_read(f"/{child}/1", html=True)
         attachment = path + "/1/attachment"

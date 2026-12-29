@@ -2,7 +2,7 @@
 
 Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite by default. You can generate a PostgreSQL application for development and testing.
 
-[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.44.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.44.0/leaves-0.44.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
+[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.45.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.45.0/leaves-0.45.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
 
 ## Run a blog
 
@@ -81,7 +81,23 @@ let sites = app.resource_readings.scope().group(["site"])?
 let results = sites.having_count(2)?.order("_count", true)?.page(10)?.stats("elevation")?
 ```
 
-Filters select records before grouping. Count bounds select groups before pagination. A page contains whole groups. Each key is an array of strings or nulls. The database counts the records. Exact statistics load the selected groups into memory.
+Filters select records before grouping. Count and sum bounds select groups before pagination. Each key is an array of strings or nulls.
+
+In Board, use [group totals](https://leaves.mrpeker.com/docs#group-totals) to find days with at least 100 USD in expenses. Money fields use minor units. Each page includes all expenses for each selected day.
+
+```sh
+curl 'http://127.0.0.1:3000/expenses?group=spent_on&stats=amount&min_sum=10000&sort=_sum&direction=desc&limit=10'
+```
+
+```blood
+let days = app.resource_expenses.scope().group(["spent_on"])?
+let selected = days.having_sum("amount", .Some("10000"))?
+let totals = selected.order("_sum", true)?.page(10)?.stats("amount")?
+```
+
+Open [Daily spending](http://127.0.0.1:3000/spending) in Journal or Board. Enter filter values in lira or dollars. Both examples show up to 20 days per page.
+
+PostgreSQL calculates exact totals in the database. SQLite loads the values for all candidate groups when a filter or sort uses totals. Restrict the input before grouping large collections.
 
 ## Record local times
 
@@ -447,7 +463,7 @@ The journal accepts `POST /imports/posts`. The board accepts `POST /imports/proj
 | app/time_preferences.blood | Personal settings, allowed zones and stale form checks |
 | app/decimals.blood | Decimal input, validation and display |
 | app/decimal_math.blood | Decimal arithmetic, rounding and summaries |
-| app/groups.blood | Group keys, count bounds and grouped statistics |
+| app/groups.blood | Group keys, count and sum bounds, sorting and statistics |
 | app/zones.blood | Local time conversion and display, UTC validation and form fields |
 | app/channels.blood | Stream counters, database triggers and revision updates |
 | app/gateway_sessions.blood | Shared HTTPS sessions, login limits and revocation |
@@ -611,7 +627,9 @@ Leaves and the two examples use the [MIT + No Capture License, version 1.1](LICE
 
 ## Upgrading
 
-Install 0.44 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
+Install 0.45 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
+
+Version 0.45 adds sum filters and ordering. Update `app/groups.blood` and merge the collection controller changes. Check clients that use `min_sum`, `max_sum` or `sort=_sum`. Both examples add `GET /spending`. No schema changes are necessary from 0.44.
 
 Version 0.44 adds `app/groups.blood`. Copy this file from a fresh project. Merge the model and controller updates for each collection. Check clients that send `group`, `min_count` or `max_count`. The example review indexes add `count` to each JSON list entry. No schema changes are necessary from 0.43.
 
@@ -653,7 +671,7 @@ The design draws on the [Rails guides](https://guides.rubyonrails.org/). Leaves 
 
 | Area | Available now | Remaining work |
 | --- | --- | --- |
-| Models | Typed CRUD, optimistic locking, filters, association preloading, read-only association chains, many-to-many links with extra fields and ID lists, optional links with deletion rules, polymorphic references with one or many children, one-to-one and collection writes, optional child replacement, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination, decimal arithmetic, filtered decimal summaries, grouped counts, grouped statistics and constraints | Adding parent types without a schema change, grouped sums in filter conditions, cross-database associations, vertical partitioning and multiple replicas per primary |
+| Models | Typed CRUD, optimistic locking, filters, association preloading, read-only association chains, many-to-many links with extra fields and ID lists, optional links with deletion rules, polymorphic references with one or many children, one-to-one and collection writes, optional child replacement, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination, decimal arithmetic, filtered decimal summaries, grouped counts, grouped statistics, total filters and constraints | Adding parent types without a schema change, filtering and reporting on different measures in one group query, cross-database associations, vertical partitioning and multiple replicas per primary |
 | Controllers and views | Singular, multi-level nested and shallow resource routes, host and subdomain rules, prefixes, action filters, named paths, polymorphic paths and URLs, standalone pages, HTML forms, JSON, PATCH, custom routes, local and shared HTTPS sessions, origin checks, one-time notices, English and Turkish pages, calendar dates, UTC timestamps with application and account time zones, exact decimals with configurable precision and scale, fixed-currency amounts, translation helpers and development page refresh | Mounted engines and code reload within a running process |
 | Operations | SQLite and PostgreSQL migrations, pooled PostgreSQL connections with verified TLS, host-based sharding across independent clusters and optional standby reads, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery, a service launcher, JSON access logs, health checks and local Prometheus metrics | Multi-node orchestration, distributed tracing, alerts and disaster recovery drills at scale |
 | Other Rails components | Shared layout, fingerprinted assets, automatic stylesheet updates, CSS and script references, binary attachments, inbound mailboxes, outgoing mail queue, sendmail adapter, cache, inline formatting, named and per-record WebSocket subscriptions, ordered JSON broadcasts, transactional channel actions and reader/editor roles | Provider-specific mail adapters, automatic replies, visual editor, durable event delivery and replay, account recovery, per-record permissions |

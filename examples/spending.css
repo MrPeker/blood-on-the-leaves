@@ -1,0 +1,18 @@
+.spending-filters {
+  display: flex;
+  gap: 18px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 24px 0;
+}
+.spending-filters label { flex: 1 1 14rem; min-width: 0; }
+.spending-filters input { margin-bottom: 0; }
+.spending-day {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px 18px;
+  overflow-wrap: anywhere;
+}
+.spending-day small { display: block; }
+.spending-day strong { font-variant-numeric: tabular-nums; }

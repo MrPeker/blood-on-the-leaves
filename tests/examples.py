@@ -498,6 +498,14 @@ def check_decimals(app, options):
             f"group={label}&min_count=-1",
             f"group={label}&min_count=2&max_count=1",
             f"group={label}&max_count=bad",
+            "min_sum=1",
+            f"stats={key}&max_sum=2",
+            f"group={label}&min_sum=0",
+            f"group={label}&sort=_sum",
+            f"group={label}&stats={key}&min_sum=",
+            f"group={label}&stats={key}&min_sum=0&min_sum=1",
+            f"group={label}&stats={key}&max_sum=1e3",
+            f"group={label}&stats={key}&max_sum=1.0&min_sum=1.000001",
             "min_count=1",
             "max_count=1",
             f"group={label}&q=Sample&q=Other",
@@ -547,6 +555,45 @@ def check_decimals(app, options):
             }
             for value in distinct[::-1][1:4]
         ]
+        ranked = path + f"?group={key}&q=Sample&stats={key}&sort=_sum"
+        per_value = [
+            {
+                "key": [value],
+                "stats": expected_stats([r for r in made if r[key] == value]),
+            }
+            for value in distinct
+        ]
+        per_value.sort(key=lambda entry: Decimal(entry["stats"]["sum"]))
+        assert request(port, "GET", ranked, 200) == per_value
+        assert (
+            request(
+                port,
+                "GET",
+                ranked + "&min_sum=0&max_sum=4&direction=desc&limit=1&offset=1",
+                200,
+            )
+            == [
+                item
+                for item in reversed(per_value)
+                if 0 <= Decimal(item["stats"]["sum"]) <= 4
+            ][1:2]
+        )
+        assert request(
+            port, "GET", ranked + "&min_sum=4&max_sum=4.00&min_count=2", 200
+        ) == [{"key": [made[2][key]], "stats": expected_stats([made[2], made[-1]])}]
+        assert (
+            request(port, "GET", ranked + f"&min_sum={prior}1&limit=1", 200)
+            == per_value[-1:]
+        )
+        assert (
+            request(port, "GET", ranked + f"&max_sum=-{prior}1&limit=1", 200)
+            == per_value[:1]
+        )
+        assert (
+            request(port, "GET", ranked + "&offset=9223372036854775807&limit=1", 200)
+            == []
+        )
+        assert request(port, "GET", ranked + "&min_sum=1&limit=0", 200) == []
         order = [3, 1, 9, 5, 4, 6, 2, 10, 7, 8, 0]
         for direction, positions in [
             ("asc", order),
@@ -855,6 +902,87 @@ def check_time_zones(app, options):
         assert "12/31/1969 23:59:59 UTC+00:00" in page(port, member)
         request(port, "DELETE", member + "?lock_version=2", 204)
         assert request(port, "GET", path, 200) == [seed]
+
+
+def check_spending(app, options):
+    if app.name == "journal":
+        feed, path, day, money, unit = (
+            "/read",
+            "/posts/1/visits",
+            "visited_on",
+            "cost",
+            "TRY",
+        )
+        extra = {}
+    else:
+        feed, path, day, money, unit = (
+            "/board",
+            "/projects/1/expenses",
+            "spent_on",
+            "amount",
+            "USD",
+        )
+        extra = {"description": "Materials"}
+    report = "/spending"
+    amounts = report + "?min=1.00&max=1.20"
+    with server(app, **options) as port:
+        assert "href='/spending'" in page(port, feed)
+        assert f"1,234.50 {unit}" in page(port, report)
+        assert f"1.234,50 {unit}" in page(port, report, "tr")
+        assert "No results." in page(port, amounts)
+        for invalid in [
+            "min=1&max=0",
+            "max=1.234",
+            "min=x",
+            "min=1&min=2",
+            "offset=-1",
+            "offset=1&offset=0",
+        ]:
+            request(port, "GET", report + "?" + invalid, 400)
+        fixtures = [(i + 1, 100 + i) for i in range(21)]
+        fixtures.extend(
+            [(22, -500), (23, 2**63 - 1), (23, 2**63 - 1), (24, 101), (24, -1)]
+        )
+        created = [
+            request(
+                port,
+                "POST",
+                path,
+                201,
+                {day: f"2025-01-{n:02d}", money: amount, **extra},
+            )
+            for n, amount in fixtures
+        ]
+        top = request(port, "GET", report + "?min=184467440737095516.14", 200)
+        assert len(top) == 1 and top[0]["stats"]["sum"] == "18446744073709551614"
+        assert f"184,467,440,737,095,516.14 {unit}" in page(port, report)
+        (refund,) = request(port, "GET", report + "?max=-5", 200)
+        assert refund["stats"]["sum"] == "-500"
+        first = page(port, amounts)
+        assert (
+            "rel='next' href='/spending?min=1.00&amp;max=1.20&amp;offset=20'" in first
+        )
+        assert first.count("<time ") == 20
+        assert request(port, "GET", amounts, 200)[-1]["key"] == ["2025-01-02"]
+    with server(app, **options) as port:
+        last = amounts + "&offset=20"
+        html = page(port, last)
+        assert "rel='prev' href='/spending?min=1.00&amp;max=1.20&amp;offset=0'" in html
+        assert "rel='next'" not in html
+        assert html.count("<time ") == 2
+        a, b = request(port, "GET", last, 200)
+        assert [a["key"], b["key"]] == [["2025-01-01"], ["2025-01-24"]]
+        assert b["stats"]["count"] == 2 and b["stats"]["sum"] == "100"
+        assert request(port, "GET", report + "?min=1,00&max=1", 200) == [a, b]
+        grouped = (
+            path
+            + f"?group={day}&stats={money}&min_sum=100&max_sum=120&sort=_sum&direction=desc&offset=20"
+        )
+        assert request(port, "GET", grouped, 200) == [a, b]
+        for row in created:
+            request(port, "DELETE", f"{path}/{row['id']}?lock_version=0", 204)
+        assert request(port, "GET", amounts, 200) == []
+    print(app.name, "daily totals, exact filters, ties, refunds and restart passed")
 
 
 def check_formats(app, options):
@@ -2084,9 +2212,12 @@ def verify_assets(port, app, route):
         assert data == (output / file).read_text()
         if name == "application.css":
             imports = [
-                "/assets/" + manifest[f] for f in ("base.css", app.name + ".css")
+                "/assets/" + manifest[f]
+                for f in ("base.css", app.name + ".css", "spending.css")
             ]
-            assert data.index(imports[0]) < data.index(imports[1])
+            assert (
+                data.index(imports[0]) < data.index(imports[1]) < data.index(imports[2])
+            )
 
 
 def check_journal_metrics(app, options):
@@ -2610,6 +2741,8 @@ def verify(base, databases=None):
     check_time_zones(base / "board", options)
     check_formats(base / "journal", journal_options)
     check_formats(base / "board", options)
+    check_spending(base / "journal", journal_options)
+    check_spending(base / "board", options)
     singular_paths(base / "journal", journal_options, "/masthead")
     singular_paths(base / "journal", journal_options, "/posts/:post_id/location")
     if "LEAVES_DATABASE_URL" not in journal_options:

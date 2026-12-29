@@ -24,7 +24,7 @@ priv fn render(locale: app.Locale, zone: app.Zone) -> http.Response needs { sql.
         .None => "<a href='${app.new_polymorphic_path(app.resource_mastheads.collection())?}'>${locale.text("journal.title")}</a>",
     }
     let header = "<header $streams><h1>$heading</h1><a class='button' href='/posts/new'>${locale.text("journal.write")}</a></header>"
-    header.push("<p><a href='/topics'>${locale.text("topics.all")}</a> · <a href='/topics/new'>${locale.text("topics.new")}</a></p>")
+    header.push("<p><a href='/topics'>${locale.text("topics.all")}</a> · <a href='/topics/new'>${locale.text("topics.new")}</a> · <a href='/spending'>${locale.text("spending.title")}</a></p>")
     let shortcut = ""
     let body = ""
     if posts.is_empty() { body.push("<p>${locale.text("journal.empty")}</p>") }

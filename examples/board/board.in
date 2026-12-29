@@ -10,7 +10,7 @@ priv fn render(locale: app.Locale, zone: app.Zone) -> http.Response needs { sql.
     let streams = app.live_attributes(["BoardChannel", "TasksChannel"])?
     let recent = app.cache_read("recent-tasks")? ?? ""
     let header = "<header $streams><h1>${locale.text("board.title")}</h1><a class='button' href='/projects/new'>${locale.text("board.new")}</a></header>"
-    header.push("<p><a href='/members'>${locale.text("members.all")}</a> · <a href='/members/new'>${locale.text("members.new")}</a></p>")
+    header.push("<p><a href='/members'>${locale.text("members.all")}</a> · <a href='/members/new'>${locale.text("members.new")}</a> · <a href='/spending'>${locale.text("spending.title")}</a></p>")
     let shortcut = ""
     let body = ""
     let projects = app.resource_projects.scope().order("name")?.load()?

@@ -2,6 +2,13 @@ namespace app
 
 priv fn application_message(locale: Locale, key: str) -> Option<str> {
     let pair = match key {
+        "spending.title" => ("Daily spending", "Günlük harcamalar"),
+        "spending.count" => ("Expenses · %{count}", "Giderler · %{count}"),
+        "spending.min" => ("Minimum total", "En düşük toplam"),
+        "spending.max" => ("Maximum total", "En yüksek toplam"),
+        "spending.apply" => ("Filter", "Filtrele"),
+        "spending.clear" => ("Clear", "Temizle"),
+        "spending.invalid" => ("Enter amounts with up to two decimal places. The minimum must not exceed the maximum.", "En fazla iki ondalık basamak kullanın. Alt sınır üst sınırı geçemez."),
         "review.list" => ("Tasks by project", "Projeye göre görevler"),
         "review.desk" => ("Task desk", "Görev masası"),
         "review.add" => ("Add task", "Görev ekle"),

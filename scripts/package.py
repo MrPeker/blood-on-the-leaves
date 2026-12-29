@@ -45,6 +45,8 @@ paths = [
     "examples/build.sh",
     "examples/import.in",
     "examples/review.in",
+    "examples/spending.in",
+    "examples/spending.css",
     "examples/assignment.in",
     "examples/source.in",
     ".gitignore",

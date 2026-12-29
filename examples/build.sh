@@ -363,13 +363,21 @@ review = Path(sys.argv[3]).read_text()
 Path("app/controllers/review.blood").write_text(
     review.replace("@parent", parent).replace("@child", name).replace("@field", main_field).replace("@owner", key)
 )
+spending = Path(sys.argv[2]).with_name("spending.in").read_text()
+report = (("visits", "visited_on", "cost", "TRY", "/read", "journal") if name == "comments"
+          else ("expenses", "spent_on", "amount", "USD", "/board", "board"))
+for slot, value in zip(("resource", "date", "amount", "currency", "feed", "home"), report):
+    spending = spending.replace("@" + slot, value)
+Path("app/controllers/spending.blood").write_text(spending)
 routes = f"""
         Endpoint {{ method: .Post, path: "/imports/{parent}", id: CUSTOM_BASE + 1 }},
         Endpoint {{ method: .Get, path: "/review", id: CUSTOM_BASE + 2, replica: true, rule: HostRule {{ host: "localhost" }} }},
-        Endpoint {{ method: .Get, path: "/review", id: CUSTOM_BASE + 3, replica: true, rule: HostRule {{ host: "desk.localhost" }} }},"""
+        Endpoint {{ method: .Get, path: "/review", id: CUSTOM_BASE + 3, replica: true, rule: HostRule {{ host: "desk.localhost" }} }},
+        Endpoint {{ method: .Get, path: "/spending", id: CUSTOM_BASE + 4, replica: true }},"""
 handlers = """    if req.route_id == CUSTOM_BASE + 1 { return import_rows(req)? }
     if req.route_id == CUSTOM_BASE + 2 { return review_index(req, false)? }
     if req.route_id == CUSTOM_BASE + 3 { return review_index(req, true)? }
+    if req.route_id == CUSTOM_BASE + 4 { return spending_index(req)? }
     fail .NotFound"""
 config.write_text(
     custom.replace(line, line + routes)
@@ -409,6 +417,7 @@ cp "$src/favicon.svg" app/assets/images/
 styles=app/assets/stylesheets
 mv "$styles/application.css" "$styles/base.css"
 cp "$src/style.css" "$styles/$1.css"
-printf '@import "base.css";\n@import "%s.css";\n' "$1" > "$styles/application.css"
+cp "$root/examples/spending.css" "$styles/"
+printf '@import "base.css";\n@import "%s.css";\n@import "spending.css";\n' "$1" > "$styles/application.css"
 leaves assets:precompile
 leaves check

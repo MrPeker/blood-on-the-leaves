@@ -1,6 +1,6 @@
 # Project board
 
-An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.44 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
+An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.45 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
 Run these commands from this directory. Seed a new database once.
 
@@ -26,6 +26,19 @@ Select **Open recent task** to view a task that someone recently saved. The link
 The [model callback](https://leaves.mrpeker.com/docs#callbacks) in `app/models/tasks.blood` stores the ID after the transaction commits. A rejected edit keeps the previous link. Direct SQL and seed data skip the callback.
 
 Use local test data only in development. The server listens on loopback. The default configuration lets any local client change data.
+
+## Daily spending
+
+Open [Daily spending](http://127.0.0.1:3000/spending) to see totals for all projects. The report adds the expenses for each day. Refunds reduce the total. Days with equal totals appear in date order.
+
+Enter `1234.50` in both fields to find the sample day. Use dollars (USD). You can use a point or comma for the decimal separator. Select **Clear** to remove both filters. Add a second entry on that date and reload the report.
+
+```sh
+curl 'http://127.0.0.1:3000/spending?min=1234.50&max=1234.50'
+curl 'http://127.0.0.1:3000/expenses?group=spent_on&stats=amount&min_sum=123450&max_sum=123450&sort=_sum&direction=desc'
+```
+
+The report accepts major units and returns JSON statistics in minor units. It shows 20 days per page. Use `offset=20` for the second page. The collection accepts bounds in minor units. See [Group totals](https://leaves.mrpeker.com/docs#group-totals) and `app/controllers/spending.blood`.
 
 ## Review tasks on two hosts
 
@@ -483,7 +496,7 @@ The first notice appears on the board. The second appears only on the page for t
 
 A notice appears as plain text. It does not reload the page. New subscribers receive future messages only. The database retains up to 256 messages across all channels. Keep sensitive data out of messages and shell arguments. See [live updates](https://leaves.mrpeker.com/docs#access).
 
-Back up the database. Update the application, launcher and gateway together to 0.44. Keep existing migrations. Version 0.44 adds grouped queries and uses the 0.43 schema. Version 0.43 adds decimal calculations and uses the 0.42 schema. Version 0.42 adds two migrations for `estimates`. Version 0.41 adds an account settings table during migration. Version 0.40 adds two migrations for `milestones`. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
+Back up the database. Update the application, launcher and gateway together to 0.45. Keep existing migrations. Version 0.45 adds the daily report and uses the 0.44 schema. Version 0.44 adds grouped queries and uses the 0.43 schema. Version 0.43 adds decimal calculations and uses the 0.42 schema. Version 0.42 adds two migrations for `estimates`. Version 0.41 adds an account settings table during migration. Version 0.40 adds two migrations for `milestones`. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
 
 Open `/board` over HTTPS. Run `./app-server broadcast BoardChannel` in the same database environment to refresh connected pages. Run `./app-server broadcast ReviewChannel` to notify subscribers to the editor-only channel. The board does not subscribe to that channel.
 

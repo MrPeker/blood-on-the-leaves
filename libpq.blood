@@ -531,7 +531,7 @@ test "PostgreSQL placeholders preserve literals and comments" {
 "###
 
 priv const LIBPQ: str = r###"        if action == "about" {
-            std.sys.Stdio.write_out("Leaves 0.44.0\nEnvironment: $env\nDatabase: PostgreSQL (libpq)\n")?
+            std.sys.Stdio.write_out("Leaves 0.45.0\nEnvironment: $env\nDatabase: PostgreSQL (libpq)\n")?
             return
         }
         let shards = configured_shards(action == "server")?

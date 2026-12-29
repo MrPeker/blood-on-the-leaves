@@ -159,6 +159,17 @@ def verify_estimate_totals(env, call, reader, editor, project_id):
     assert bulk["stats"]["count"] == 100
     (next_page,) = call("GET", groups + "&offset=1", 200, reader)
     assert next_page["key"] == ["Proofread"] and next_page["stats"]["sum"] == "0.125"
+    totals = stats + "&group=activity&sort=_sum&limit=1"
+    call("GET", totals, 401)
+    assert call("GET", totals + "&min_sum=0.1250001", 200, reader) == [bulk]
+    assert call("GET", totals + "&min_sum=0.125&max_sum=0.125", 200, reader) == [
+        next_page
+    ]
+    assert call("GET", totals + "&max_sum=100&offset=1", 200, reader) == [bulk]
+    assert call("GET", totals + "&min_count=2&max_sum=99.999", 200, reader) == []
+    call("GET", totals + "&min_sum=1.1&max_sum=1.09", 400, reader)
+    call("GET", "/spending", 401)
+    assert call("GET", "/spending?min=0", 200, reader) == []
     assert call("GET", path + "?group=activity&min_count=2", 200, reader) == [
         {"key": ["Review"], "count": 100}
     ]

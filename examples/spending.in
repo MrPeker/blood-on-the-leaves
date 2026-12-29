@@ -1,0 +1,65 @@
+namespace app
+
+// A day's total can exceed the range of one payment.
+priv fn spending_bound(input: str) -> Option<str> fails { sql.Error } {
+    if input.is_empty() { return .None }
+    let amount = parse_decimal(input.replace(",", "."), "decimal:40:2") ?? fail sql.Error.Usage
+    .Some(amount.replace(".", ""))
+}
+
+priv fn spending_rows(low: str, high: str, offset: i64, size: i64) -> Vec<GroupStats> needs { sql.Db } fails { sql.Error } {
+    let groups = resource_@resource.scope().group(["@date"])?
+    let selected = groups.having_sum("@amount", spending_bound(low)?, spending_bound(high)?)?
+    selected.order("_sum", true)?.page(size, offset)?.stats("@amount")?
+}
+
+priv fn spending_index(req: http.Request) -> http.Response needs { sql.Db } fails { sql.Error, http.Answered } {
+    let locale = locale_for(req)
+    let pairs = query(req)?
+    let seen: Vec<str> = []
+    for pair in pairs {
+        if pair.0 != "min" && pair.0 != "max" && pair.0 != "offset" { continue }
+        if seen.contains(pair.0) { fail reject(400) }
+        seen.push(pair.0.clone())
+    }
+    let low = (http.Form.get_cloned(pairs, "min") ?? "").trim()
+    let high = (http.Form.get_cloned(pairs, "max") ?? "").trim()
+    let offset = page_number(pairs, "offset", 0)?
+    let title = locale.text("spending.title")
+    let body = "<header><h1>$title</h1><a href='@feed'>${locale.text("@home.title")}</a></header>"
+    body.push("<form class='spending-filters' method='get' action='/spending'><label>${locale.text("spending.min")} (@currency)<input name='min' inputmode='decimal' value='${html.escape_attr(low)}'></label>")
+    body.push("<label>${locale.text("spending.max")} (@currency)<input name='max' inputmode='decimal' value='${html.escape_attr(high)}'></label>")
+    body.push("<button>${locale.text("spending.apply")}</button> <a href='/spending'>${locale.text("spending.clear")}</a></form>")
+    let rows = spending_rows(low, high, offset, if wants_html(req) { 21 } else { 20 }) catch {
+        sql.Error.Usage => {
+            if !wants_html(req) { fail reject(400) }
+            body.push("<p role='alert'>${locale.text("spending.invalid")}</p>")
+            return layout(400, title, body, locale)
+        },
+        _ => ?,
+    }
+    if !wants_html(req) { return http.Response.json(200, rows) }
+    if rows.is_empty() { body.push("<p>${locale.text("review.empty")}</p>") }
+    for i in 0..rows.len() {
+        if i == 20 { break }
+        let row = rows[i]
+        let .Some(day) = row.key[0] else { fail .Decode }
+        let total = Decimal.parse(row.stats.sum) ?? fail sql.Error.Decode
+        let major = total.divide(Decimal.integer(100), 2) ?? fail sql.Error.Decode
+        let count = locale.text("spending.count", [("count", "${row.stats.count}")])
+        body.push("<article class='spending-day'><div><time datetime='${html.escape_attr(day)}'>${html.escape_text(locale.date(day, .Long))}</time><small>$count</small></div>")
+        body.push("<strong>${locale.decimal(major.to_str())} @currency</strong></article>")
+    }
+    let link = "/spending?min="
+    std.url.encode_component(mut link, low)
+    link.push("&amp;max=")
+    std.url.encode_component(mut link, high)
+    if offset > 0 {
+        let previous = if offset > 20 { offset - 20 } else { 0 }
+        body.push("<a rel='prev' href='$link&amp;offset=$previous'>${locale.text("review.previous")}</a> ")
+    }
+    if rows.len() > 20 {
+        body.push("<a rel='next' href='$link&amp;offset=${offset + 20}'>${locale.text("review.next")}</a>")
+    }
+    layout(200, title, body, locale)
+}

@@ -1,6 +1,6 @@
 namespace leaves
 
-priv const USAGE: str = r#"Blood on the Leaves 0.44.0
+priv const USAGE: str = r#"Blood on the Leaves 0.45.0
   leaves new DIRECTORY [--database=postgresql|libpq]
   leaves generate scaffold Post title:string body:text published:boolean
   leaves generate scaffold Invoice amount:money:USD --lock
@@ -165,7 +165,7 @@ priv fn execute(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
     }
     let action = args[0]
     if action == "--version" || action == "-v" {
-        std.sys.Stdio.write_out("Leaves 0.44.0\n")?
+        std.sys.Stdio.write_out("Leaves 0.45.0\n")?
         return 0
     }
     if action == "new" && (args.len() == 2 || args.len() == 3) {
