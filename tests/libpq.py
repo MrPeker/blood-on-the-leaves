@@ -390,6 +390,11 @@ def verify_service(base, options):
     task("server", ok=False)
     task("db:migrate")
     task("db:verify")
+    psql(env, "ALTER TABLE expenses ALTER COLUMN lock_version DROP DEFAULT")
+    task("db:verify", ok=False)
+    task("server", ok=False)
+    psql(env, "ALTER TABLE expenses ALTER COLUMN lock_version SET DEFAULT 0")
+    task("db:verify")
     psql(
         env,
         "ALTER TABLE memberships DROP CONSTRAINT memberships_project_id_member_id_key",
@@ -499,6 +504,48 @@ def verify_service(base, options):
             "brief_attributes": {"id": brief["id"], "summary": "Publish next week"}
         }
         path = f"/projects/{saved['id']}"
+        expenses = path + "/expenses"
+        expense = call(
+            "POST",
+            expenses,
+            201,
+            editor,
+            {
+                "spent_on": "2024-01-15",
+                "description": "Transport",
+                "amount": 4200,
+            },
+        )
+        assert expense["lock_version"] == 0
+        expense_url = f"{expenses}/{expense['id']}"
+        call("PATCH", expense_url, 403, reader, {"lock_version": 0, "amount": 5})
+        with ThreadPoolExecutor(2) as clients:
+            results = list(
+                clients.map(
+                    lambda value: call(
+                        "PATCH",
+                        expense_url,
+                        (200, 409),
+                        editor,
+                        {"lock_version": 0, "amount": value},
+                    ),
+                    [1200, 7600],
+                )
+            )
+        assert sorted(results) == [200, 409]
+        winner = call("GET", expense_url, 200, reader)
+        assert winner == {
+            **expense,
+            "amount": [1200, 7600][results.index(200)],
+            "lock_version": 1,
+        }
+        call("DELETE", expense_url + "?lock_version=0", 409, editor)
+        assert call("GET", expense_url, 200, reader) == winner
+        call("DELETE", expense_url + "?lock_version=1", 204, editor)
+        call("GET", expense_url, 404, reader)
+        print(
+            "Concurrent expense edits preserved the winner and refused a stale delete"
+        )
         call("PATCH", path, 403, reader, change)
         call("PATCH", path, 200, editor, change)
         assert call("GET", "/briefs", 200, reader) == [

@@ -280,6 +280,7 @@ priv struct Change {
     pg_up: str = "", pg_down: str = "",
     before_down: Vec<str> = [], pg_before_down: Vec<str> = [],
     link_table: str = "", clear_triggers: Vec<(str, str, str)> = [],
+    lock_table: str = "",
     unique_links: Vec<(str, str)> = [],
     unique_pairs: Vec<(str, str, str)> = [],
 }
@@ -382,9 +383,26 @@ priv fn verify_unique_link(table: str, column: str, other: str = "") needs { sql
     fail .Usage
 }
 
+@derive(sql.Row)
+priv struct ColumnInfo { name: str, r#type: str, notnull: i64, dflt_value: Option<str> }
+
+priv fn verify_version(table: str) needs { sql.Db } fails { sql.Error } {
+    if postgres() {
+        let query = "SELECT count(*) FROM information_schema.columns WHERE table_schema=current_schema() AND table_name=? AND column_name='lock_version' AND data_type='bigint' AND is_nullable='NO' AND column_default IN ('0','0::bigint')"
+        if sql.scalar<i64>(query, [sql.text(table)])? != 1 { fail .Usage }
+        return
+    }
+    let name = table.replace("'", "''")
+    for field in sql.query_as<ColumnInfo>("PRAGMA table_info('$name')", [])? {
+        if field.name == "lock_version" && field.r#type == "INTEGER" && field.notnull == 1 && field.dflt_value == .Some("0") { return }
+    }
+    fail .Usage
+}
+
 priv fn verify_schema() needs { sql.Db } fails { sql.Error } {
     if applied()?.len() != history().len() { fail .Usage }
     for change in history() {
+        if !change.lock_table.is_empty() { verify_version(change.lock_table)? }
         for pair in change.unique_links { verify_unique_link(pair.0, pair.1)? }
         for link in change.unique_pairs { verify_unique_link(link.0, link.1, link.2)? }
         for pair in change.clear_triggers {
@@ -419,8 +437,7 @@ priv fn verify_schema() needs { sql.Db } fails { sql.Error } {
 
 // The SQLite driver rejects DROP COLUMN while a trigger can reference the table.
 // Suspend only generated triggers and restore them in the same transaction.
-priv fn undo_link(change: Change) needs { sql.Db } fails { sql.Error } {
-    let table = change.link_table
+priv fn undo_columns(change: Change, table: str) needs { sql.Db } fails { sql.Error } {
     let tracked = has_table("leaves_files_$table")?
     if tracked {
         for kind in ["change", "stream", "record"] {
@@ -464,7 +481,8 @@ priv fn rollback() -> str needs { sql.Db } fails { sql.Error } {
                     let _ = sql.exec("DROP TABLE IF EXISTS leaves_live_$name", [])?
                 }
             }
-            if !postgres() && !change.link_table.is_empty() { return undo_link(change)? }
+            if !postgres() && !change.link_table.is_empty() { return undo_columns(change, change.link_table)? }
+            if !postgres() && !change.lock_table.is_empty() { return undo_columns(change, change.lock_table)? }
             let down = if postgres() && !change.pg_down.is_empty() { change.pg_down.clone() } else { change.down.clone() }
             if postgres() {
                 for step in change.pg_before_down { let _ = sql.exec(step, [])? }
@@ -549,7 +567,7 @@ pub fn index(@context) -> http.Response {
 
 priv const SQLITE: str = r###"        let file = std.sys.Env.var("LEAVES_DATABASE") ?? "$env.sqlite3"
         if action == "about" {
-            std.sys.Stdio.write_out("Leaves 0.31.0\nEnvironment: $env\nDatabase: $file\n")?
+            std.sys.Stdio.write_out("Leaves 0.32.0\nEnvironment: $env\nDatabase: $file\n")?
             return
         }
         if production {
@@ -564,7 +582,7 @@ priv const SQLITE: str = r###"        let file = std.sys.Env.var("LEAVES_DATABAS
 "###
 
 priv const POSTGRES: str = r###"        if action == "about" {
-            std.sys.Stdio.write_out("Leaves 0.31.0\nEnvironment: $env\nDatabase: PostgreSQL\n")?
+            std.sys.Stdio.write_out("Leaves 0.32.0\nEnvironment: $env\nDatabase: PostgreSQL\n")?
             return
         }
         if production {

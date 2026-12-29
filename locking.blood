@@ -1,0 +1,168 @@
+namespace leaves
+
+priv const LOCKING: str = r###"namespace app
+
+@derive(Copy)
+pub struct StaleRecord {
+    pub id: i64,
+    pub expected: i64,
+}
+
+priv fn expected_version(version: Option<i64>, existing: bool, identity: i64, supplied: Option<i64>) -> i64 fails { http.Answered } {
+    if existing {
+        let value = version ?? fail reject(422)
+        if value < 0 { fail reject(422) }
+        if identity > 0 {
+            let id = supplied ?? fail reject(422)
+            if id <= 0 { fail reject(422) }
+            if id != identity { fail reject(409) }
+        }
+        return value
+    }
+    if version.is_some() { fail reject(422) }
+    0
+}
+
+pub fn form_version(pairs: [(str, str)], existing: bool, identity: i64 = 0) -> i64 fails { http.Answered } {
+    let supplied: Option<i64> = .None
+    let version: Option<i64> = .None
+    for pair in pairs {
+        if identity > 0 && pair.0 == "_record_id" {
+            if supplied.is_some() || !digits_only(pair.1) { fail reject(422) }
+            supplied = .Some(std.num.parse_i64(pair.1) ?? fail reject(422))
+        }
+        if pair.0 != "lock_version" { continue }
+        if version.is_some() || !digits_only(pair.1) { fail reject(422) }
+        version = .Some(std.num.parse_i64(pair.1) ?? fail reject(422))
+    }
+    expected_version(version, existing, identity, supplied)?
+}
+
+pub fn json_version(item: std.json.Value, existing: bool, identity: i64 = 0, identity_key: str = "_record_id") -> i64 fails { http.Answered } {
+    let .Object { keys, values } = item else { fail reject(422) }
+    let supplied: Option<i64> = .None
+    let version: Option<i64> = .None
+    for i in 0..keys.len() {
+        if identity > 0 && keys.get(i) == identity_key {
+            if supplied.is_some() { fail reject(422) }
+            supplied = .Some(values.get(i).as_i64() ?? fail reject(422))
+        }
+        if keys.get(i) != "lock_version" { continue }
+        if version.is_some() { fail reject(422) }
+        version = .Some(values.get(i).as_i64() ?? fail reject(422))
+    }
+    expected_version(version, existing, identity, supplied)?
+}
+
+pub fn version_pairs(move pairs: Vec<(str, str)>, version: i64) -> Vec<(str, str)> {
+    pairs.push(("lock_version", "$version"))
+    move pairs
+}
+
+pub fn version_input(pairs: [(str, str)], prefix: str = "") -> str {
+    let version = http.Form.get_cloned(pairs, "lock_version") ?? ""
+    let name = if prefix.is_empty() { "lock_version" } else { "${prefix}[lock_version]" }
+    "<input type='hidden' name='$name' value='${html.escape_attr(version)}'>"
+}
+"###
+
+// Each guarded write compares the version in SQL, even after a callback has run.
+priv const LOCKED_WRITES: str = r###"priv fn insert(mut tx: app.Transaction, input: Input) -> Record needs { sql.Db } fails { sql.Error } {
+    let draft = Record {
+        id: 0, lock_version: 0,
+@from_input    }
+    on_change(.BeforeSave, draft)?
+    on_change(.BeforeCreate, draft)?
+    let saved = sql.returning_one<Record>(
+        "INSERT INTO \"@name\" (@insert_columns) VALUES (@params) RETURNING id, @columns", [@bindings],
+    )?
+    tx.remember("@name:${saved.id}", .Create, .Row_@name { row: saved.clone() })
+    on_change(.AfterCreate, saved)?
+    on_change(.AfterSave, saved)?
+    saved
+}
+
+priv fn checked_row(id: i64, expected: i64) -> Record needs { sql.Db } fails { sql.Error, app.StaleRecord } {
+    let row = locked(id)?
+    if row.lock_version != expected { fail app.StaleRecord { id, expected } }
+    row
+}
+
+priv fn save(mut tx: app.Transaction, id: i64, input: Input, expected: i64) -> Record needs { sql.Db } fails { sql.Error, app.StaleRecord } {
+    let _ = checked_row(id, expected)?
+    write_update(mut tx, id, input, expected)?
+}
+
+priv fn write_update(mut tx: app.Transaction, id: i64, input: Input, expected: i64) -> Record needs { sql.Db } fails { sql.Error, app.StaleRecord } {
+    if expected == 9223372036854775807 { fail sql.Error.Constraint }
+    let draft = Record {
+        id, lock_version: expected,
+@from_input    }
+    on_change(.BeforeSave, draft)?
+    on_change(.BeforeUpdate, draft)?
+    let params: Vec<sql.Val> = [@bindings]
+    params.push(sql.int(id))
+    params.push(sql.int(expected))
+    if sql.exec("UPDATE \"@name\" SET @assignments, lock_version = lock_version + 1 WHERE id = ? AND lock_version = ?", params)? != 1 {
+        fail app.StaleRecord { id, expected }
+    }
+    let saved = find(id)?
+@changed    on_change(.AfterUpdate, saved)?
+    on_change(.AfterSave, saved)?
+    saved
+}
+
+priv fn change(mut tx: app.Transaction, id: i64, input: Patch, expected: i64) -> Record needs { sql.Db } fails { sql.Error, app.StaleRecord } {
+    let draft = checked_row(id, expected)?
+    let changed = false
+@apply_patch    if !changed { return draft }
+    write_update(mut tx, id, Input {
+@draft_input    }, expected)?
+}
+
+priv fn remove_row(mut tx: app.Transaction, id: i64, expected: i64) needs { sql.Db } fails { sql.Error, app.StaleRecord } {
+    let row = checked_row(id, expected)?
+    on_change(.BeforeDestroy, row)?
+    if sql.exec("DELETE FROM \"@name\" WHERE id = ? AND lock_version = ?", [sql.int(id), sql.int(expected)])? != 1 {
+        fail app.StaleRecord { id, expected }
+    }
+@deleted    on_change(.AfterDestroy, row)?
+}
+"###
+
+priv const STALE_HTTP: str = r#" catch { app.StaleRecord { .. } => fail app.reject(409), _ => ?, }"#
+
+priv const DELETE_CONFLICT: str = r###" catch {
+                    http.Answered { answer } => {
+                        if answer.status != 409 { return answer }
+                        let locale = links.locale
+                        let title = locale.t("errors.stale_delete")
+                        let body = "<h1 role='alert'>${html.escape_text(title)}</h1><a href='${links.member(id)}'>${locale.text("records.reload")}</a>"
+                        return app.layout(409, title, body, locale)
+                    },
+                    _ => ?,
+                }"###
+
+priv fn version_controller(versioned: bool) -> str {
+    let identity = "if links.route.singular.is_empty() { 0 } else { id }"
+    let update = if versioned {
+        "if id == 0 { insert(mut tx, input)? } else { save(mut tx, id, input, expected)$STALE_HTTP }"
+    } else { "save(@tx_argid, input)?" }
+    SCOPED_CONTROLLER.replace("@lock_param", if versioned { ", expected: i64" } else { "" })
+        .replace("@lock_arg", if versioned { ", expected" } else { "" })
+        .replace("@full_save", update)
+        .replace("@stale", if versioned { STALE_HTTP } else { "?" })
+        .replace("@delete_error", if versioned { ", http.Answered" } else { "" })
+        .replace("@delete_version", if versioned { ", app.form_version(app.query(req)?, true, $identity)?" } else { "" })
+        .replace("@delete_result", if versioned { DELETE_CONFLICT } else { "?" })
+        .replace("@form_version", if versioned { "    let expected = app.form_version(pairs, id > 0, $identity)?\n" } else { "" })
+        .replace("@json_version", if versioned { "    let expected = app.json_version(req.json<std.json.Value>()?, id > 0, $identity)?\n" } else { "" })
+}
+
+priv fn lock_migration(key: str, version: u64, name: str) -> str {
+    let field = "lock_version INTEGER NOT NULL DEFAULT 0 CHECK (lock_version >= 0 AND typeof(lock_version) = 'integer')"
+    let pg_field = "lock_version BIGINT NOT NULL DEFAULT 0 CHECK (lock_version >= 0)"
+    let up = "ALTER TABLE \"$name\" ADD COLUMN "
+    let down = "ALTER TABLE \"$name\" DROP COLUMN lock_version"
+    "namespace app\n\npriv fn $key() -> Change {\n    Change {\n        version: $version,\n        name: \"lock_$name\",\n        lock_table: \"$name\",\n        up: ${literal("$up$field")},\n        pg_up: ${literal("$up$pg_field")},\n        down: ${literal(down)},\n        pg_down: ${literal(down)},\n    }\n}\n"
+}

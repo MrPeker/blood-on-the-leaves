@@ -33,6 +33,7 @@ paths = [
     "tests/asset_pipeline.py",
     "tests/savepoints.in",
     "tests/through.in",
+    "tests/locking.in",
     "tests/locales.in",
     "tests/route_helpers.in",
     "tests/examples.py",

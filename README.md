@@ -2,7 +2,7 @@
 
 Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite by default. You can generate a PostgreSQL application for development and testing.
 
-[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.31.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.31.0/leaves-0.31.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
+[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.32.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.32.0/leaves-0.32.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
 
 ## Run a blog
 
@@ -43,6 +43,18 @@ leaves db:migrate
 ```
 
 Open `/expenses/new` after you start the server. Enter `1234.50` or `1234,50` in the form. JSON uses `123450` cents and a date such as `"2024-02-29"`. The model rejects invalid dates. Forms reject excess precision. Each field keeps its currency across languages. See [Dates and currency](https://leaves.mrpeker.com/docs#formats).
+
+## Protect an edit
+
+```sh
+leaves g scaffold Invoice number:integer --lock
+leaves db:migrate
+leaves db:verify
+```
+
+Create an invoice. Edit it in two tabs. The first save increments `lock_version`. The second save returns 409 and keeps the draft in the form.
+
+Send the version you read in each JSON update. For deletion, use a URL such as `/invoices/1?lock_version=1`. Use the same version as the last argument to model writes. See [Optimistic locking](https://leaves.mrpeker.com/docs#locking) for nested records and conflict recovery.
 
 ## Edit a running application
 
@@ -433,7 +445,9 @@ Leaves and the two examples use the [MIT + No Capture License, version 1.1](LICE
 
 ## Upgrading
 
-Install 0.31 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
+Install 0.32 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
+
+Version 0.32 adds `app/locking.blood` and a migration for each model generated with `--lock`. Stop old writers before you migrate. Update JSON clients for Journal visits and Board expenses. Send the current version for edits and deletes. Older unversioned models keep their existing API.
 
 Version 0.31 adds `app/formats.blood`, new form controls and translation keys. Journal adds the visits table. Board adds the expenses table. Each example needs one new migration. Keep existing records and skip seeds.
 
@@ -449,7 +463,7 @@ The design draws on the [Rails guides](https://guides.rubyonrails.org/). Leaves 
 
 | Area | Available now | Remaining work |
 | --- | --- | --- |
-| Models | Typed CRUD, filters, association preloading, many-to-many links with ID lists, optional links with deletion rules, polymorphic references with one or many children, one-to-one and collection writes, optional child replacement, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination and constraints | Adding parent types without a schema change, join models with extra fields and chained associations, routing across databases and replicas |
+| Models | Typed CRUD, optimistic locking, filters, association preloading, many-to-many links with ID lists, optional links with deletion rules, polymorphic references with one or many children, one-to-one and collection writes, optional child replacement, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination and constraints | Adding parent types without a schema change, join models with extra fields and chained associations, routing across databases and replicas |
 | Controllers and views | Singular, nested and shallow resource routes, prefixes, action filters, named paths, polymorphic paths and URLs, standalone pages, HTML forms, JSON, PATCH, custom routes, local and shared HTTPS sessions, origin checks, one-time notices, English and Turkish pages, calendar dates, fixed-currency amounts, translation helpers and development page refresh | Deeper nesting, mounted engines, host constraints, time zones, variable decimal scales and code reload within a running process |
 | Operations | SQLite and PostgreSQL migrations, pooled PostgreSQL connections with verified TLS, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery, a service launcher, JSON access logs, health checks and local Prometheus metrics | Multi-node orchestration, distributed tracing, alerts and disaster recovery drills at scale |
 | Other Rails components | Shared layout, fingerprinted assets, automatic stylesheet updates, CSS and script references, binary attachments, inbound mailboxes, outgoing mail queue, sendmail adapter, cache, inline formatting, named and per-record WebSocket subscriptions, ordered JSON broadcasts, transactional channel actions and reader/editor roles | Provider-specific mail adapters, automatic replies, visual editor, durable event delivery and replay, account recovery, per-record permissions |

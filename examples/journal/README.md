@@ -1,6 +1,6 @@
 # Field journal
 
-An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.31 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
+An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.32 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
 Run these commands from this directory. Seed a new database once.
 
@@ -38,7 +38,21 @@ curl -i -H 'Content-Type: application/json' -d '{"visited_on":"2024-02-29","cost
 
 You can also add visits when editing a post. For a JSON update, send an array of records in `visits_attributes`. An invalid date or amount cancels the entire update. Remove related visits before deleting the post. See [Dates and currency](https://leaves.mrpeker.com/docs#formats).
 
-To upgrade from 0.30, back up the database and run `leaves db:migrate` and `leaves db:verify`. The new visits table starts empty. Skip the seed script. Rolling back the migration deletes all visits.
+## Handle a concurrent edit
+
+Open the same visit in two tabs. Save a change in the first tab. Save a different change in the second tab. The second form keeps your draft. Copy it before you select **Load current record**.
+
+On a fresh seed database, read the first visit. Use the returned `lock_version` in the update. The example assumes version zero.
+
+```sh
+curl -i http://127.0.0.1:3000/posts/1/visits/1
+curl -i -X PATCH -H 'Content-Type: application/json' -d '{"cost":1250,"lock_version":0}' http://127.0.0.1:3000/posts/1/visits/1
+curl -i -X DELETE 'http://127.0.0.1:3000/posts/1/visits/1?lock_version=0'
+```
+
+The update increments the version. The stale delete returns 409. Read the record again before you decide to delete it. For a nested update or delete in `visits_attributes`, include each existing item's `id` and `lock_version`. Use `"_destroy":true` for deletion. A conflict cancels the entire transaction. See [Optimistic locking](https://leaves.mrpeker.com/docs#locking).
+
+To upgrade from 0.31, back up the database and stop all writers. Run `leaves db:migrate` and `leaves db:verify`. Existing visits start at version zero. Skip the seed script. Update clients before you restart. Rolling back removes the version column. If you start from 0.30, the first migration creates the visits table. Rolling back that earlier migration deletes its records.
 
 ## Change the page language
 
@@ -322,7 +336,7 @@ To send a notice to everyone on the feed, run this command with the same databas
 
 A notice appears as plain text. It does not reload the page. New subscribers receive future messages only. The database retains up to 256 messages across all channels. Keep sensitive data out of messages and shell arguments. See [live updates](https://leaves.mrpeker.com/docs#access).
 
-Back up the database. Update the application and gateway together to 0.31. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
+Back up the database. Update the application and gateway together to 0.32. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
 
 Open `/read` over HTTPS. Run `./app-server broadcast JournalChannel` in the same database environment to refresh connected pages. Run `./app-server broadcast ReviewChannel` to notify subscribers to the editor-only channel. The feed does not subscribe to that channel.
 

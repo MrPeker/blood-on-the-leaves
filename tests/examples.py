@@ -335,6 +335,7 @@ def check_formats(app, options):
     with server(app, **options) as port:
         first = request(port, "GET", path + "/1", 200)
         assert first[money] == 123450
+        assert first["lock_version"] == 0
         for lang, label, value in (
             ("en", english, unit + "1,234.50"),
             ("tr", turkish, "1.234,50 " + unit),
@@ -344,6 +345,7 @@ def check_formats(app, options):
             assert value in page(port, path + "/1", lang)
             form = page(port, path + "/1/edit", lang)
             assert "value='1234.50'" in form and f"value='{first[date]}'" in form
+            assert "name='lock_version' value='0'" in form
         data = {**extra, date: "2000-02-29", money: -1}
         for bad in (
             {date: "1900-02-29"},
@@ -352,13 +354,15 @@ def check_formats(app, options):
             {money: 1.25},
         ):
             request(port, "POST", path, 422, {**data, **bad})
-            request(port, "PATCH", path + "/1", 422, bad)
+            request(port, "PATCH", path + "/1", 422, {**bad, "lock_version": 0})
+        request(port, "POST", path, 422, {**data, "lock_version": 0})
         assert request(port, "GET", path + "/1", 200) == first
         assert request(port, "GET", path, 200) == [first]
         created = request(port, "POST", path, 201, data)
         member = f"{path}/{created['id']}"
         assert f"-{unit}0.01" in page(port, member)
-        form = {**data, money: "98,70", "_method": "patch"}
+        assert created["lock_version"] == 0
+        form = {**data, money: "98,70", "_method": "patch", "lock_version": 0}
         for bad, message in [
             ({date: "2024-02-30"}, "Geçerli bir tarih"),
             ({money: "1.234"}, "ondalık basamak"),
@@ -368,7 +372,26 @@ def check_formats(app, options):
             assert message in rejected and "role='alert'" in rejected
         assert request(port, "GET", member, 200) == created
         post_form(port, member, form, 303, member, language="tr")
-        assert request(port, "GET", member, 200)[money] == 9870
+        winner = request(port, "GET", member, 200)
+        assert winner == {**created, money: 9870, "lock_version": 1}
+        before = channel_revisions(port)
+        for version in [-1, None, "1", 1.5, True]:
+            request(port, "PATCH", member, 422, {money: 1, "lock_version": version})
+        request(port, "PATCH", member, 422, {money: 2})
+        request(port, "PUT", member, 422, data)
+        request(port, "DELETE", member, 422)
+        request(port, "DELETE", member + "?lock_version=1&lock_version=1", 422)
+        request(port, "DELETE", member + "?lock_version=0", 409)
+        request(port, "PUT", member, 409, {**data, "lock_version": 0})
+        request(port, "PATCH", member, 409, {money: 20, "lock_version": 0})
+        post_form(port, member, [*form.items(), ("lock_version", "1")], 422)
+        stale = post_form(port, member, {**form, money: "22.10"}, 409, language="tr")
+        assert "Kayıt değişti." in stale and "value='22.10'" in stale
+        assert "Güncel kaydı aç" in stale and ">Kaydet</button>" not in stale
+        stale = post_form(port, member, {"_method": "delete", "lock_version": 0}, 409)
+        assert "Review it before deleting." in stale
+        assert request(port, "GET", member, 200) == winner
+        assert channel_revisions(port) == before
         assert "98,70 " + unit in page(port, feed, "tr")
         if extra:
             assert "Field &lt;lunch&gt;" in page(
@@ -382,6 +405,36 @@ def check_formats(app, options):
         )
         assert request(port, "GET", owner, 200) == current
         assert len(request(port, "GET", path, 200)) == 2
+        changed = {key: "Rolled back" for key in fields}
+        for edit in [{money: 400}, {"_destroy": True}]:
+            stale_child = {"id": created["id"], "lock_version": 0, **edit}
+            request(
+                port,
+                "PATCH",
+                owner,
+                409,
+                {**changed, child + "_attributes": [data, stale_child]},
+            )
+            assert request(port, "GET", owner, 200) == current
+            assert request(port, "GET", member, 200) == winner
+            assert len(request(port, "GET", path, 200)) == 2
+            assert channel_revisions(port) == before
+        fresh = request(
+            port, "PUT", member, 200, {**data, money: 9870, "lock_version": 1}
+        )
+        assert fresh == {**winner, "lock_version": 2}
+        request(
+            port,
+            "PATCH",
+            owner,
+            200,
+            {
+                child + "_attributes": [
+                    {"id": created["id"], money: 9870, "lock_version": 2}
+                ]
+            },
+        )
+        assert request(port, "GET", member, 200) == {**winner, "lock_version": 3}
         prefix = child + "_attributes[3]"
         nested = {f"{prefix}[{k}]": v for k, v in {**data, money: "0.05"}.items()}
         payload = {**fields, "_method": "patch", **nested}
@@ -390,10 +443,22 @@ def check_formats(app, options):
     with server(app, **options) as port:
         rows = request(port, "GET", path, 200)
         assert sorted(row[money] for row in rows) == [5, 9870, 123450]
-        assert request(port, "GET", member, 200)[date] == "2000-02-29"
+        assert request(port, "GET", member, 200) == {**winner, "lock_version": 3}
         for row in rows:
-            if row["id"] != 1:
-                request(port, "DELETE", f"{path}/{row['id']}", 204)
+            if row["id"] == created["id"]:
+                request(port, "DELETE", member + "?lock_version=3", 204)
+            elif row["id"] != 1:
+                request(
+                    port,
+                    "PATCH",
+                    owner,
+                    200,
+                    {
+                        child + "_attributes": [
+                            {"id": row["id"], "lock_version": 0, "_destroy": True}
+                        ]
+                    },
+                )
         assert request(port, "GET", path, 200) == [first]
     print(
         child,
@@ -926,6 +991,8 @@ def check_sqlite(app):
                     test.execute(f'DROP INDEX "{name}"')
                 test.execute(create)
                 verify(True)
+            test.execute("ALTER TABLE visits DROP COLUMN lock_version")
+            verify(False)
 
 
 def check_join(app, options):
@@ -1506,6 +1573,7 @@ def check_sources(app, options):
         ("topic", "taggings") if app.name == "journal" else ("member", "memberships")
     )
     dated = "visits" if app.name == "journal" else "expenses"
+    assert f"lock_{dated}" in task("db:rollback")
     assert f"create_{dated}" in task("db:rollback")
     assert f"index_{target}_id" in task("db:rollback")
     assert f"create_{join}" in task("db:rollback")
@@ -1517,7 +1585,7 @@ def check_sources(app, options):
         assert "create_contacts" in task("db:rollback")
     assert f"add_source_to_{child}" in task("db:rollback")
     task("db:verify", False)
-    count = 7 if app.name == "journal" else 6
+    count = 8 if app.name == "journal" else 7
     assert f"Applied {count} migration" in task("db:migrate")
     assert "Applied 0" in task("db:migrate")
     task("db:verify")

@@ -66,6 +66,7 @@ priv fn nested(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails {
         return 1
     }
     let model = std.sys.Fs.read_text("app/models/$child.blood")?
+    let versioned = model.contains("pub lock_version: i64,")
     let single = model.contains("pub fn one_for_$key(")
     if update_only && !single {
         std.sys.Stdio.eprintln("--update-only requires a unique reference.")
@@ -114,6 +115,7 @@ priv fn nested(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails {
             return 1
         }
         options.push(", single: true, destroy: $destroy")
+        if versioned { options.push(", versioned: true") }
         let mode = ""
         if !replacement.is_empty() {
             options.push(", replace: true")
@@ -122,6 +124,8 @@ priv fn nested(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails {
         policy = "SinglePolicy { allow_destroy: $destroy, update_only: $update_only$mode }"
         let exclude = if via.is_empty() { "pair.0 != \"$key\"" } else { "pair.0 != \"$input_key\" && pair.0 != \"${via}_type\"" }
         let prefill = PREFILL.replace("@parent", parent).replace("@child", child)
+            .replace("@version_pair", if versioned { r#"            values.push(("@field_attributes[lock_version]", "${row.lock_version}"))
+"# } else { "" })
             .replace("@ref", key).replace("@field", field).replace("@editable", exclude)
         config = config.replace("-> Vec<(str, str)> fails { sql.Error }", "-> Vec<(str, str)> needs { sql.Db } fails { sql.Error }")
             .replace("    return values", "${prefill}    return values")
@@ -141,7 +145,7 @@ priv fn nested(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails {
 priv const PREFILL: str = r###"    if parent == "@parent" {
         if resource_@child.one_for_@ref(id)? is .Some(row) {
             values.push(("@field_attributes[id]", "${row.id}"))
-            for pair in resource_@child.attributes(row) {
+@version_pair            for pair in resource_@child.attributes(row) {
                 if @editable { values.push(("@field_attributes[${pair.0}]", pair.1.clone())) }
             }
         }
@@ -291,6 +295,11 @@ priv fn child_writer(field: Field, writer: str, features: Features) -> str {
         .replace("@lookup", if single { SINGLE_LOOKUP } else { "" })
         .replace("@current", current)
         .replace("@replace_child", if replacement { REPLACE_CHILD } else { "" })
+        .replace("@check_new", if features.versioned && !replacement { "            let _ = app.json_version(item, false)?\n" } else { "" })
+        .replace("@check_previous", if features.versioned { "            let expected = app.json_version(item, previous > 0, previous, \"id\")?\n" } else { "" })
+        .replace("@check_edit", if features.versioned { "            let expected = app.json_version(item, true, edit.id, \"id\")?\n" } else { "" })
+        .replace("@expected", if features.versioned { ", expected" } else { "" })
+        .replace("@stale", if features.versioned { STALE_HTTP } else { "?" })
         .replace("@skip", if single { "fail app.reject(422)" } else { "continue" })
         .replace("@ownership", ownership.replace("@id", "edit.id"))
         .replace("@previous_owner", ownership.replace("@id", "previous"))
@@ -310,9 +319,9 @@ priv const REPLACE_CHILD: str = r###"            let previous = edit.replace_id
             if previous == 0 && policy.replacement == .Automatic && !group.from_form {
                 if one_for_@writer(parent)? is .Some(row) { previous = row.id }
             }
-            if previous > 0 {
+@check_previous            if previous > 0 {
                 if @previous_owner { fail .NotFound }
-                destroy_in(mut tx, previous)?
+                destroy_in(mut tx, previous@expected)@stale
             }
 "###
 
@@ -322,19 +331,19 @@ priv const CHILD_WRITER: str = r###"pub fn write_@writer(@tx_paramparent: i64, g
         let edit = app.child(item, [@keys], "@ref", parent, allow_destroy@current)?
         if edit.id == 0 {
             if edit.destroy { @skip }
-            let input = std.json.decode<Input>(edit.data) ?? fail app.reject(422)
+@check_new            let input = std.json.decode<Input>(edit.data) ?? fail app.reject(422)
             if !valid(input) { fail app.reject(422) }
 @replace_child            let _ = create@in_tx(@tx_arginput)?
         } else {
             if seen.contains(edit.id) { fail app.reject(422) }
             seen.push(edit.id)
             if @ownership { fail .NotFound }
-            if edit.destroy {
-                destroy@in_tx(@tx_argedit.id)?
+@check_edit            if edit.destroy {
+                destroy@in_tx(@tx_argedit.id@expected)@stale
             } else {
                 let changes = std.json.decode<Patch>(edit.data) ?? fail app.reject(422)
                 if !valid_patch(changes) { fail app.reject(422) }
-                let _ = patch@in_tx(@tx_argedit.id, changes)?
+                let _ = patch@in_tx(@tx_argedit.id, changes@expected)@stale
             }
         }
     }
@@ -365,6 +374,7 @@ priv struct Relation {
     type_key: str = "",
     fields: Vec<(str, str)>,
     single: bool = false,
+    versioned: bool = false,
     destroy: bool = false,
     replace: bool = false,
     ids: bool = false,
@@ -390,6 +400,7 @@ priv fn form_rows(rel: Relation, pairs: [(str, str)]) -> Vec<FormRow> fails { ht
         }
         let key = parts[last][0..parts[last].len()-1]
         let known = key == "_new" || (rel.single && (key == "id" || (rel.destroy && key == "_destroy") || (rel.replace && key == "_replace")))
+        if rel.versioned && key == "lock_version" { known = true }
         for field in rel.fields {
             if field.0 == key && key != rel.owner && key != rel.type_key { known = true }
         }
@@ -446,6 +457,11 @@ pub fn form_collections(parent: str, pairs: [(str, str)]) -> Vec<Collection> fai
                 let id = read_i64(row.pairs, "id")?
                 fields.push("\"id\":$id")
             }
+            if rel.versioned {
+                let existing = http.Form.get_cloned(row.pairs, "id").is_some()
+                let expected = form_version(row.pairs, existing)?
+                if existing { fields.push("\"lock_version\":$expected") }
+            }
             let destroy = rel.single && http.Form.get_cloned(row.pairs, "_destroy").is_some() && read_bool(row.pairs, "_destroy")?
             if destroy { fields.push("\"_destroy\":true") }
             if rel.replace && http.Form.get_cloned(row.pairs, "_replace").is_some() && read_bool(row.pairs, "_replace")? {
@@ -486,6 +502,7 @@ priv fn child_fields(rel: Relation, index: str, pairs: [(str, str)], locale: Loc
         out.push("<legend>${locale.text("nested.new", label)}</legend><input type='hidden' name='${prefix}[_new]' value='1'>")
     } else {
         out.push("<legend>${locale.text("nested.edit", label)}</legend><input type='hidden' name='${prefix}[id]' value='${html.escape_attr(id)}'>")
+        if rel.versioned { out.push(version_input(pairs, prefix)) }
     }
     for field in rel.fields {
         if field.0 != rel.owner && field.0 != rel.type_key { out.push(control(field.0, field.1, pairs, prefix, locale)) }

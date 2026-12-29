@@ -137,17 +137,22 @@ priv fn transaction_code(source: str, callbacks: bool) -> str {
         .replace("@in_tx", if callbacks { "_in" } else { "" })
 }
 
-priv fn write_method(callbacks: bool, action: str) -> str {
+priv fn write_method(callbacks: bool, action: str, versioned: bool = false) -> str {
     let (params, args, check, call) = match action {
-        "create" => ("input: Input", "input", "", "save"),
+        "create" => ("input: Input", "input", "", if versioned { "insert" } else { "save" }),
         "update" => ("id: i64, input: Input", "id, input", "    if id <= 0 { fail .NotFound }\n", "save"),
         "patch" => ("id: i64, input: Patch", "id, input", "    if !valid_patch(input) { fail .Constraint }\n", "change"),
         _ => ("id: i64", "id", "", "remove_row"),
     }
     let result = if action == "destroy" { "()" } else { "Record" }
     let output = if action == "destroy" { "" } else { " -> Record" }
-    let values = if action == "create" { "0, input" } else { args.clone() }
-    let signature = "$params)$output needs { sql.Db } fails { sql.Error }"
+    let errors = if versioned && action != "create" {
+        params.push(", expected: i64")
+        args.push(", expected")
+        "sql.Error, app.StaleRecord"
+    } else { "sql.Error" }
+    let values = if action == "create" && !versioned { "0, input" } else { args.clone() }
+    let signature = "$params)$output needs { sql.Db } fails { $errors }"
     let code = "pub fn $action($signature {\n"
     if callbacks {
         code.push("    app.transaction(|mut tx: app.Transaction| -> $result { ${action}_in(mut tx, $args)? })?\n}\n\n")

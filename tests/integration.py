@@ -1117,8 +1117,19 @@ def check_join_models(app):
         ["Post", "title:string", "body:text"],
         ["Topic", "name:string"],
         ["Tagging", "post:references", "topic:references", "--join"],
+        ["Invoice", "number:integer", "--lock"],
     ):
         subprocess.run([CLI, "g", "model", *model], cwd=app, check=True)
+    for args in (
+        ["scaffold", "Project", "name:string", "--lock"],
+        ["scaffold", "Brief", "project:references:unique", "summary:string", "--lock"],
+        ["routes", "Project", "Brief", "--singular"],
+        ["nested", "Project", "Brief", "--replace=explicit", "--allow-destroy"],
+    ):
+        subprocess.run([CLI, "g", *args], cwd=app, check=True)
+    (app / "test/locking_tests.blood").write_bytes(
+        Path(__file__).with_name("locking.in").read_bytes()
+    )
     (app / "test/through_tests.blood").write_bytes(
         Path(__file__).with_name("through.in").read_bytes()
     )
@@ -1129,6 +1140,78 @@ def check_join_models(app):
     print(
         "Join models without controllers, bidirectional preload and replacement passed"
     )
+    subprocess.run(["blood", "build", "--dev", "-o", "app-server"], cwd=app, check=True)
+    with server(app) as port:
+        parent = request(
+            port,
+            "POST",
+            "/projects",
+            201,
+            {"name": "First", "brief_attributes": {"summary": "Initial"}},
+        )
+        path = f"/projects/{parent['id']}"
+        ref = path + "/brief"
+        first = request(port, "GET", ref, 200)
+        request(
+            port,
+            "PATCH",
+            path,
+            409,
+            {
+                "name": "Stale",
+                "lock_version": 0,
+                "brief_attributes": {
+                    "id": first["id"],
+                    "_replace": True,
+                    "lock_version": 1,
+                    "summary": "Discard",
+                },
+            },
+        )
+        assert request(port, "GET", path, 200) == parent
+        request(
+            port,
+            "PATCH",
+            path,
+            200,
+            {
+                "name": "Second",
+                "lock_version": 0,
+                "brief_attributes": {
+                    "id": first["id"],
+                    "_replace": True,
+                    "lock_version": 0,
+                    "summary": "Second",
+                },
+            },
+        )
+        current = request(port, "GET", ref, 200)
+        assert (
+            current["id"] != first["id"]
+            and current["lock_version"] == first["lock_version"] == 0
+        )
+        request(port, "PATCH", ref, 422, {"summary": "Blind", "lock_version": 0})
+        request(
+            port,
+            "PATCH",
+            ref,
+            409,
+            {"summary": "Old", "lock_version": 0, "_record_id": first["id"]},
+        )
+        request(port, "DELETE", ref + f"?lock_version=0&_record_id={first['id']}", 409)
+        assert request(port, "GET", ref, 200) == current
+        edited = request(
+            port,
+            "PATCH",
+            ref,
+            200,
+            {"summary": "Saved", "lock_version": 0, "_record_id": current["id"]},
+        )
+        assert edited["lock_version"] == 1
+        request(
+            port, "DELETE", ref + f"?lock_version=1&_record_id={current['id']}", 204
+        )
+    print("Versioned models and singular replacement conflicts passed")
 
 
 if __name__ == "__main__":

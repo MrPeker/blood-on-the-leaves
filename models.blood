@@ -156,7 +156,12 @@ priv fn locked(id: i64) -> Record needs { sql.Db } fails { sql.Error } {
     sql.query_one<Record>("SELECT id, @columns FROM \"@name\" WHERE id = ?$lock", [sql.int(id)])?
 }
 
-priv fn save(@tx_paramid: i64, input: Input) -> Record needs { sql.Db } fails { sql.Error } {
+@mutations
+@writes
+@associations
+"###
+
+priv const MODEL_WRITES: str = r###"priv fn save(@tx_paramid: i64, input: Input) -> Record needs { sql.Db } fails { sql.Error } {
     let draft = Record {
         id,
 @from_input    }
@@ -197,9 +202,6 @@ priv fn remove_row(@tx_paramid: i64) needs { sql.Db } fails { sql.Error } {
     if sql.exec("DELETE FROM \"@name\" WHERE id = ?", [sql.int(id)])? == 0 { fail sql.Error.NotFound }
 @deleted    on_change(.AfterDestroy, row)?
 }
-
-@writes
-@associations
 "###
 
 priv struct Field {
@@ -339,12 +341,14 @@ priv struct Features {
     join: bool = false,
     selectors: bool = false,
     localized: bool = false,
+    versioned: bool = false,
 }
 
 priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) -> Code {
     let nested_writes = features.nested
     let routing = features.routing
     let callbacks = features.callbacks
+    let versioned = features.versioned
     let singles = features.singles
     let members = ""
     let inputs = ""
@@ -556,10 +560,16 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
             .replace("@row", if owners.is_empty() { "_row" } else { "row" }))
     }
     let resolve = features.singular_routes && !lookups.is_empty()
+    let insert_columns = std.text.join(columns, ", ")
+    if versioned {
+        members.push("    pub lock_version: i64,\n")
+        columns.push("lock_version")
+        keys.push("\"lock_version\"")
+    }
     let writes = ""
     for action in ["create", "update", "patch", "destroy"] {
         if !writes.is_empty() { writes.push("\n") }
-        writes.push(write_method(callbacks, action))
+        writes.push(write_method(callbacks, action, versioned))
     }
     let owner_check = if guards.is_empty() { "check_column(owner)?" } else {
         "let guards: Vec<str> = [${std.text.join(guards, ", ")}]\n        if !guards.contains(owner) { check_column(owner)? }\n        if term.is_empty() && order == \"id\" && !descending {\n            match owner {\n${collections}                _ => {},\n            }\n        }"
@@ -567,7 +577,10 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
     let source = if features.join { MODEL.replace("@derive(std.Json", "@derive(Copy, std.Json") } else { MODEL.clone() }
     let snapshot_copy = if features.join { "" } else { ".clone()" }
     let scoped_view = if features.localized { SCOPED_VIEW } else { LEGACY_SCOPED_VIEW }
-    let model = transaction_code(source.replace("@associations", associations), callbacks)
+    let mutations = if versioned { LOCKED_WRITES } else { MODEL_WRITES }
+    let model = transaction_code(source.replace("@mutations", mutations).replace("@associations", associations), callbacks)
+        .replace("@insert_columns", insert_columns)
+        .replace("@draft_input", from_row.replace("row.", "draft."))
         .replace("@owner_check", owner_check)
         .replace("@writes", writes)
         .replace("@visibility", if callbacks { "pub" } else { "priv" })
@@ -597,7 +610,7 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
         schema: "CREATE TABLE [$name] (id INTEGER PRIMARY KEY AUTOINCREMENT$separator${std.text.join(schema, ", ")})",
         model: "${model.trim()}\n",
         controller: if routing {
-            transaction_code(SCOPED_CONTROLLER, callbacks)
+            transaction_code(version_controller(versioned), callbacks)
                 .replace("@type_error", if formatted { "app.format_error(pairs, form_fields())" } else if features.localized { "\"errors.types\"" } else { "\"Check the field types.\"" })
                 .replace("@missing_error", if features.localized { "errors.required" } else { "Complete all fields." })
                 .replace("@nested_error", if features.localized { "errors.related" } else { "Check the related records." })
@@ -612,7 +625,8 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
                 .replace("@single_record", if resolve { SINGLE_RECORD.replace("@lookups", lookups) } else { "" })
                 .replace("@single_form", if resolve { SINGLE_FORM } else { "" })
                 .replace("@single_id", if resolve { SINGLE_ID } else { "" })
-                .replace("@edit_pairs", if singles { "app.edit_pairs(\"@name\", id, attributes(row))?" } else { "attributes(row)" })
+                .replace("@edit_pairs", if singles { "app.edit_pairs(\"@name\", id, @attributes)?" } else { "@attributes" })
+                .replace("@attributes", if versioned { "app.version_pairs(attributes(row), row.lock_version)" } else { "attributes(row)" })
                 .replace("@name", name).replace("@form", form)
                 .replace("@parent_needs", if parents.is_empty() { "" } else { " needs { sql.Db }" })
                 .replace("@keys", std.text.join(keys, ", ")).replace("@parents", parents).replace("@owners", owners)
@@ -637,6 +651,8 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
                 .replace("@not_owner", if guards.is_empty() { "field.0 != links.route.owner" } else { "!links.route.supplies(field.0)" })
                 .replace("@record_guard", if resolve { "<input type='hidden' name='_record_id' value='$${row.id}'>" } else { "" })
                 .replace("@edit_guard", if resolve { "<input type='hidden' name='_record_id' value='$$id'>" } else { "" })
+                .replace("@version_guard", if versioned { r#"<input type='hidden' name='lock_version' value='${row.lock_version}'>"# } else { "" })
+                .replace("@version_edit", if versioned { r#"${app.version_input(pairs)}"# } else { "" })
                 .replace("@widgets", std.text.join(widgets, ", "))
                 .replace("@rich", std.text.join(rich, ", ")).replace("@pairs", pairs)
         } else {

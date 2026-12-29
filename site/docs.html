@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.31.0/leaves-0.31.0.zip">Leaves 0.31.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.31.0.zip
-cd leaves-0.31.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.32.0/leaves-0.32.0.zip">Leaves 0.32.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.32.0.zip
+cd leaves-0.32.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -136,7 +136,7 @@ for post in posts {
       <h1>Optional references</h1>
       <p>An idea can exist before it belongs to a project. An optional reference stores a database NULL until you assign a project. A foreign key checks every assigned ID.</p>
       <h2>Create an unassigned idea</h2>
-      <p>Use Leaves 0.31 in a new directory. Generate the parent first. This example keeps the idea when a project is deleted.</p>
+      <p>Use Leaves 0.32 in a new directory. Generate the parent first. This example keeps the idea when a project is deleted.</p>
       <pre>leaves new planning
 cd planning
 leaves g scaffold Project name:string
@@ -317,7 +317,7 @@ assert first.len() == topics.len()</pre>
       <h1>Nested writes</h1>
       <p>Save a post and its comments in one transaction. If any change fails, the database rolls back the entire request.</p>
       <h2>Enable a collection</h2>
-      <p>Start in a new directory with Leaves 0.31. Generate the parent first. The child needs a reference to the parent.</p>
+      <p>Start in a new directory with Leaves 0.32. Generate the parent first. The child needs a reference to the parent.</p>
       <pre>leaves new notebook
 cd notebook
 leaves g scaffold Post title:string body:text
@@ -397,6 +397,40 @@ curl http://127.0.0.1:3200/projects/1/brief</pre>
       <tr><td>409</td><td>Database constraint conflict or a callback that fails with <code>.Constraint</code></td></tr>
       <tr><td>422</td><td>Invalid fields, owner supplied by the client, unknown collection, disabled deletion, duplicate child ID or too many items</td></tr></table>
       <p>The parent and its children use one transaction. Their <a href="#callbacks">commit callbacks</a> run only after all writes succeed. Check access to the parent and child data before exposing a collection.</p>
+    </article>
+    <article id="locking">
+      <h1>Optimistic locking</h1>
+      <p>Two people open the same invoice. The first person saves a change. The second person still sees the old invoice. Optimistic locking checks the version at save time. It keeps the first change and gives the second person a chance to review it.</p>
+      <h2>Try two edits</h2>
+      <p>Use Leaves 0.32 in a new directory. Put <code>--lock</code> last.</p>
+      <pre>leaves new billing
+cd billing
+leaves g scaffold Invoice number:integer --lock
+leaves db:migrate
+leaves db:verify
+leaves server</pre>
+      <p>Create an <a href="http://127.0.0.1:3000/invoices/new">invoice</a>. Open its edit page in two tabs. Save a different number in each tab. The second save returns HTTP 409. Copy your changes before you select <strong>Load current record</strong>. Compare the values and save again if necessary. The delete form also checks the version.</p>
+      <h2>Send the version you read</h2>
+      <p>Run these commands in another terminal. The first request creates an invoice at version zero. Use its returned ID in the next requests. This example assumes ID 2.</p>
+      <pre>base=http://127.0.0.1:3000/invoices
+curl -i -H 'Content-Type: application/json' -d '{"number":3}' "$base"
+curl -i -X PATCH -H 'Content-Type: application/json' -d '{"number":4,"lock_version":0}' "$base/2"
+curl -i -X DELETE "$base/2?lock_version=0"
+curl -i "$base/2"</pre>
+      <p>PATCH returns version 1. DELETE returns 409. The last request still returns number 4. To delete this version, send <code>DELETE /invoices/2?lock_version=1</code>.</p>
+      <p>Omit <code>lock_version</code> on create. Include the integer from the last read in the JSON body for PUT and PATCH. Use the query string for DELETE. A missing, negative or duplicate version returns 422. A different version returns 409. A missing record returns 404. Read the record again before you decide how to resolve a conflict.</p>
+      <h2>Update related records</h2>
+      <p>Include <code>id</code> and <code>lock_version</code> in each nested item you edit, replace or delete. This also applies when the parent can infer the child ID. Omit both keys for a new item. A conflict cancels the parent write and all child writes in that transaction.</p>
+      <p>A singular URL can refer to a replacement with the same version. For a direct update or delete through that URL, send the returned ID as <code>_record_id</code> with the version. For example, use <code>DELETE /projects/1/brief?lock_version=0&amp;_record_id=7</code>. Generated forms supply these values.</p>
+      <h2>Write from Blood</h2>
+      <p>Use <code>leaves g model Invoice number:integer --lock</code> for a model without a controller. In a database context, pass the version as the last argument to <code>update</code>, <code>patch</code> or <code>destroy</code>. The same rule applies to their <code>_in</code> variants.</p>
+      <pre>let row = app.resource_invoices.find(id)?
+let changes = app.resource_invoices.Patch { number: .Set(4) }
+let saved = app.resource_invoices.patch(row.id, changes, row.lock_version)?</pre>
+      <p>Handle <code>app.StaleRecord { id, expected }</code> separately from <code>sql.Error</code>. The model checks the version before write callbacks and in the SQL statement. A full update or a patch with an editable field increments the version once. An empty patch checks the version and leaves it unchanged.</p>
+      <h2>Upgrade an application</h2>
+      <p>Back up the database. Stop old writers. Keep earlier migrations. The added migration gives existing rows version zero. Run <code>leaves db:migrate</code> and <code>leaves db:verify</code>. Update each client before you restart writes. A rollback removes the version column and its history. Reload records after you reapply the migration.</p>
+      <p>Only models generated with <code>--lock</code> check versions. The option cannot be combined with <code>--join</code> or <code>--singleton</code>. Direct SQL, including SQL jobs, bypasses the generated checks. Use model methods for competing writes.</p>
     </article>
     <article id="callbacks">
       <h1>Model callbacks</h1>
@@ -731,7 +765,7 @@ leaves server</pre>
       <h1>Dates and currency</h1>
       <p>A visit has a calendar date and a cost. An expense has a date and an amount. Change your browser language to change the display. The saved date, amount and currency stay the same.</p>
       <h2>Save an expense</h2>
-      <p>Start in a new directory with Leaves 0.31. Generate an expense form with a US dollar amount.</p>
+      <p>Start in a new directory with Leaves 0.32. Generate an expense form with a US dollar amount.</p>
       <pre>leaves new ledger
 cd ledger
 leaves g scaffold Expense spent_on:date amount:money:USD description:string
@@ -946,6 +980,7 @@ X-Leaves-Envelope-To: tasks+1@inbox.example.invalid</pre>
     </article>
     <article id="examples">
       <h1>Example projects</h1>
+      <p>Open the same visit or expense in two tabs to try <a href="#locking">optimistic locking</a>. When you update an existing item in JSON, include its <code>lock_version</code>.</p>
       <p>Use <strong>Log a visit</strong> on a post or <strong>Add expense</strong> on a project. See <a href="#formats">Dates and currency</a> for form and JSON examples.</p>
       <p>Install the CLI from <a href="#start">Getting started</a>. Each example has its own database. Load the seed data once.</p>
       <p>Set Turkish as the first browser language. Look for <strong>Yazı yaz</strong> on the journal page and <strong>Proje panosu</strong> on the board. See <a href="#localization">Languages and translations</a>.</p>
@@ -1255,6 +1290,7 @@ leaves build</pre>
       <tr><td>POST /posts</td><td>201 with the new record and its Location header</td></tr><tr><td>PUT /posts/:id</td><td>Replace all editable fields</td></tr>
       <tr><td>PATCH /posts/:id</td><td>Change only the supplied fields</td></tr>
       <tr><td>DELETE /posts/:id</td><td>204 with an empty response</td></tr></table>
+      <p>For a model with <a href="#locking">optimistic locking</a>, include <code>lock_version</code> on PUT, PATCH and DELETE. A stale write returns 409.</p>
       <p>See <a href="#models">search and sort</a>, <a href="#routing">resource routes</a>, <a href="#nested">nested writes</a>, <a href="#attachments">file endpoints</a> and <a href="#sessions">session endpoints</a> for other operations.</p>
       <p>For an <a href="#optional">optional reference</a>, a missing field in PUT clears the link. A missing field in PATCH keeps the link. Use JSON null to clear the link explicitly. For a <a href="#sources">source link</a>, change or clear the type and ID together.</p>
       <h2>Write a post</h2>
@@ -1297,6 +1333,8 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.32.0</h2>
+      <p>Use <a href="#locking">optimistic locking</a> to protect edits and deletes. Upgrade Journal and Board with one migration each. JSON clients must send the version for existing visits and expenses.</p>
       <h2>0.31.0</h2>
       <p>Use <a href="#formats">dates and currency</a> in forms, JSON, lists and detail pages. Journal records visits in Turkish lira. Board records expenses in US dollars.</p>
       <p>Back up your database. Generate a new application and port your custom changes. Include the formatting helpers, translations, nested forms and views. Preserve earlier migrations. Rebuild the server. Run <code>leaves db:migrate</code> and <code>leaves db:verify</code>. Each example adds one empty table. Skip seeds on existing databases. Rolling back drops the new table and its rows.</p>

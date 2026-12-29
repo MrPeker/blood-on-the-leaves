@@ -29,6 +29,25 @@ test "adding a resource preserves edits and registers both paths" {
     }
 }
 
+test "versioned models require the runtime and reserve their version column" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null } {
+        for dir in ["app/controllers", "app/models", "app/views", "app/jobs", "config", "db/migrate", "test"] {
+            std.sys.Fs.make_dir_all(dir)?
+        }
+        std.sys.write_text("app/transactions.blood", TRANSACTIONS)?
+        std.sys.write_text("app/i18n.blood", "")?
+        let original = callback_registry(routes([], [], [], [], true), [], true)
+        std.sys.write_text("config/routes.blood", original)?
+        assert scaffold(["g", "model", "Invoice", "number:integer", "--lock"])? == 1
+        std.sys.write_text("app/locking.blood", LOCKING)?
+        let bad: Option<u8> = try scaffold(["g", "model", "Invoice", "lock_version:integer", "--lock"])
+        assert bad.is_none()
+        assert std.sys.Fs.read_text("config/routes.blood")? == original
+        assert scaffold(["g", "model", "Invoice", "number:integer", "--lock"])? == 0
+        assert std.sys.Fs.read_text("db/migrate/m100002_lock_invoices.blood")? == lock_migration("m100002_lock_invoices", 2, "invoices")
+    }
+}
+
 test "model names, references and editable views" {
     assert snake("BlogPost") == "blog_post"
     assert plural("category") == "categories"

@@ -121,6 +121,7 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
     let links: Vec<Field> = []
     let unique_links: Vec<str> = []
     let polymorphic = false
+    let versioned = (mode == "model" || mode == "scaffold") && args[args.len()-1] == "--lock"
     if mode == "job" {
         if args.len() != 4 || !args[3].contains("?") || jobs.contains(name) { fail std.Malformed { at: 0 } }
         jobs.push(name.clone())
@@ -141,9 +142,14 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
     } else {
         let singleton = mode == "scaffold" && args[args.len()-1] == "--singleton"
         let join = (mode == "scaffold" || mode == "model") && args[args.len()-1] == "--join"
-        let end = if singleton || join { args.len()-1 } else { args.len() }
+        let end = if singleton || join || versioned { args.len()-1 } else { args.len() }
+        if versioned && (!callbacks || !localized || !std.sys.Fs.exists("app/locking.blood")?) {
+            std.sys.Stdio.eprintln("Generate a fresh application with optimistic locking support.")
+            return 1
+        }
         let fields = parse_fields(args[pos + 1..end])?
         for field in fields {
+            if versioned && field.key == "lock_version" { fail std.Malformed { at: 0 } }
             if (field.widget == "date" || field.widget.starts_with("money:")) && (!localized || !std.sys.Fs.exists("app/formats.blood")?) {
                 std.sys.Stdio.eprintln("Generate a fresh application with date and currency support.")
                 return 1
@@ -214,7 +220,7 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
         }
         let record_streams = routing && std.sys.Fs.exists("app/channels.blood")? && std.sys.Fs.read_text("app/channels.blood")?.contains("pub fn record_attributes(")
         let code = render(name, fields, Features {
-            nested: nested_writes, routing, callbacks, singles, singular_routes, singleton, record_streams, join, localized,
+            nested: nested_writes, routing, callbacks, singles, singular_routes, singleton, record_streams, join, localized, versioned,
             selectors: singles && std.sys.Fs.read_text("config/nested.blood")?.contains("pub fn selection_forms("),
             replacement: singles && callbacks && std.sys.Fs.read_text("app/nested.blood")?.contains("pub enum Replacement"),
             routable: std.sys.Fs.exists("app/route_helpers.blood")?,
@@ -275,6 +281,12 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
         let key = "m${100000 + version}_add_link"
         changes.push(key.clone())
         pending.push(("db/migrate/$key.blood", link_migration(key, version, name, field)))
+    }
+    if versioned {
+        let version = changes.len() + 1
+        let key = "m${100000 + version}_lock_$name"
+        changes.push(key.clone())
+        pending.push(("db/migrate/$key.blood", lock_migration(key, version, name)))
     }
     install(pending, callback_registry(routes(resources, pages, changes, jobs, localized), models, callbacks))?
     for item in pending { std.sys.Stdio.eprintln("Created ${item.0}") }

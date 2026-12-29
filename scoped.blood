@@ -91,13 +91,13 @@ priv fn index(req: http.Request, links: app.Links) -> http.Response needs { sql.
 
 @copy_submissionpriv enum Submission { Full { input: Input }, Partial { changes: Patch } }
 
-priv fn persist(id: i64, submission: Submission, groups: Vec<app.Collection>, links: app.Links) -> Record needs { sql.Db } fails { sql.Error, http.Answered } {
+priv fn persist(id: i64, submission: Submission, groups: Vec<app.Collection>, links: app.Links@lock_param) -> Record needs { sql.Db } fails { sql.Error, http.Answered } {
     @scope -> Record {
         provide { sql.InTx(tx.id()) } {
             if links.parent_id > 0 && id > 0 { owned(locked(id)?, links)? }
             let saved = match submission {
-                .Full { input } => save(@tx_argid, input)?,
-                .Partial { changes } => change(@tx_argid, changes)?,
+                .Full { input } => @full_save,
+                .Partial { changes } => change(@tx_argid, changes@lock_arg)@stale,
             }
             app.write_children(@tx_arg"@name", saved.id, groups.view_of())?
             saved
@@ -105,12 +105,12 @@ priv fn persist(id: i64, submission: Submission, groups: Vec<app.Collection>, li
     })?
 }
 
-priv fn remove(id: i64, links: app.Links) needs { sql.Db } fails { sql.Error } {
-    if links.parent_id == 0 { return destroy(id)? }
+priv fn remove(id: i64, links: app.Links@lock_param) needs { sql.Db } fails { sql.Error@delete_error } {
+    if links.parent_id == 0 { return destroy(id@lock_arg)@stale }
     @scope -> () {
         provide { sql.InTx(tx.id()) } {
             owned(locked(id)?, links)?
-            destroy@in_tx(@tx_argid)?
+            destroy@in_tx(@tx_argid@lock_arg)@stale
         }
     })?
 }
@@ -121,11 +121,11 @@ priv fn remove(id: i64, links: app.Links) needs { sql.Db } fails { sql.Error } {
 @single_form    if links.parent_id > 0 {
 @form_owner
     }
-    if id > 0 {
+@form_version    if id > 0 {
         match http.Form.get_cloned(pairs, "_method") ?? "" {
             "delete" => {
                 if !links.allows(.Destroy) { fail app.reject(405) }
-                remove(id, links)?
+                remove(id, links@lock_arg)@delete_result
                 return app.redirect(links.back())
             },
             "patch" => if !links.allows(.Update) { fail app.reject(405) },
@@ -135,9 +135,9 @@ priv fn remove(id: i64, links: app.Links) needs { sql.Db } fails { sql.Error } {
     let input = read_form(pairs) ?? return editor(id, pairs, @type_error, links)
     if !valid(input) { return editor(id, pairs, "@missing_error", links) }
     let saved = try {
-        persist(id, .Full { input }, app.form_collections("@name", pairs)?, links)?
+        persist(id, .Full { input }, app.form_collections("@name", pairs)?, links@lock_arg)?
     } catch {
-        http.Answered { .. } => return editor(id, pairs, "@nested_error", links),
+        http.Answered { answer } => return editor(id, pairs, if answer.status == 409 { "errors.stale" } else { "@nested_error" }, links),
         sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint =>
             return editor(id, pairs, "@constraint_error", links),
         _ => ?,
@@ -162,7 +162,7 @@ pub fn handle(req: http.Request) -> http.Response needs { sql.Db } fails { sql.E
         return http.Response.json(200, row)
     }
     if action == 7 {
-        remove(id, links)?
+        remove(id, links@delete_version)?
         return http.Response.no_content()
     }
     if req.method() == .Post && app.media(req) == "application/x-www-form-urlencoded" {
@@ -170,15 +170,15 @@ pub fn handle(req: http.Request) -> http.Response needs { sql.Db } fails { sql.E
     }
     if action == 8 { return http.Response.status_json(405) }
     if app.media(req) != "application/json" { return http.Response.status_json(415) }
-    let groups = app.collections(req, "@name", [@keys])?
+@json_version    let groups = app.collections(req, "@name", [@keys])?
     if action == 6 {
         let changes = app.scoped_json<Patch>(req, links, true)?
         if !valid_patch(changes) { return http.Response.status_json(422) }
-        return http.Response.json(200, persist(id, .Partial { changes }, groups, links)?)
+        return http.Response.json(200, persist(id, .Partial { changes }, groups, links@lock_arg)?)
     }
     let input = app.scoped_json<Input>(req, links, false)?
     if !valid(input) { return http.Response.status_json(422) }
-    let created = persist(id, .Full { input }, groups, links)?
+    let created = persist(id, .Full { input }, groups, links@lock_arg)?
     if action == 5 { return http.Response.json(200, created) }
     let response = http.Response.json(201, created)
     if !links.allows(.Show) { return response }
@@ -230,7 +230,7 @@ priv fn detail(row: Record, links: app.Links@live_param) -> http.Response {
     body.push("</dl><footer>")
     if links.allows(.Index) { body.push("<a href='${links.base}'>${locale.text("records.back", [("name", name.clone())])}</a>") }
     if links.allows(.Destroy) {
-        body.push("<form method='post' action='$path'>@record_guard<button class='danger' name='_method' value='delete'>${locale.text("delete")}</button></form>")
+        body.push("<form method='post' action='$path'>@record_guard@version_guard<button class='danger' name='_method' value='delete'>${locale.text("delete")}</button></form>")
     }
     body.push("</footer>")
     app.layout(200, "$name #${row.id}", body, locale)
@@ -241,7 +241,7 @@ priv fn editor(id: i64, pairs: [(str, str)], message: str, links: app.Links) -> 
     let locale = links.locale
     let title = if id == 0 { locale.t("records.new") } else { locale.t("records.edit", [("id", "$id")]) }
     let body = "<h1>${html.escape_text(title)}</h1><form method='post' action='$path'>"
-    if id > 0 { body.push("<input type='hidden' name='_method' value='patch'>@edit_guard") }
+    if id > 0 { body.push("<input type='hidden' name='_method' value='patch'>@edit_guard@version_edit") }
     if !message.is_empty() { body.push("<p role='alert'>${locale.text(message)}</p>") }
     for field in form_fields() {
         if @not_owner { body.push(app.control(field.0, field.1, pairs, "", locale)) }
@@ -249,10 +249,12 @@ priv fn editor(id: i64, pairs: [(str, str)], message: str, links: app.Links) -> 
     body.push(app.nested_forms("@name", pairs, locale))
 @selectors    let back = if id > 0 && links.allows(.Show) { path.clone() } else { links.back() }
     body.push("<footer>")
-    if (id == 0 && links.allows(.Create)) || (id > 0 && links.allows(.Update)) {
+    if message == "errors.stale" {
+        body.push("<a href='${links.edit_path(id)}'>${locale.text("records.reload")}</a>")
+    } else if (id == 0 && links.allows(.Create)) || (id > 0 && links.allows(.Update)) {
         body.push("<button>${locale.text("save")}</button>")
     }
     body.push("<a href='$back'>${locale.text("cancel")}</a></footer></form>")
-    app.layout(if message.is_empty() { 200 } else { 422 }, title, body, locale)
+    app.layout(if message.is_empty() { 200 } else if message == "errors.stale" { 409 } else { 422 }, title, body, locale)
 }
 "###

@@ -1,0 +1,36 @@
+namespace app
+
+test "model writes require the version that the caller read" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
+        let _ = migrate()?
+        let first = resource_invoices.create(resource_invoices.Input { number: 3 })?
+        assert first.lock_version == 0
+        let unchanged = resource_invoices.patch(first.id, resource_invoices.Patch {}, 0)?
+        assert unchanged.lock_version == 0
+        let next = resource_invoices.patch(first.id, resource_invoices.Patch { number: .Set(4) }, 0)?
+        assert next.number == 4 && next.lock_version == 1
+        let stale = resource_invoices.update(first.id, resource_invoices.Input { number: 9 }, 0) catch {
+            StaleRecord { id, expected } => {
+                assert id == first.id && expected == 0
+                first
+            },
+            _ => ?,
+        }
+        assert stale.number == 3
+        let rejected = resource_invoices.patch(first.id, resource_invoices.Patch {}, 0) catch {
+            StaleRecord { .. } => first,
+            _ => ?,
+        }
+        assert rejected.lock_version == 0
+        resource_invoices.destroy(first.id, 0) catch {
+            StaleRecord { .. } => {},
+            _ => ?,
+        }
+        let saved = resource_invoices.find(first.id)?
+        assert saved.number == 4 && saved.lock_version == 1
+        let last = resource_invoices.update(first.id, resource_invoices.Input { number: 6 }, saved.lock_version)?
+        assert last.number == 6 && last.lock_version == 2
+        resource_invoices.destroy(last.id, last.lock_version)?
+        assert resource_invoices.count()? == 0
+    }
+}
