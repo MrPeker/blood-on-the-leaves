@@ -94,6 +94,7 @@ priv struct ChannelState {
 
 priv fn prepare_streams() needs { sql.Db } fails { sql.Error } {
     let _ = sql.exec("CREATE TABLE IF NOT EXISTS leaves_streams (name TEXT PRIMARY KEY, seq BIGINT NOT NULL)", [])?
+    prepare_messages()?
     if postgres() {
         let _ = sql.exec("CREATE OR REPLACE FUNCTION leaves_stream_changed() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN UPDATE leaves_streams SET seq=seq+1 WHERE name=TG_ARGV[0]; RETURN NULL; END;'", [])?
     }

@@ -11,8 +11,19 @@ priv struct MoveTask {
     done: bool,
 }
 
+@derive(std.Json)
+priv struct Change {
+    task_id: str,
+    done: bool,
+    notice: str,
+}
+
 priv fn save_state(mut tx: app.Transaction, id: i64, done: bool) -> str needs { sql.Db } fails { sql.Error } {
     let saved = app.resource_tasks.patch_in(mut tx, id, app.resource_tasks.Patch { done: .Set(done) })?
+    let notice = if saved.done { "Task #$id completed." } else { "Task #$id reopened." }
+    let change = std.json.encode(Change { task_id: "$id", done: saved.done, notice })
+    let _ = tx.publish("TasksChannel", change)?
+    let _ = tx.publish("TasksChannel", change, id)?
     std.json.encode(State { done: saved.done })
 }
 

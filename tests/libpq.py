@@ -115,6 +115,42 @@ def verify_concurrency(env, call, reader, editor, project):
     return saved
 
 
+def verify_publications(app, options):
+    env = {**ENV, **options}
+    start = int(psql(env, "SELECT seq FROM leaves_streams WHERE name='@messages'"))
+
+    def publish(number):
+        subprocess.run(
+            [
+                "./app-server",
+                "publish",
+                "ManualChannel",
+                json.dumps({"number": number}),
+            ],
+            cwd=app,
+            env=env,
+            timeout=25,
+            check=True,
+        )
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(publish, range(12)))
+    rows = psql(
+        env,
+        f"SELECT seq, payload FROM leaves_messages WHERE seq>{start} AND channel='ManualChannel' ORDER BY seq",
+    )
+    values = [line.split("|", 1) for line in rows.splitlines()]
+    assert [int(seq) for seq, _ in values] == list(range(start + 1, start + 13))
+    assert sorted(json.loads(payload)["number"] for _, payload in values) == list(
+        range(12)
+    )
+    assert (
+        int(psql(env, "SELECT seq FROM leaves_streams WHERE name='@messages'"))
+        == start + 12
+    )
+    print("Concurrent publishers saved all messages with contiguous sequence numbers")
+
+
 def verify_connection(app, options):
     def scalar(statement):
         return psql({**ENV, **options}, statement)
@@ -424,6 +460,7 @@ if __name__ == "__main__":
         build_app(base / "blog", "--database=libpq")
         with cluster(base, native=True) as dbs:
             verify_blog(base / "blog", dbs["blog"])
+            verify_publications(base / "blog", dbs["blog"])
             verify_connection(base / "blog", dbs["blog"])
             examples.build(base, dbs)
             examples.verify(base, dbs)

@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.17.0/leaves-0.17.0.zip">Leaves 0.17.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.17.0.zip
-cd leaves-0.17.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.18.0/leaves-0.18.0.zip">Leaves 0.18.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.18.0.zip
+cd leaves-0.18.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -134,7 +134,7 @@ for post in posts {
       <h1>Nested writes</h1>
       <p>Save a post and its comments in one transaction. If any change fails, the database rolls back the entire request.</p>
       <h2>Enable a collection</h2>
-      <p>Start in a new directory with Leaves 0.17. Generate the parent first. The child needs a reference to the parent.</p>
+      <p>Start in a new directory with Leaves 0.18. Generate the parent first. The child needs a reference to the parent.</p>
       <pre>leaves new notebook
 cd notebook
 leaves g scaffold Post title:string body:text
@@ -522,7 +522,7 @@ leaves db:seed
 leaves server -p 3100</pre>
       <p>Open <a href="http://127.0.0.1:3100/read">the journal</a>. Select the journal title to edit the masthead. Select a place to open its location. Select Write an entry. Use Add location once and Add comment for each comment. Save the post and its related records together. To comment on an existing post, select Comment on entry. The URL sets the post ID.</p>
       <p>Return to the feed and select Open recent comment. The shortcut uses a <a href="#callbacks">commit callback</a>. It appears for up to one hour when the comment is visible.</p>
-      <p>Over HTTPS, sign in as an editor to use <strong>Quick reply</strong>. Enter text and select <strong>Post reply</strong>. The journal uses your sign-in name. A reply must fit in 2,000 UTF-8 bytes. A rejected reply stays in the form.</p>
+      <p>Over HTTPS, sign in as an editor to use <strong>Quick reply</strong>. Enter text and select <strong>Post reply</strong>. The journal uses your sign-in name. A reply must fit in 2,000 UTF-8 bytes. A rejected reply stays in the form. When another editor replies, a notice appears above the entries. Your draft stays in place.</p>
       <h2>Project board</h2>
       <p>Over HTTPS, an editor can select <strong>Mark done</strong> on a task. Open the task detail page to select <strong>Reopen</strong>. A reader can follow the change in a second window.</p>
       <p>Browse <a href="https://github.com/MrPeker/leaves-board">the board source</a>. Use a separate terminal for this example.</p>
@@ -614,7 +614,10 @@ const consumer = createConsumer("/cable")
 const comments = consumer.subscriptions.create(
   { channel: "CommentsChannel" },
   {
-    received({ revision }) { console.log(revision) },
+    received(message) {
+      if ("broadcast" in message) return console.log(message.broadcast)
+      if (message.revision) console.log(message.revision)
+    },
     rejected() { console.warn("Subscription rejected") }
   }
 )</pre>
@@ -624,7 +627,8 @@ const comments = consumer.subscriptions.create(
       <pre>const comment = consumer.subscriptions.create(
   { channel: "CommentsChannel", id: "1" },
   {
-    received({ revision, deleted }) {
+    received({ revision, deleted, broadcast }) {
+      if (broadcast !== undefined) return console.log(broadcast)
       if (deleted) return console.log("Comment deleted")
       console.log(revision)
     },
@@ -632,6 +636,24 @@ const comments = consumer.subscriptions.create(
   }
 )</pre>
       <p>The gateway rejects unknown IDs. When a subscribed record disappears, it sends <code>{"deleted":true}</code> and ends the subscription. A new connection checks the record again. If it is missing, the gateway rejects the subscription.</p>
+      <h2>Send a JSON message</h2>
+      <p>Open the journal feed and a comment detail page over HTTPS. Leave both tabs open. Run these commands from a second terminal in the journal directory. Use the same database settings. Replace 1 with an existing comment ID.</p>
+      <pre>leaves publish JournalChannel '{"notice":"Please submit field notes by Friday."}'
+leaves publish CommentsChannel 1 '{"notice":"Review this comment."}'</pre>
+      <p>The first notice appears on the feed. The second appears only on the page for comment 1. Notices appear as plain text. The page stays open and keeps your input. Use <code>broadcast</code> when the page needs to reload its records.</p>
+      <p>The server accepts a JSON value up to 4,096 bytes. An unknown channel or missing record causes an error. A record ID requires a channel registered with <code>--record</code>. Omit the ID to publish to the list. To reach both audiences, send one message to each.</p>
+      <p>In a handler, use the transaction that saved the record. Call <code>tx.publish</code> before you return. A rollback also cancels the message. Outside a transaction, use <code>app.publish</code> with the same arguments. Each call returns a sequence number.</p>
+      <pre>let payload = std.json.encode(saved)
+let _ = tx.publish("CommentsChannel", payload)?
+let _ = tx.publish("CommentsChannel", payload, saved.id)?</pre>
+      <p>Send only fields that every subscriber may read. The journal sends the entry ID, comment ID and author notice. The board sends the task ID, completion state and notice. The caller receives a separate action result.</p>
+      <p>The JavaScript subscriber receives the JSON value in <code>message.broadcast</code>. On built-in pages, listen for <code>leaves:message</code> on the document. Each event identifies the channel. For a record subscription, <code>id</code> is a decimal string.</p>
+      <pre>document.addEventListener("leaves:message", event =&gt; {
+  const { channel, id, payload } = event.detail
+  console.log(channel, id, payload)
+})</pre>
+      <p>Each confirmed subscription receives messages in order. A new subscription skips earlier messages. The database retains up to 256 messages across the application. Old rows leave the table as new messages arrive. They can remain in backups. Keep secrets out of messages and shell arguments.</p>
+      <p>A connection that falls behind this limit closes. The built-in client reconnects and checks the current revision. A custom client should read the current records again. Save essential information in the application database. A subscriber can miss messages during a disconnect.</p>
       <h2>Call a channel action</h2>
       <p>An action is a function that handles a message from a subscriber. Only an editor with a confirmed subscription can call one. The board and journal include working handlers. You can use their controls without installing a JavaScript package.</p>
       <p>To add a record action to your own task application, register <code>TasksChannel</code> with <code>--record</code>. Define <code>pub fn set_done</code> in <code>app/channels/tasks_channel.blood</code>. Use the <code>app.tasks_channel</code> namespace. See the <a href="https://github.com/MrPeker/leaves-board/blob/main/app/channels/tasks_channel.blood">board handler</a> for the signature and input type.</p>
@@ -658,7 +680,7 @@ const task = consumer.subscriptions.create(
 function markDone() {
   if (ready) task.perform("set_done", { done: true })
 }</pre>
-      <p>Only the sender receives <code>{"action":"set_done","status":200,"result":{"done":true}}</code>. A failed call returns a status without a result. Other subscribers receive revisions and deletion notices. Channels keep no event history. A channel role applies to all records. Record URLs have separate access rules.</p>
+      <p>Only the sender receives <code>{"action":"set_done","status":200,"result":{"done":true}}</code>. A failed call returns a status without a result. Subscribers receive published messages, revisions and deletion notices. A channel role applies to all records. Record URLs have separate access rules.</p>
       <p>Use the supplied transaction for writes. Return a JSON string of at most 16,384 bytes. A handler error or invalid result rolls the transaction back. The gateway allows 60 calls per editor session per minute. The entire WebSocket message must fit in 4,096 bytes. If you omit the action name, the gateway looks for a registered <code>receive</code> handler.</p>
       <p>Check the role for status 403, the action or record for 404 and the fields or subscription type for 422. Wait before retrying a 429 response. The gateway waits up to three seconds for a handler. After a timeout, disconnect or server error, check the saved record before trying again. The write might have committed.</p>
       <p>The built-in action forms delay a revision refresh while you type. They keep rejected input and never retry automatically. Ordinary forms on a live page do not have this protection.</p>
@@ -758,6 +780,9 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.18.0</h2>
+      <p>Send <a href="#access">JSON messages</a> to a channel or a single record. The journal and board publish changes inside their transactions. Open pages show notices while you type.</p>
+      <p>Back up the database. Generate a fresh project and port your changes. Keep your migrations. Update the server, launcher and gateway together. Run <code>leaves db:migrate</code> to create the message table and counter. Run <code>leaves db:verify</code> before restarting. Skip the seed command.</p>
       <h2>0.17.0</h2>
       <p>Register <a href="#access">channel actions</a> to handle editor messages inside a transaction. The <a href="#examples">examples</a> now support quick replies and task updates over HTTPS.</p>
       <p>Back up the database. Generate a new application and port your changes. Keep existing migrations. Upgrade the server, gateway and launcher together. Run <code>leaves db:migrate</code> and <code>leaves db:verify</code>. Channel actions add no tables to 0.16.</p>

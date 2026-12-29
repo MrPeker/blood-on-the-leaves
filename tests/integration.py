@@ -427,6 +427,23 @@ def check_actions(directory, options):
         def revisions():
             return request(port, "GET", "/_leaves/channels", 200, **headers)
 
+        def messages(after, status=200):
+            return request(
+                port,
+                "GET",
+                "/_leaves/channels",
+                status,
+                **{
+                    **headers,
+                    "X-Leaves-Poll": "messages",
+                    "X-Leaves-After": str(after),
+                },
+            )
+
+        messages(-1, 400)
+        start = messages(0)
+        cursor = start["head"]
+        assert messages(cursor) == {"head": cursor, "rows": []}
         initial = revisions()
         before = request(port, "GET", "/comments", 200, **headers)
         request(port, "POST", endpoint, 401, {})
@@ -444,10 +461,24 @@ def check_actions(directory, options):
             request(port, "POST", endpoint, status, {"body": text}, **action)
             assert request(port, "GET", "/comments", 200, **headers) == before
             assert revisions() == initial
+            assert messages(0) == start
         saved = request(port, "POST", endpoint, 200, {"body": "Signed"}, **action)
         assert saved["body"] == "Ada Signed"
         assert revisions() != initial
+        committed = messages(cursor)
+        assert committed["head"] == cursor + 2
+        rows = committed["rows"]
+        assert [
+            (row["seq"], row["channel"], row["item"], json.loads(row["payload"]))
+            for row in rows
+        ] == [
+            (cursor + 1, "ManualChannel", 0, saved),
+            (cursor + 2, "StaffChannel", 0, "confirmed"),
+        ]
+        assert messages(cursor + 1)["rows"] == rows[1:]
+        assert messages(cursor + 2)["rows"] == []
     with server(directory, **env) as port:
+        assert messages(cursor) == committed
         path = f"/comments/{saved['id']}"
         assert request(port, "GET", path, 200, **headers) == saved
         request(port, "DELETE", path, 204, **headers)
@@ -565,6 +596,25 @@ def verify_tasks(app):
     run("broadcast", "UnknownChannel", success=False)
     run("broadcast", "PostsChannel", "4000000", success=False)
     run("broadcast", "ManualChannel", "1", success=False)
+    run("publish", "UnknownChannel", "{}", success=False)
+    run("publish", "PostsChannel", "4000000", "{}", success=False)
+    run("publish", "ManualChannel", "1", "{}", success=False)
+    run("publish", "ManualChannel", "0", "{}", success=False)
+    run("publish", "ManualChannel", "bad JSON", success=False)
+    run("publish", "ManualChannel", json.dumps("x" * 4095), success=False)
+    run("publish", "ManualChannel", json.dumps("x" * 4094))
+    with sqlite3.connect(app / "development.sqlite3") as db:
+        head = db.execute(
+            "SELECT seq FROM leaves_streams WHERE name='@messages'"
+        ).fetchone()[0]
+        assert db.execute(
+            "SELECT length(payload) FROM leaves_messages WHERE seq=?", (head,)
+        ).fetchone() == (4096,)
+        db.execute("DELETE FROM leaves_streams WHERE name='@messages'")
+    run("db:verify", success=False)
+    with sqlite3.connect(app / "development.sqlite3") as db:
+        db.execute("INSERT INTO leaves_streams VALUES ('@messages',?)", (head,))
+    run("db:verify")
     with sqlite3.connect(app / "development.sqlite3") as db:
         db.execute("DROP TRIGGER leaves_record_posts_UPDATE")
     run("db:verify", success=False)
@@ -675,6 +725,8 @@ pub fn receive(mut tx: app.Transaction, event: app.ChannelAction) -> str needs {
     let input = std.json.decode<Message>(event.data) ?? fail app.reject(422)
     let saved = app.resource_comments.create_in(mut tx, app.resource_comments.Input { body: "${event.user} ${input.body}" })?
     app.broadcast("ManualChannel")?
+    let _ = tx.publish("ManualChannel", std.json.encode(saved))?
+    let _ = tx.publish("StaffChannel", std.json.encode("confirmed"))?
     if input.body == "abort" { fail app.reject(422) }
     if input.body == "invalid" { return "bad reply" }
     std.json.encode(saved)

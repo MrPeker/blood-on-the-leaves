@@ -1,0 +1,73 @@
+namespace leaves
+
+priv const MESSAGES: str = r###"namespace app
+
+@derive(sql.Row, std.Json)
+priv struct Broadcast {
+    seq: i64,
+    channel: str,
+    item: i64,
+    payload: str,
+}
+
+@derive(std.Json)
+priv struct BroadcastBatch {
+    head: i64,
+    rows: Vec<Broadcast>,
+}
+
+priv fn prepare_messages() needs { sql.Db } fails { sql.Error } {
+    let _ = sql.exec("CREATE TABLE IF NOT EXISTS leaves_messages (seq BIGINT PRIMARY KEY, channel TEXT NOT NULL, item BIGINT NOT NULL, payload TEXT NOT NULL)", [])?
+    let _ = sql.exec("INSERT INTO leaves_streams (name,seq) VALUES ('@messages',0) ON CONFLICT DO NOTHING", [])?
+}
+
+priv fn message_head() -> i64 needs { sql.Db } fails { sql.Error } {
+    sql.scalar<i64>("SELECT seq FROM leaves_streams WHERE name='@messages'", [])?
+}
+
+priv fn message_target(name: str, item: i64) needs { sql.Db } fails { sql.Error } {
+    for ch in channels() {
+        if ch.name != name { continue }
+        if item == 0 { return }
+        if !ch.record || item < 0 { fail .Usage }
+        let table = ch.tables[0].clone()
+        let lock = if postgres() { " FOR UPDATE" } else { "" }
+        let _ = sql.scalar<i64>("SELECT id FROM \"$table\" WHERE id=?$lock", [sql.int(item)])?
+        return
+    }
+    fail .Usage
+}
+
+// The cursor row serializes publishers until commit. A sequence allocated by
+// a database sequence could commit after a later one and bypass a poll.
+pub fn Transaction.publish(mut tx: Transaction, name: str, payload: str, record_id: i64 = 0) -> i64 needs { sql.Db } fails { sql.Error } {
+    if tx.failed { fail .Transaction }
+    if payload.len() > 4096 { fail .Usage }
+    let _ = std.json.decode<std.json.Value>(payload) ?? fail sql.Error.Usage
+    provide { sql.InTx(tx.id()) } {
+        message_target(name, record_id)?
+        errdefer { tx.cancel() }
+        if sql.exec("UPDATE leaves_streams SET seq=seq+1 WHERE name='@messages'", [])? != 1 { fail .Usage }
+        let seq = message_head()?
+        let _ = sql.exec("INSERT INTO leaves_messages(seq,channel,item,payload) VALUES(?,?,?,?)", [sql.int(seq), sql.text(name), sql.int(record_id), sql.text(payload)])?
+        if seq > 256 {
+            let _ = sql.exec("DELETE FROM leaves_messages WHERE seq<=?", [sql.int(seq - 256)])?
+        }
+        seq
+    }
+}
+
+pub fn publish(name: str, payload: str, record_id: i64 = 0) -> i64 needs { sql.Db } fails { sql.Error } {
+    transaction(|mut tx: Transaction| -> i64 {
+        tx.publish(name, payload, record_id)?
+    })?
+}
+
+priv fn message_poll(req: http.Request) -> http.Response needs { sql.Db } fails { sql.Error, http.Answered } {
+    let after = std.num.parse_i64(req.header("X-Leaves-After") ?? "") ?? fail reject(400)
+    if after < 0 { fail reject(400) }
+    let head = message_head()?
+    let rows = sql.query_as<Broadcast>("SELECT seq,channel,item,payload FROM leaves_messages WHERE seq>? AND seq<=? ORDER BY seq LIMIT 256", [sql.int(after), sql.int(head)])?
+    http.Response.json(200, BroadcastBatch { head, rows })
+}
+"###

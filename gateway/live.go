@@ -25,6 +25,8 @@ type channelState struct {
 }
 
 type snapshot struct {
+	started  time.Time
+	messages messageLog
 	revision int64
 	channels map[string]channelState
 	records  map[recordKey]int64
@@ -83,7 +85,7 @@ func (h *hub) publish(named bool, state snapshot) {
 	}
 }
 
-func (g *gateway) poll(ctx context.Context, client *http.Client, named bool) {
+func (g *gateway) poll(ctx context.Context, client *http.Client, named bool, history *messageLog) {
 	if !g.updates.active(named) {
 		return
 	}
@@ -100,6 +102,7 @@ func (g *gateway) poll(ctx context.Context, client *http.Client, named bool) {
 	if named {
 		r.Header.Set("X-Leaves-Poll", "channels")
 	}
+	state := snapshot{started: time.Now()}
 	res, err := client.Do(r)
 	if err != nil {
 		return
@@ -109,7 +112,6 @@ func (g *gateway) poll(ctx context.Context, client *http.Client, named bool) {
 		return
 	}
 	dec := json.NewDecoder(io.LimitReader(res.Body, 1<<20))
-	var state snapshot
 	if named {
 		var rows []channelState
 		if err := dec.Decode(&rows); err != nil || rows == nil {
@@ -123,6 +125,12 @@ func (g *gateway) poll(ctx context.Context, client *http.Client, named bool) {
 			state.channels[row.Name] = row
 		}
 		g.pollRecords(ctx, client, r, &state)
+		log, ok := history.poll(client, r)
+		if !ok {
+			return
+		}
+		*history = log
+		state.messages = log
 	} else if err := dec.Decode(&state.revision); err != nil {
 		return
 	}
@@ -130,6 +138,7 @@ func (g *gateway) poll(ctx context.Context, client *http.Client, named bool) {
 }
 
 func (g *gateway) watch(ctx context.Context) {
+	var history messageLog
 	client := &http.Client{Timeout: 3 * time.Second, Transport: g.proxy.Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
@@ -139,8 +148,8 @@ func (g *gateway) watch(ctx context.Context) {
 			return
 		case now := <-tick.C:
 			g.auth.cleanup(now)
-			g.poll(ctx, client, true)
-			g.poll(ctx, client, false)
+			g.poll(ctx, client, true, &history)
+			g.poll(ctx, client, false, nil)
 		}
 	}
 }
@@ -153,7 +162,9 @@ type cableCommand struct {
 
 type subscription struct {
 	recordKey
-	revision int64
+	revision  int64
+	cursor    int64
+	requested time.Time
 }
 
 func (g *gateway) subscribe(w http.ResponseWriter, r *http.Request, s *session) {
@@ -285,10 +296,6 @@ func (g *gateway) runChannels(ctx context.Context, conn *websocket.Conn, s *sess
 	confirm := func(id string) bool {
 		return send(map[string]string{"type": "confirm_subscription", "identifier": id})
 	}
-	notify := func(id string, key recordKey, revision int64) bool {
-		subscribed[id] = subscription{recordKey: key, revision: revision}
-		return send(map[string]any{"identifier": id, "message": map[string]string{"revision": strconv.FormatInt(revision, 10)}})
-	}
 	allowed := func(row channelState) bool { return row.Name != "" && (!row.Editor || s.role == "editor") }
 	ping := time.NewTicker(3 * time.Second)
 	defer ping.Stop()
@@ -305,6 +312,9 @@ func (g *gateway) runChannels(ctx context.Context, conn *websocket.Conn, s *sess
 		case state := <-updates:
 			catalog = state.channels
 			for id, sub := range subscribed {
+				if sub.revision < 0 && state.started.Before(sub.requested) {
+					continue
+				}
 				row := catalog[sub.channel]
 				if !allowed(row) || (sub.id > 0 && !row.Record) {
 					if !reject(id) {
@@ -327,14 +337,21 @@ func (g *gateway) runChannels(ctx context.Context, conn *websocket.Conn, s *sess
 						}
 						continue
 					}
-					if sub.revision < 0 && !confirm(id) {
-						return
-					}
 					revision = value
 				}
-				if revision != sub.revision && !notify(id, sub.recordKey, revision) {
+				if sub.revision < 0 {
+					if !confirm(id) {
+						return
+					}
+				} else if !state.messages.deliver(sub, id, send) {
 					return
 				}
+				if revision != sub.revision && !send(map[string]any{"identifier": id, "message": map[string]string{"revision": strconv.FormatInt(revision, 10)}}) {
+					return
+				}
+				sub.cursor = state.messages.Head
+				sub.revision = revision
+				subscribed[id] = sub
 			}
 		case cmd, open := <-commands:
 			if !open {
@@ -354,19 +371,18 @@ func (g *gateway) runChannels(ctx context.Context, conn *websocket.Conn, s *sess
 					}
 					continue
 				}
-				if key.id > 0 && !exists {
-					// Confirm only after a successful poll proves the record exists.
-					h.track(key, 1)
-					subscribed[id] = subscription{recordKey: key, revision: -1}
+				if !exists {
+					// A fresh poll sets the starting cursor and checks record existence.
+					if key.id > 0 {
+						h.track(key, 1)
+					}
+					subscribed[id] = subscription{recordKey: key, revision: -1, requested: time.Now()}
 					continue
 				}
-				if exists && previous.revision < 0 {
+				if previous.revision < 0 {
 					continue
 				}
 				if !confirm(id) {
-					return
-				}
-				if !exists && !notify(id, key, row.Revision) {
 					return
 				}
 			case "message":

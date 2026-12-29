@@ -115,14 +115,34 @@ if (location.protocol === 'https:') {
     }
     let active = true, last, timer, socket, heartbeat;
     const forms = [...document.querySelectorAll('form[data-live-action]')];
+    let notice;
+    const deliver = (identifier, payload) => {
+      const {channel, id} = JSON.parse(identifier);
+      if (typeof payload?.notice === 'string') {
+        if (!notice) {
+          notice = document.createElement('p');
+          notice.setAttribute('role', 'status');
+          notice.setAttribute('data-live-notice', '');
+          live.after(notice);
+        }
+        notice.textContent = payload.notice;
+      }
+      live.dispatchEvent(new CustomEvent('leaves:message', {
+        bubbles: true, detail: {channel, id, payload}
+      }));
+    };
     const confirmed = new Set();
     const identifierFor = form => JSON.stringify({channel: form.dataset.channel, id: live.dataset.record});
-    let pending, refresh = false;
+    let pending, refreshTimer, refresh = false;
     const dirty = () => forms.some(form => [...form.elements].some(field =>
       field.name && (field.type === 'checkbox' || field.type === 'radio'
         ? field.checked !== field.defaultChecked : field.value !== field.defaultValue)));
     const refreshIfReady = () => {
-      if (active && refresh && !pending && !dirty()) location.reload();
+      if (active && refresh && !pending && !dirty()) {
+        clearTimeout(refreshTimer);
+        refresh = false;
+        location.reload();
+      }
     };
     updateActions = () => {
       for (const form of forms) {
@@ -143,7 +163,11 @@ if (location.protocol === 'https:') {
       };
       form.querySelector('[role=status]').textContent = messages[status] || 'Check the saved record before trying again.';
       updateActions();
-      refreshIfReady();
+      // A draft can hold back an earlier revision. Let the next revision
+      // deliver this save's messages first. Some actions do not change a row.
+      clearTimeout(refreshTimer);
+      if (status === 200 && refresh) refreshTimer = setTimeout(refreshIfReady, 5000);
+      else refreshIfReady();
     }
     for (const form of forms) {
       form.addEventListener('input', refreshIfReady);
@@ -200,6 +224,10 @@ if (location.protocol === 'https:') {
             if (active && socket === ws && res.status === 404) location.reload();
           }).catch(() => ws.close());
         } else if (channels.has(frame.identifier) && frame.message) {
+          if ('broadcast' in frame.message) {
+            deliver(frame.identifier, frame.message.broadcast);
+            return;
+          }
           if ('action' in frame.message) {
             if (pending && identifierFor(pending) === frame.identifier && pending.dataset.liveAction === frame.message.action) {
               finish(frame.message.status);
@@ -235,6 +263,7 @@ if (location.protocol === 'https:') {
       finish(0);
       updateActions();
       clearTimeout(timer);
+      clearTimeout(refreshTimer);
       clearTimeout(heartbeat);
       socket.close();
     });

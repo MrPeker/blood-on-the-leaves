@@ -75,6 +75,26 @@ func expectClosed(t *testing.T, ctx context.Context, c *websocket.Conn) {
 	}
 }
 
+func broadcastPayload(t *testing.T, c *websocket.Conn, id string) json.RawMessage {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	for {
+		var frame received
+		if err := wsjson.Read(ctx, c, &frame); err != nil {
+			t.Fatal(err)
+		}
+		if frame.Type == "ping" {
+			continue
+		}
+		var msg struct{ Broadcast json.RawMessage }
+		if frame.Type != "" || frame.Identifier != id || json.Unmarshal(frame.Message, &msg) != nil || msg.Broadcast == nil {
+			t.Fatalf("expected a broadcast on %s, got %+v %s", id, frame, frame.Message)
+		}
+		return msg.Broadcast
+	}
+}
+
 func TestSnapshotCoalescing(t *testing.T) {
 	var h hub
 	updates := make(chan snapshot, 1)
@@ -249,6 +269,13 @@ func checkChannels(t *testing.T, ctx context.Context, client *http.Client, host,
 	const board = `{"channel":"BoardChannel"}`
 	const tasks = `{"channel":"TasksChannel"}`
 	const review = `{"channel":"ReviewChannel"}`
+	publish := func(args ...string) {
+		t.Helper()
+		if out, err := app(append([]string{"publish"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("publish: %s %v", out, err)
+		}
+	}
+	publish("BoardChannel", `"before subscription"`)
 	public, _ := request("GET", "/_leaves/channels", "", "", reader, 200)
 	if strings.Contains(public, "ReviewChannel") || !strings.Contains(public, "TasksChannel") {
 		t.Fatal("reader could see the editor channel")
@@ -265,6 +292,15 @@ func checkChannels(t *testing.T, ctx context.Context, client *http.Client, host,
 	first := sub(c, board)
 	previous := sub(c, tasks)
 	only := sub(staff, review)
+	publish("BoardChannel", `{"notice":"Review"}`)
+	publish("ReviewChannel", `{"draft":true}`)
+	publish("BoardChannel", `[1,2]`)
+	if string(broadcastPayload(t, c, board)) != `{"notice":"Review"}` || string(broadcastPayload(t, c, board)) != "[1,2]" {
+		t.Fatal("broadcast order or isolation failed")
+	}
+	if string(broadcastPayload(t, staff, review)) != `{"draft":true}` {
+		t.Fatal("editor-only message missing")
+	}
 	// A retry must not register a second listener for the same identifier.
 	command(c, "subscribe", tasks)
 	receive(t, c, "confirm_subscription", tasks)
@@ -303,6 +339,11 @@ func checkChannels(t *testing.T, ctx context.Context, client *http.Client, host,
 	}
 	base := sub(c, one)
 	second := sub(c, two)
+	publish("TasksChannel", `"list only"`)
+	publish("TasksChannel", "2", `{"notice":"only two"}`)
+	if string(broadcastPayload(t, c, two)) != `{"notice":"only two"}` {
+		t.Fatal("record publication not scoped")
+	}
 	request("POST", "/_leaves/actions", `{"done":true}`, origin, editor, 404)
 	perform(t, c, one, `{"action":"set_done","done":true}`, 403)
 	if err := wsjson.Write(ctx, staff, map[string]string{"command": "message", "identifier": one, "data": `{"action":"set_done","done":true}`}); err != nil {
@@ -321,6 +362,15 @@ func checkChannels(t *testing.T, ctx context.Context, client *http.Client, host,
 		t.Fatal(result)
 	}
 	base++
+	for _, conn := range []*websocket.Conn{c, staff} {
+		var task struct {
+			TaskID string `json:"task_id"`
+			Done   bool
+		}
+		if err := json.Unmarshal(broadcastPayload(t, conn, one), &task); err != nil || task.TaskID != "1" || !task.Done {
+			t.Fatalf("missing committed task broadcast: %+v (%v)", task, err)
+		}
+	}
 	if receive(t, c, "", one) != base || receive(t, staff, "", one) != base {
 		t.Fatal("action revision or isolation failed")
 	}

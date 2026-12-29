@@ -146,7 +146,18 @@ Sign in as an editor over HTTPS. Open `/board`. Select **Mark done** on a task. 
 
 See `app/channels/tasks_channel.blood` for both handlers. The list sends the task ID and a Boolean value to `move_task`. The detail page sends only the Boolean value to `set_done`. The subscription supplies the ID. After a connection failure, check the saved state before trying again.
 
-Back up the database. Update the application and gateway together to 0.17. This release adds no tables to 0.16. Run `leaves db:migrate` to install any missing counters and triggers. Check the installation with `leaves db:verify`. Skip the seed script.
+Both task actions publish the task ID, the saved state and a notice. Subscribers to the task list and the matching task detail page receive separate messages. To send a notice from another process, run these commands with the same database settings. Watch the board and the task detail page in separate windows.
+
+```sh
+./app-server publish BoardChannel '{"notice":"Review the project list at noon."}'
+./app-server publish TasksChannel 1 '{"notice":"Check the cover before printing."}'
+```
+
+The first notice appears on the board. The second appears only on the page for task 1.
+
+A notice appears as plain text. It does not reload the page. New subscribers receive future messages only. The database retains up to 256 messages across all channels. Keep sensitive data out of messages and shell arguments. See [live updates](https://leaves.mrpeker.com/docs#access).
+
+Back up the database. Update the application and gateway together to 0.18. Run `leaves db:migrate` to create the message table and initialize its counter. Run `leaves db:verify` before you restart. Skip the seed script.
 
 Open `/board` over HTTPS. Run `./app-server broadcast BoardChannel` in the same database environment to refresh connected pages. Run `./app-server broadcast ReviewChannel` to notify subscribers to the editor-only channel. The board does not subscribe to that channel.
 

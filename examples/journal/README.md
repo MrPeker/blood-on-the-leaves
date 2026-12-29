@@ -164,7 +164,17 @@ An incoming update waits while you type. A rejected reply stays in the form. Aft
 
 See `app/channels/comments_channel.blood` for the handler. The channel accepts the entry ID as a decimal string and the body as text.
 
-Back up the database. Update the application and gateway together to 0.17. This release adds no tables to 0.16. Run `leaves db:migrate` to install any missing counters and triggers. Check the installation with `leaves db:verify`. Skip the seed script.
+Keep a draft open on the feed. Have another editor post a quick reply. The feed shows who replied while it keeps your draft. The message includes the entry and comment IDs. The server sends the full reply to its author.
+
+To send a notice to everyone on the feed, run this command with the same database settings.
+
+```sh
+./app-server publish JournalChannel '{"notice":"Please submit field notes by Friday."}'
+```
+
+A notice appears as plain text. It does not reload the page. New subscribers receive future messages only. The database retains up to 256 messages across all channels. Keep sensitive data out of messages and shell arguments. See [live updates](https://leaves.mrpeker.com/docs#access).
+
+Back up the database. Update the application and gateway together to 0.18. Run `leaves db:migrate` to create the message table and initialize its counter. Run `leaves db:verify` before you restart. Skip the seed script.
 
 Open `/read` over HTTPS. Run `./app-server broadcast JournalChannel` in the same database environment to refresh connected pages. Run `./app-server broadcast ReviewChannel` to notify subscribers to the editor-only channel. The feed does not subscribe to that channel.
 

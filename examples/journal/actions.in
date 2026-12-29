@@ -6,6 +6,13 @@ priv struct Reply {
     body: str,
 }
 
+@derive(std.Json)
+priv struct CommentAdded {
+    post_id: str,
+    comment_id: str,
+    notice: str,
+}
+
 pub fn reply(mut tx: app.Transaction, event: app.ChannelAction) -> str needs { sql.Db } fails { sql.Error, http.Answered } {
     let input = std.json.decode<Reply>(event.data) ?? fail app.reject(422)
     let id = std.num.parse_i64(input.post_id) ?? fail app.reject(422)
@@ -14,5 +21,8 @@ pub fn reply(mut tx: app.Transaction, event: app.ChannelAction) -> str needs { s
     let row = app.resource_comments.create_in(mut tx, app.resource_comments.Input {
         post_id: id, author: event.user.clone(), body: input.body.trim().clone(),
     })?
+    let _ = tx.publish("CommentsChannel", std.json.encode(CommentAdded {
+        post_id: "$id", comment_id: "${row.id}", notice: "${row.author} replied to entry #$id.",
+    }))?
     std.json.encode(row)
 }
