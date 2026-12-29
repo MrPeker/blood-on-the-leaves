@@ -72,7 +72,7 @@ priv fn owned(row: Record, links: app.Links) fails { sql.Error } {
     if !matches { fail .NotFound }
 }
 
-@result_responsepriv fn index(req: http.Request, links: app.Links) -> http.Response needs { sql.Db } fails { sql.Error, http.Answered } {
+@batch_response@result_responsepriv fn index(req: http.Request, links: app.Links) -> http.Response needs { sql.Db } fails { sql.Error, http.Answered } {
     let query = app.query(req)?
     let fallback: i64 = if req.header("X-Leaves-Role").is_some() { 100 } else { -1 }
     let limit = app.page_number(query, "limit", fallback)?
@@ -81,7 +81,7 @@ priv fn owned(row: Record, links: app.Links) fails { sql.Error } {
     let order = http.Form.get_cloned(query, "sort") ?? "id"
     let direction = http.Form.get_cloned(query, "direction") ?? "asc"
     if direction != "asc" && direction != "desc" { fail app.reject(400) }
-@result_request@group_request@stats_request    let rows = search(term, order, direction == "desc", limit, offset, links.route.owner, links.parent_id) catch {
+@batch_request@result_request@group_request@stats_request    let rows = search(term, order, direction == "desc", limit, offset, links.route.owner, links.parent_id) catch {
         sql.Error.Usage => fail app.reject(400),
         _ => ?,
     }
@@ -197,21 +197,21 @@ pub fn attributes(row: Record@format_param) -> Vec<(str, str)> {
 @pairs    ]
 }
 
-priv fn listing(rows: Vec<Record>, term: str, links: app.Links) -> http.Response {
+priv fn listing(rows: Vec<Record>, term: str, links: app.Links@batch_args) -> http.Response {
     let locale = links.locale
     let name = locale.t("models.@name", [], "@name")
     let body = "<header><h1>${html.escape_text(name)}</h1>"
     if links.allows(.New) && links.allows(.Create) {
         body.push("<a class='button' href='${links.new_path()}'>${locale.text("records.new")}</a>")
     }
-    body.push("</header><form method='get' action='${links.base}'><label>${locale.text("search")}<input type='search' name='q' value='${html.escape_attr(term)}'></label><button>${locale.text("search")}</button></form>")
+    body.push("</header><form method='get' action='${links.base}'>@batch_controls<label>${locale.text("search")}<input type='search' name='q' value='${html.escape_attr(term)}'></label><button>${locale.text("search")}</button></form>")
     if rows.is_empty() { body.push("<p>${locale.text("records.empty")}</p>") }
     for row in rows {
         let first = attributes(row@format_arg)[0].1.clone()
         let label = if links.allows(.Show) { "<a href='${links.member(row.id)}'>#${row.id}</a>" } else { "#${row.id}" }
         body.push("<article>$label<span>${html.escape_text(first)}</span></article>")
     }
-    app.layout(200, name, body, locale)
+@batch_footer    app.layout(200, name, body, locale)
 }
 
 priv fn detail(row: Record, links: app.Links@live_param) -> http.Response {

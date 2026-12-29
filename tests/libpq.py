@@ -155,6 +155,12 @@ def verify_estimate_totals(env, call, reader, editor, project_id):
         "INSERT INTO estimates (project_id, activity, hours) "
         f"SELECT {project_id}, 'Review', '1.000' FROM generate_series(1, 100)",
     )
+    call("GET", path + "?batch=100", 401)
+    batch = call("GET", path + "?batch=100", 200, reader)
+    assert len(batch["records"]) == 100 and batch["records"][0] == saved
+    tail = call("GET", batch["next"], 200, reader)
+    assert len(tail["records"]) == 1 and tail["next"] is None
+    call("GET", path + "?batch=1001", 400, reader)
     call("GET", path + "?pluck=activity", 401)
     call("GET", path + "?pluck=unknown", 400, reader)
     assert call("GET", path + "?result=count", 200, reader) == 101

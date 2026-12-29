@@ -123,7 +123,7 @@ pub fn Scope.load(move q: Scope) -> Vec<Record> needs { sql.Db } fails { sql.Err
     sql.query_as<Record>(statement, q.params)?
 }
 
-@projection_methods@matching@group_modelpub fn search(term: str, order: str = "id", descending: bool = false, limit: i64 = -1, offset: i64 = 0, owner: str = "", parent_id: i64 = 0) -> Vec<Record> needs { sql.Db } fails { sql.Error } {
+@batch_model@projection_methods@matching@group_modelpub fn search(term: str, order: str = "id", descending: bool = false, limit: i64 = -1, offset: i64 = 0, owner: str = "", parent_id: i64 = 0) -> Vec<Record> needs { sql.Db } fails { sql.Error } {
     let allowed: Vec<str> = ["id", @keys]
     if !allowed.contains(order) || offset < 0 || limit < -1 { fail .Usage }
 @owner_shortcut@load_matching}
@@ -357,6 +357,7 @@ priv struct Features {
     calculations: bool = false,
     grouping: bool = false,
     projections: bool = false,
+    batches: bool = false,
     versioned: bool = false,
 }
 
@@ -654,6 +655,7 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
     let decimals = !decimal_fields.is_empty()
     let calculations = features.calculations && decimals
     let projections = features.grouping && features.projections
+    let batches = projections && features.localized && features.batches
     let decimal_queries = if decimals { DECIMAL_QUERIES.replace("@decimal_fields", decimal_fields) } else { "" }
     if calculations { decimal_queries.push(DECIMAL_CALCULATIONS.replace("@decimal_members", decimal_members)) }
     let model = transaction_code(source.replace("@mutations", mutations).replace("@associations", associations), callbacks)
@@ -664,6 +666,7 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
         .replace("@matching", GROUP_MATCH.replace("@check_owner", owner_check))
         .replace("@owner_shortcut", owner_shortcut)
         .replace("@load_matching", GROUP_SEARCH)
+        .replace("@batch_model", if batches { BATCH_MODEL } else { "" })
         .replace("@projection_methods", if projections { SCOPE_READS } else { "" })
         .replace("@group_model", if features.grouping { GROUP_MODEL.replace("@group_fields", std.text.join(group_fields, ", ")) } else { "" })
         .replace("@group_order", if features.grouping { "    q.group_order = column.clone()\n    q.group_descending = descending\n" } else { "" })
@@ -703,6 +706,8 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
             let new_form = if defaults.is_empty() { " return editor(0, app.query(req)?, \"\", links) " }
                 else { "\n        let pairs = app.query(req)?\n${defaults}        return editor(0, pairs, \"\", links)\n    " }
             transaction_code(version_controller(versioned), callbacks)
+                .replace("@batch_request", if batches { BATCH_REQUEST } else { "" })
+                .replace("@batch_response", if batches { BATCH_RESPONSE } else { "" })
                 .replace("@result_request", if projections { RESULT_REQUEST } else { "" })
                 .replace("@result_response", if projections { RESULT_RESPONSE } else { "" })
                 .replace("@group_request", if features.grouping { GROUP_REQUEST } else { "" })
@@ -746,7 +751,10 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
             .replace("@name", name).replace("@form", form).replace("@keys", std.text.join(keys, ", "))
         },
         view: if routing {
-            scoped_view.replace("@selector_db", if features.selectors { " needs { sql.Db }" } else { "" })
+            scoped_view.replace("@batch_args", if batches { ", controls: str = \"\", footer: str = \"\"" } else { "" })
+                .replace("@batch_controls", if batches { "$$controls" } else { "" })
+                .replace("@batch_footer", if batches { "    body.push(footer)\n" } else { "" })
+                .replace("@selector_db", if features.selectors { " needs { sql.Db }" } else { "" })
                 .replace("@zone_arg", if features.zoned { ", links.zone" } else { "" })
                 .replace("@zone_input", if features.personal { "    body.push(app.zone_input(\"@name\", form_fields(), links.zone))\n" } else { "" })
                 .replace("@format_param", if timed { ", language: Option<app.Locale> = .None, zone: app.Zone = app.Zone {}" } else if formatted { ", language: Option<app.Locale> = .None" } else { "" })

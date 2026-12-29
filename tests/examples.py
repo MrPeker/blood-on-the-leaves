@@ -907,6 +907,77 @@ def check_time_zones(app, options):
         assert request(port, "GET", path, 200) == [seed]
 
 
+def check_batches(app, options):
+    journal = app.name == "journal"
+    if journal:
+        feed, collection, path = "/read", "/posts", "/posts/1/outings"
+        query, translated = "Lake", "Yazılara göz at"
+    else:
+        feed, collection, path = "/board", "/tasks", "/projects/1/shifts"
+        query, translated = "Printing", "Görevlere göz at"
+
+    with server(app, **options) as port:
+
+        def get(url):
+            return request(port, "GET", url, 200)
+
+        home = page(port, feed, "tr")
+        assert (
+            translated in home
+            and f"href='{collection}?batch=20&amp;direction=desc'" in home
+        )
+        assert get(collection + "?batch=20&direction=desc")["records"] == get(
+            collection + "?direction=desc&limit=20"
+        )
+        expected = get(path)
+        assert len(expected) == 3
+        first = get(path + "?batch=2")
+        assert first == {"records": expected[:2], "next": path + "?batch=2&after=2"}
+        assert get(first["next"]) == {"records": expected[2:], "next": None}
+        assert get(path + "?batch=3") == {"records": expected, "next": None}
+        assert get(path + "?batch=1000&after=9223372036854775807") == {
+            "records": [],
+            "next": None,
+        }
+        assert get(path + "?batch=1&start=3&finish=1")["records"] == []
+        start = path + "?batch=1&direction=desc&start=2&finish=1&q=" + query
+        selected = get(start)
+        assert selected["records"] == [expected[1]]
+        link = selected["next"]
+        assert link.startswith(path + "?batch=1&after=2&") and "q=" + query in link
+        assert get(link) == {"records": [expected[0]], "next": None}
+        html = page(port, start, "tr")
+        assert f"rel='next' href='{link.replace('&', '&amp;')}'" in html
+        assert "Sonraki sayfa" in html and "name='finish' value='1'" in html
+        assert "rel='next'" not in page(port, link)
+        request(port, "GET", path.replace("/1/", "/999999/") + "?batch=1", 404)
+        for invalid in (
+            "batch=0",
+            "batch=-1",
+            "batch=1.0",
+            "batch=1001",
+            "batch=",
+            "after=2",
+            "batch=1&after=-1",
+            "batch=1&finish=9223372036854775808",
+            "batch=2&batch=1",
+            "batch=1&after=1&after=2",
+            "batch=1&start=",
+            "batch=1&sort=minutes",
+            "batch=1&offset=0",
+            "batch=1&limit=2",
+            "batch=1&stats=minutes",
+            "batch=1&group=id",
+            "batch=1&result=count",
+            "batch=1&pick=id",
+            "batch=1&pluck=id",
+            "batch=1&direction=left",
+            "batch=1&q=x&q=y",
+        ):
+            request(port, "GET", path + "?" + invalid, 400)
+    print(app.name, "bounded lists, query validation, links and nested cursors passed")
+
+
 def check_projections(app, options):
     journal = app.name == "journal"
     if journal:
@@ -1154,12 +1225,19 @@ def check_duration_reports(app, options):
         assert get(ranked + "&limit=1&offset=20")[0]["key"] == ["Sample 20"]
         paging = report + "?min=110&max=110"
         assert "rel='next'" in page(port, paging)
+        batch = get(path + "?q=Sample&batch=10")
+        assert batch["records"] == saved[2:12]
     with server(app, **options) as port:
         assert get(wide) == [combined]
         assert get(selected) == [chosen]
         last = paging + "&offset=20"
         assert "rel='prev'" in page(port, last) and "rel='next'" not in page(port, last)
         assert get(last) == get(ranked + "&offset=20")
+        boundary = saved.pop(11)
+        request(port, "DELETE", f"{path}/{boundary['id']}?lock_version=0", 204)
+        following = get(batch["next"])
+        assert following["records"] == saved[11:21]
+        assert get(following["next"]) == {"records": saved[21:], "next": None}
         request(port, "DELETE", url + "?lock_version=1", 204)
         for item in saved:
             request(port, "DELETE", f"{path}/{item['id']}?lock_version=0", 204)
@@ -3160,6 +3238,8 @@ def verify_mailbox(app, options, prefix, channel):
 def verify(base, databases=None):
     journal_options = databases["journal"] if databases else {}
     options = databases["board"] if databases else {}
+    check_batches(base / "journal", journal_options)
+    check_batches(base / "board", options)
     check_projections(base / "journal", journal_options)
     check_projections(base / "board", options)
     check_decimals(base / "journal", journal_options)

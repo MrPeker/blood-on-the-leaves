@@ -308,6 +308,8 @@ def verify(base, databases, settings, replica, switch, name):
             f"{path}/1/{logs}?group={category}&stats={metric}&min_sum%5Bminutes%5D=60"
         ) == [row]
         assert "<form" in check_read(path + "/1/edit", html=True)
+        batch = check_read(path + "?batch=1")
+        assert [row["id"] for row in batch["records"]] == [1]
         assert "data-live=" in check_read(f"/{child}/1", html=True)
         attachment = path + "/1/attachment"
         call("PUT", attachment, 204, editor, b"\x00file\xff")

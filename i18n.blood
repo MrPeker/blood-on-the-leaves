@@ -93,6 +93,7 @@ priv fn builtin_message(locale: Locale, key: str) -> Option<str> {
         "errors.unique" => ("Check the unique values and related records.", "Benzersiz değerleri ve ilişkili kayıtları kontrol edin."),
         "records.new" => ("New record", "Yeni kayıt"),
         "records.edit" => ("Edit record #%{id}", "%{id} numaralı kaydı düzenle"),
+        "records.next" => ("Next page", "Sonraki sayfa"),
         "records.empty" => ("No records yet.", "Henüz kayıt yok."),
         "records.back" => ("Back to %{name}", "%{name} listesine dön"),
         "search" => ("Search", "Ara"),

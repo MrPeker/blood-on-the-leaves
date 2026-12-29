@@ -24,6 +24,7 @@ priv fn application_message(locale: Locale, key: str) -> Option<str> {
         "review.add" => ("Add task", "Görev ekle"),
         "review.empty" => ("No results.", "Sonuç yok."),
         "review.count" => ("Tasks · %{count}", "Görevler · %{count}"),
+        "browse.all" => ("Browse tasks", "Görevlere göz at"),
         "review.previous" => ("Previous page", "Önceki sayfa"),
         "review.next" => ("Next page", "Sonraki sayfa"),
         "board.title" => ("Project board", "Proje panosu"),

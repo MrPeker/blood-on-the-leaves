@@ -25,6 +25,7 @@ priv fn application_message(locale: Locale, key: str) -> Option<str> {
         "review.add" => ("Add comment", "Yorum ekle"),
         "review.empty" => ("No results.", "Sonuç yok."),
         "review.count" => ("Comments · %{count}", "Yorumlar · %{count}"),
+        "browse.all" => ("Browse posts", "Yazılara göz at"),
         "review.previous" => ("Previous page", "Önceki sayfa"),
         "review.next" => ("Next page", "Sonraki sayfa"),
         "journal.title" => ("Field journal", "Doğa günlüğü"),

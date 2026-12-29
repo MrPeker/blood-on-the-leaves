@@ -1,0 +1,189 @@
+namespace leaves
+
+priv const BATCHES: str = r###"namespace app
+
+@derive(Copy)
+pub struct BatchRequest {
+    pub size: i64,
+    pub start: Option<i64> = .None,
+    pub finish: Option<i64> = .None,
+    pub after: Option<i64> = .None,
+    pub descending: bool = false,
+}
+
+pub fn batch_request(query: [(str, str)]) -> Option<BatchRequest> fails { http.Answered } {
+    if http.Form.get_cloned(query, "batch").is_none() {
+        for pair in query {
+            if pair.0 == "after" || pair.0 == "start" || pair.0 == "finish" { fail reject(400) }
+        }
+        return .None
+    }
+    let size = page_number(query, "batch", 0)?
+    if size < 1 || size > 1000 { fail reject(400) }
+    let request = BatchRequest { size }
+    let seen: Vec<str> = []
+    for pair in query {
+        if seen.contains(pair.0) { fail reject(400) }
+        seen.push(pair.0.clone())
+        match pair.0 {
+            "batch" | "q" => {},
+            "sort" => if pair.1 != "id" { fail reject(400) },
+            "direction" => request.descending = pair.1 == "desc",
+            "start" => request.start = .Some(page_number(query, "start", 0)?),
+            "finish" => request.finish = .Some(page_number(query, "finish", 0)?),
+            "after" => request.after = .Some(page_number(query, "after", 0)?),
+            _ => fail reject(400),
+        }
+    }
+    .Some(request)
+}
+
+pub fn BatchRequest.controls(request: BatchRequest) -> str {
+    let fields = "<input type='hidden' name='batch' value='${request.size}'>"
+    if request.descending { fields.push("<input type='hidden' name='direction' value='desc'>") }
+    if request.start is .Some(id) { fields.push("<input type='hidden' name='start' value='$id'>") }
+    if request.finish is .Some(id) { fields.push("<input type='hidden' name='finish' value='$id'>") }
+    fields
+}
+
+pub fn BatchRequest.path(request: BatchRequest, base: str, term: str, after: i64) -> str {
+    let path = "$base?batch=${request.size}&after=$after"
+    if request.descending { path.push("&direction=desc") }
+    if request.start is .Some(id) { path.push("&start=$id") }
+    if request.finish is .Some(id) { path.push("&finish=$id") }
+    if !term.is_empty() {
+        path.push("&q=")
+        std.url.encode_component(mut path, term)
+    }
+    move path
+}
+"###
+
+priv const BATCH_MODEL: str = r###"pub struct Batches {
+    source: Scope,
+    size: i64,
+    after: Option<i64>,
+}
+
+pub struct EachRecord {
+    batches: Batches,
+    buffer: Vec<Record>,
+}
+
+pub struct BatchScopes { batches: Batches }
+
+pub fn Scope.find_in_batches(move q: Scope, batch_size: i64 = 1000, start: Option<i64> = .None,
+    finish: Option<i64> = .None, after: Option<i64> = .None) -> Batches fails { sql.Error } {
+    if batch_size < 1 || batch_size > 1000 { fail .Usage }
+    if !q.group_order.is_empty() && q.group_order != "id" { fail .Usage }
+    if start is .Some(id) {
+        q.filters.push(if q.group_descending { "id <= ?" } else { "id >= ?" })
+        q.params.push(sql.int(id))
+    }
+    if finish is .Some(id) {
+        q.filters.push(if q.group_descending { "id >= ?" } else { "id <= ?" })
+        q.params.push(sql.int(id))
+    }
+    Batches { source: move q, size: batch_size, after }
+}
+
+pub fn Scope.find_each(move q: Scope, batch_size: i64 = 1000, start: Option<i64> = .None,
+    finish: Option<i64> = .None, after: Option<i64> = .None) -> EachRecord fails { sql.Error } {
+    EachRecord { batches: q.find_in_batches(batch_size, start, finish, after)?, buffer: [] }
+}
+
+pub fn Scope.in_batches(move q: Scope, batch_size: i64 = 1000, start: Option<i64> = .None,
+    finish: Option<i64> = .None, after: Option<i64> = .None) -> BatchScopes fails { sql.Error } {
+    BatchScopes { batches: q.find_in_batches(batch_size, start, finish, after)? }
+}
+
+priv fn batch_window(b: Batches) -> Scope {
+    let q = b.source.clone()
+    if b.after is .Some(id) {
+        q.filters.push(if q.group_descending { "id < ?" } else { "id > ?" })
+        q.params.push(sql.int(id))
+    }
+    if q.size < 0 || q.size > b.size { q.size = b.size }
+    move q
+}
+
+// Advance only after a successful read. The original offset applies once.
+priv fn advance_batch(mut b: Batches, count: i64, last: i64) {
+    b.source.skip = 0
+    if count < b.size { b.source.size = 0 }
+    else if b.source.size >= 0 { b.source.size -= count }
+    b.after = .Some(last)
+}
+
+pub fn Batches.next(mut b: Batches) -> Option<Vec<Record>> needs { sql.Db } fails { sql.Error } {
+    if b.source.size == 0 { return .None }
+    let rows = batch_window(b).load()?
+    if rows.is_empty() {
+        b.source.size = 0
+        return .None
+    }
+    advance_batch(mut b, rows.len().to_i64(), rows[rows.len() - 1].id)
+    .Some(move rows)
+}
+
+pub fn EachRecord.next(mut each: EachRecord) -> Option<Record> needs { sql.Db } fails { sql.Error } {
+    if each.buffer.is_empty() {
+        let .Some(rows) = each.batches.next()? else { return .None }
+        each.buffer = move rows
+        each.buffer.reverse()
+    }
+    .Some(each.buffer.pop() ?? fail sql.Error.Internal)
+}
+
+pub fn BatchScopes.next(mut it: BatchScopes) -> Option<Scope> needs { sql.Db } fails { sql.Error } {
+    let b = batch_window(it.batches)
+    if b.size == 0 { return .None }
+    let ids = b.ids()?
+    if ids.is_empty() {
+        it.batches.source.size = 0
+        return .None
+    }
+    let q = it.batches.source.clone()
+    q.size = -1
+    q.skip = 0
+    let selected = q.with_ids("id", ids)?
+    advance_batch(mut it.batches, ids.len().to_i64(), ids[ids.len() - 1])
+    .Some(move selected)
+}
+
+"###
+
+priv const BATCH_RESPONSE: str = r###"@derive(std.Json)
+priv struct BatchPage {
+    records: Vec<Record>,
+    next: Option<str>,
+}
+
+priv fn batch_page(request: app.BatchRequest, term: str, links: app.Links, as_html: bool) -> http.Response needs { sql.Db } fails { sql.Error } {
+    let q = matching(term, links.route.owner, links.parent_id)?.order("id", request.descending)?
+    let batches = q.find_in_batches(request.size, request.start, request.finish, request.after)?
+    let page = batch_window(batches)
+    // Look ahead one row. A full final page must not advertise another page.
+    page.size += 1
+    let rows = page.load()?
+    let next: Option<str> = .None
+    if rows.len().to_i64() > request.size {
+        let _ = rows.pop() ?? fail sql.Error.Internal
+        next = .Some(request.path(links.base, term, rows[rows.len() - 1].id))
+    }
+    if as_html {
+        let footer = ""
+        if next is .Some(path) {
+            footer.push("<a rel='next' href='${html.escape_attr(path)}'>${links.locale.text("records.next")}</a>")
+        }
+        return listing(rows, term, links, request.controls(), footer)
+    }
+    http.Response.json(200, BatchPage { records: move rows, next: move next })
+}
+
+"###
+
+priv const BATCH_REQUEST: str = r###"    if app.batch_request(query)? is .Some(request) {
+        return batch_page(request, term, links, app.wants_html(req))?
+    }
+"###

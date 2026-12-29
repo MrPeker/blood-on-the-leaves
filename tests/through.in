@@ -99,3 +99,44 @@ test "shared topics load in both directions and replacement keeps existing links
         assert resource_topics.count()? == 2
     }
 }
+
+test "ID cursors retain the scope across gaps, deletions and page boundaries" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
+        let _ = migrate()?
+        for label in ["First", "Other", "Third", "Fourth", "Fifth", "Sixth"] {
+            let _ = resource_posts.create(resource_posts.Input { title: label.clone(), body: if label == "Other" { "Skip" } else { "Keep" } })?
+        }
+        let scoped = resource_posts.scope().filter("body", sql.text("Keep"))?
+        let batches = scoped.clone().page(3, 1)?.find_in_batches(2)?
+        let first = batches.next()? ?? fail sql.Error.NotFound
+        assert first.len() == 2 && first[0].id == 3 && first[1].id == 4
+        resource_posts.destroy(4)?
+        let second = batches.next()? ?? fail sql.Error.NotFound
+        assert second.len() == 1 && second[0].id == 5
+        assert batches.next()?.is_none() && batches.next()?.is_none()
+        let each = scoped.clone().order("id", true)?.find_each(2, .Some(5), .Some(1))?
+        for expected in [5i64, 3, 1] {
+            let row = each.next()? ?? fail sql.Error.NotFound
+            assert row.id == expected
+        }
+        assert each.next()?.is_none()
+        let pages = scoped.clone().order("id", true)?.page(3, 1)?.in_batches(2)?
+        let matched = pages.next()? ?? fail sql.Error.NotFound
+        let before = matched.clone().ids()?
+        assert before.len() == 2 && before[0] == 5 && before[1] == 3
+        let _ = resource_posts.patch(5, resource_posts.Patch { body: .Set("Skip") })?
+        let after = matched.ids()?
+        assert after.len() == 1 && after[0] == 3
+        let last = pages.next()? ?? fail sql.Error.NotFound
+        assert last.count()? == 1 && pages.next()?.is_none()
+        let empty = scoped.clone().page(0)?.find_each()?
+        assert empty.next()?.is_none()
+        let end = scoped.clone().find_in_batches(1, .None, .None, .Some(9223372036854775807))?
+        assert end.next()?.is_none()
+        let reversed = scoped.clone().find_in_batches(2, .Some(6), .Some(3))?
+        assert reversed.next()?.is_none()
+        assert (try scoped.clone().find_in_batches(0)).is_err()
+        assert (try scoped.clone().find_each(1001)).is_err()
+        assert (try scoped.order("title")?.in_batches()).is_err()
+    }
+}

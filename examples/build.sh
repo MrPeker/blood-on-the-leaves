@@ -319,10 +319,10 @@ owners = (owners.replace("@join", join).replace("@parent", parent).replace("@tar
           .replace("@children", name).replace("@summary", "body" if name == "comments" else "title")
           .replace("@attribute", "context" if name == "comments" else "role"))
 detail = signature.replace("live: str", "live: str, offset: i64")
-listing = "priv fn listing(rows: Vec<Record>, term: str, links: app.Links) -> http.Response"
+listing = 'priv fn listing(rows: Vec<Record>, term: str, links: app.Links, controls: str = "", footer: str = "") -> http.Response'
 render = '        body.push("<article>$label<span>${html.escape_text(first)}</span></article>")'
-call = "return listing(rows, term, links)"
-if source.count(listing) != 1 or source.count(render) != 1 or actions.count(call) != 1:
+calls = ("return listing(rows, term, links)", "return listing(rows, term, links, request.controls(), footer)")
+if source.count(listing) != 1 or source.count(render) != 1 or any(actions.count(call) != 1 for call in calls):
     raise SystemExit("Expected a shared record listing")
 preload = f"    let latest = app.through_{target}s_{name}.preload(rows.view_of(), true)?"
 source = source.replace(listing + " {", listing + " needs { sql.Db } fails { sql.Error } {\n" + preload)
@@ -331,7 +331,8 @@ source = source.replace(render, """        body.push("<article>$label<span>${htm
             body.push("<a href='${app.polymorphic_path(entry)?}'>${locale.text("related.latest")}</a>")
         }
         body.push("</article>")""")
-actions = actions.replace(call, call + "?")
+for call in calls:
+    actions = actions.replace(call, call + "?")
 view.write_text(source.replace(signature, detail + " needs { sql.Db } fails { sql.Error }")
                 .replace(footer, owners.strip("\n")))
 detail_action = "if app.wants_html(req) { " + show + " }"

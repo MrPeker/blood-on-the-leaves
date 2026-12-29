@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.55.0/leaves-0.55.0.zip">Leaves 0.55.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.55.0.zip
-cd leaves-0.55.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.56.0/leaves-0.56.0.zip">Leaves 0.56.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.56.0.zip
+cd leaves-0.56.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -1197,6 +1197,35 @@ let rounded = third.round(2, .Ceiling)?</pre>
       <p>Use <code>.HalfEven</code>, <code>.HalfAwayFromZero</code> or <code>.HalfTowardZero</code> for the nearest value. Use <code>.Floor</code>, <code>.Ceiling</code>, <code>.TowardZero</code> or <code>.AwayFromZero</code> for a fixed direction.</p>
       <p>Parsing accepts up to 1,024 bytes and 1,000 decimal places. Products can have up to 2,000 decimal places. Round once at the required scale before you store a result.</p>
     </article>
+    <article id="batches">
+      <h1>Read records in batches</h1>
+      <p>Use a batch to read part of a collection at a time. Leaves uses the last ID on a page as a cursor. The next query starts after that ID. Deleting an earlier row does not move the next page.</p>
+      <h2>Try the example applications</h2>
+      <p>Open Journal and select <strong>Browse posts</strong>. Open Board and select <strong>Browse tasks</strong>. Each list shows up to 20 records, newest ID first. Select <strong>Next page</strong> to continue. A new search returns to the beginning of the selected ID range.</p>
+      <p>Use the <a href="#examples">sample data</a> to try smaller pages. In Journal, request the first two outings for post 1. Follow the <code>next</code> path to read the third outing.</p>
+      <pre>curl 'http://127.0.0.1:3000/posts/1/outings?batch=2'
+curl 'http://127.0.0.1:3000/posts/1/outings?batch=2&amp;after=2'</pre>
+      <p>In Board, read the two shifts for printing in reverse order. The first response contains shift 2. The second contains shift 1.</p>
+      <pre>curl 'http://127.0.0.1:3000/projects/1/shifts?batch=1&amp;direction=desc&amp;q=Printing'
+curl 'http://127.0.0.1:3000/projects/1/shifts?batch=1&amp;after=2&amp;direction=desc&amp;q=Printing'</pre>
+      <p>The JSON response has a <code>records</code> array and a <code>next</code> path. Stop when <code>next</code> is <code>null</code>. This also applies when the last page is full. Send the same credentials on each request.</p>
+      <h2>Choose an ID range</h2>
+      <p>Set <code>batch</code> to 1 through 1000. Use <code>start</code> and <code>finish</code> to include both ends. Use <code>after</code> to exclude a previously read ID. URL bounds must be nonnegative integers. With <code>direction=desc</code>, start with the larger ID.</p>
+      <p>Keep <code>sort=id</code> or omit the sort field. Use <code>q</code> to search within the same parent collection. Repeated parameters, other fields, offsets, limits, projections and grouped results return HTTP 400 in batch mode.</p>
+      <h2>Process records in Blood</h2>
+      <p>This Board example collects the titles of unfinished tasks. Run it inside a function that needs <code>sql.Db</code> and can fail with <code>sql.Error</code>. A call to <code>next()</code> reads another batch when the buffer is empty.</p>
+      <pre>let tasks = app.resource_tasks.scope().filter("done", .Bool(false))?.find_each(50)?
+let pending: Vec&lt;str&gt; = []
+loop {
+    let .Some(task) = tasks.next()? else { break }
+    pending.push(task.title.clone())
+}</pre>
+      <p>Use <a href="#projections">field selection</a> when you only need a few fields. Use <code>find_each</code> for work on each record. Use <code>find_in_batches</code> for a vector of records. Use <code>in_batches</code> for a scope restricted to the IDs in each batch. This scope checks the original filters again when you read it.</p>
+      <p>All three methods take the batch size, start, finish and previous ID in that order. The default size is 1000. Omit trailing arguments or use <code>.None</code> for an open bound. To process IDs 90 through 20 in reverse order, call <code>scope().order("id", true)?.find_in_batches(10, .Some(90), .Some(20))?</code>.</p>
+      <p>A scope with <code>page(75, 10)</code> skips ten matches once and returns at most 75 records across all batches. Invalid sizes and other sort fields fail with <code>sql.Error.Usage</code>.</p>
+      <h2>Resume a long operation</h2>
+      <p>Save the last ID after your work succeeds. Resume with the same filters and <code>after</code>. Each query sees the data available at that time. A record can enter or leave a filter between queries. Set a finish ID for ascending reads to exclude later IDs. Make repeated work safe if a process stops before it saves its position.</p>
+    </article>
     <article id="projections">
       <h1>Read selected fields</h1>
       <p>Use <code>pluck</code> for a list of values. Use <code>pick</code> for the first match. Both read only the requested columns. For example, you can list post titles without loading each post body.</p>
@@ -2267,6 +2296,7 @@ leaves build</pre>
       <table><tr><th>Request</th><th>Result</th></tr>
       <tr><td>GET /</td><td>Mounted paths or the HTML home page</td></tr><tr><td>GET /up</td><td>Database health check</td></tr>
       <tr><td>GET /posts</td><td>Records ordered by ID. Optional limit from 0 to 1000 and nonnegative offset. All rows by default.</td></tr>
+      <tr><td>GET /posts?batch=20</td><td><a href="#batches">Read a page</a> and get the next path</td></tr>
       <tr><td>GET /posts?pluck=id,title</td><td><a href="#projections">Selected fields</a> in each matching row</td></tr>
       <tr><td>GET /posts?pick=title</td><td>First matching title or null</td></tr>
       <tr><td>GET /posts?result=count</td><td>Number of matching records. Other results include ids, exists, first and last.</td></tr>
@@ -2318,6 +2348,9 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.56.0</h2>
+      <p><a href="#batches">Read records in batches</a> by ID. Journal and Board now link to paged lists of posts and tasks.</p>
+      <p>The schema stays the same from 0.55. Generate a fresh app with the same adapter. Copy <code>app/batches.blood</code>. Merge the generated models, collection controllers, list views and the <code>records.next</code> translation. Keep custom access checks. Check existing uses of <code>batch</code>, <code>after</code>, <code>start</code> and <code>finish</code> before you rebuild. Run <code>./app-server db:verify</code> before restart.</p>
       <h2>0.55.0</h2>
       <p><a href="#projections">Read selected fields</a> from a model or a collection URL. The examples use these queries in the review list and the assignment and source forms.</p>
       <p>The schema stays the same from 0.54. Generate a fresh application with the same database adapter. Copy <code>app/projections.blood</code>. Merge the query helpers in each model and the selection handler in each collection controller. Keep custom filters and access checks. Rebuild and run <code>./app-server db:verify</code> before restart.</p>

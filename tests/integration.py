@@ -1599,6 +1599,11 @@ def check_nested_paths(app, port):
         {"body": "Other type"},
     )
     review = request(port, "POST", reviews, 201, {"body": "Approved"})
+    assert request(port, "GET", reviews + "?batch=1", 200) == {
+        "records": [review],
+        "next": None,
+    }
+    request(port, "GET", f"/api{path}/marks/{same_id['id']}/reviews?batch=1", 404)
     assert request(port, "GET", reviews + "?pluck=mark_id,body", 200) == [
         [mark["id"], "Approved"]
     ]

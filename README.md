@@ -2,7 +2,7 @@
 
 Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite by default. You can generate a PostgreSQL application for development and testing.
 
-[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.55.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.55.0/leaves-0.55.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
+[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.56.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.56.0/leaves-0.56.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
 
 ## Run a blog
 
@@ -66,6 +66,16 @@ let stats = app.resource_readings.scope().order("elevation")?.page(10)?.decimal_
 ```
 
 For rows you already loaded, call `app.resource_readings.decimal_stats(rows.view_of(), "elevation")?`. Use `app.Decimal` for individual calculations. Division and rounding require an explicit rounding mode for inexact results.
+
+## Read records in batches
+
+Use [batch reads](https://leaves.mrpeker.com/docs#batches) to process records in ID order. The server returns a `records` array. Follow the `next` path until it is null.
+
+```sh
+curl 'http://127.0.0.1:3000/posts?batch=1&direction=desc'
+```
+
+Call `scope().find_each(50)?` for one record at a time. Use `find_in_batches` for vectors or `in_batches` for scopes. Call `next()?` until it returns `.None`. The batch size must be 1 through 1000. Each query can see changes from other writers.
 
 ## Read selected fields
 
@@ -728,7 +738,9 @@ Leaves and the two examples use the [MIT + No Capture License, version 1.1](LICE
 
 ## Upgrading
 
-Install 0.55 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
+Install 0.56 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
+
+Version 0.56 keeps the 0.55 schema. Copy `app/batches.blood` from a fresh project. Merge the model helpers, collection handlers, list views and the `records.next` translation. Keep your access checks. Check existing uses of `batch`, `after`, `start` and `finish` in collection requests. Rebuild and run `./app-server db:verify`.
 
 Version 0.55 adds scoped reads and field selection. The database schema stays the same from 0.54. Copy `app/projections.blood` from a fresh project. Merge the query helpers in each model and the selection handler in each collection controller. Preserve custom filters and access checks. Review any existing uses of `pluck`, `pick` and `result` in collection URLs. Rebuild and run `./app-server db:verify` before restart.
 
