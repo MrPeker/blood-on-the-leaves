@@ -2,7 +2,7 @@
 
 Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite by default. You can generate a PostgreSQL application for development and testing.
 
-[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.18.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.18.0/leaves-0.18.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
+[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.19.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.19.0/leaves-0.19.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
 
 ## Run a blog
 
@@ -149,6 +149,7 @@ The journal accepts `POST /imports/posts`. The board accepts `POST /imports/proj
 | Path in the generated project | Purpose |
 | --- | --- |
 | app/channels.blood | Stream counters, database triggers and revision updates |
+| app/gateway_sessions.blood | Shared HTTPS sessions, login limits and revocation |
 | app/messages.blood | JSON broadcasts and the database queries for the gateway |
 | config/channels.blood | Channel names, resources and role requirements |
 | app/channels/ | Application handlers for messages from subscribers |
@@ -184,7 +185,11 @@ The CLI renders application files from the templates in models.blood, transactio
 
 ## Run behind HTTPS
 
-Build the optional gateway with Go 1.26.12 and `make gateway`. The Blood server handles routes, models, pages, files and jobs on loopback. The gateway terminates HTTPS, authenticates users and sends WebSocket updates. Run one gateway per application. The gateway stores sessions in memory.
+Build the optional gateway with Go 1.26.12 and `make gateway`. The Blood server handles routes, models, pages, files and jobs on loopback. The gateway terminates HTTPS, authenticates users and sends WebSocket updates. The default gateway stores sessions in memory. A restart ends these sessions.
+
+Set `LEAVES_SESSION_STORE=database` to keep sessions across restarts. Each session lasts one hour. The gateways share sign-out, one-time notices and rate limits. Use the same database, origin, gateway key and user file for every instance. Use libpq for separate hosts. See the [shared session guide](https://leaves.mrpeker.com/docs#shared-sessions) before changing stores.
+
+Run `./app-server sessions:revoke USER` to end an account’s database sessions. Run `./app-server sessions:clear` on a restored PostgreSQL database before starting the service. The SQLite restore tool clears sessions in the restored copy. Treat backup files as sensitive data.
 
 Read the [deployment instructions](https://leaves.mrpeker.com/docs#deployment) and the [recovery procedure](https://leaves.mrpeker.com/docs#recovery) before enabling production mode. The SQLite and libpq examples include `scripts/serve.py`. Copy it to custom apps. SQLite apps also need `scripts/database.py`.
 
@@ -255,9 +260,9 @@ Leaves and the two examples use the [MIT + No Capture License, version 1.1](LICE
 
 ## Upgrading
 
-Install 0.18 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged.
+Install 0.19 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged.
 
-Back up the database. Rehearse the upgrade on a copy. Run `leaves db:migrate` to create the message table and its counter, even when no resource migrations are pending. Run `leaves db:verify` before starting the new server. Skip the seed script. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for earlier releases.
+Back up the database. Rehearse the upgrade on a copy. Run `leaves db:migrate` to create the gateway session and sign-in limit tables, even when no resource migrations are pending. Run `leaves db:verify` before starting the new server. Skip the seed script. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for earlier releases.
 
 ## Scope and limits
 
@@ -268,7 +273,7 @@ The design draws on the [Rails guides](https://guides.rubyonrails.org/). Leaves 
 | Area | Available now | Remaining work |
 | --- | --- | --- |
 | Models | Typed CRUD, filters, association preloading, polymorphic references with explicit parent types, one-to-one and collection writes, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination and constraints | Adding parent types without a schema change, automatic replacement of a single child, routing across databases and replicas |
-| Controllers and views | Singular, nested and shallow resource routes, prefixes, action filters, named paths, standalone pages, HTML forms, JSON, PATCH, custom routes, local sessions, origin checks, session notices | Polymorphic URL helpers, host constraints, full localization, hot reload |
+| Controllers and views | Singular, nested and shallow resource routes, prefixes, action filters, named paths, standalone pages, HTML forms, JSON, PATCH, custom routes, local and shared HTTPS sessions, origin checks, one-time notices | Polymorphic URL helpers, host constraints, full localization, hot reload |
 | Operations | SQLite and PostgreSQL migrations, pooled PostgreSQL connections with verified TLS, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery and a service launcher | Multi-node orchestration, monitoring, disaster recovery drills at scale |
 | Other Rails components | Shared layout, fingerprinted CSS, binary attachments, outgoing mail queue, sendmail adapter, cache, inline formatting, named and per-record WebSocket subscriptions, ordered JSON broadcasts, transactional channel actions and reader/editor roles | General asset pipeline, inbound mail, visual editor, durable event delivery and replay, account recovery, per-record permissions |
 

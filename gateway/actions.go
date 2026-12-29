@@ -86,7 +86,14 @@ func (g *gateway) perform(ctx context.Context, s *session, key recordKey, name s
 		return http.StatusUnauthorized, nil
 	default:
 	}
-	if !s.allowAction(now) {
+	if g.auth.db != nil {
+		if status := g.auth.db.call(ctx, "action", []string{s.digest}, nil); status != 204 {
+			if status == 401 {
+				g.auth.db.invalidate(s.digest)
+			}
+			return status, nil
+		}
+	} else if !s.allowAction(now) {
 		return http.StatusTooManyRequests, nil
 	}
 	// Bound a slow handler so that the next heartbeat can still be sent.

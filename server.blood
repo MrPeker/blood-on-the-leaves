@@ -46,6 +46,7 @@ priv fn register_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } 
     add_route(mut b, .Get, "/_leaves/revision", REVISION)?
     add_route(mut b, .Get, "/_leaves/channels", CHANNEL_INDEX)?
     add_route(mut b, .Post, "/_leaves/actions", CHANNEL_ACTION)?
+    add_route(mut b, .Post, "/_leaves/sessions", GATEWAY_SESSION)?
     add_route(mut b, .Post, "/session", LOGIN)?
     add_route(mut b, .Delete, "/session", LOGOUT)?
     for endpoint in endpoints() {
@@ -79,6 +80,10 @@ priv layer Web(auth: str): http.App needs { sql.Db, std.sys.Random } {
                 .with_header("Cache-Control", "private, max-age=31536000, immutable")
         }
         try {
+            if req.route_id == GATEWAY_SESSION {
+                if !auth.starts_with("Gateway ") || req.header("X-Leaves-Store").is_none() { return http.Response.status_json(404) }
+                return gateway_session(req)?
+            }
             if req.route_id == CHANNEL_ACTION {
                 if !auth.starts_with("Gateway ") || req.header("X-Leaves-Action").is_none() { return http.Response.status_json(404) }
                 return perform_action(req)?
@@ -161,13 +166,13 @@ pub fn main() fails { std.sys.IoError, http.RouteConflict, sql.Error, std.Malfor
 priv fn prepare(action: str, production: bool) -> Option<u16> needs {
     sql.Db, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Fs,
 } fails { std.sys.IoError, sql.Error, std.Malformed, std.Overflow } {
-    let live = action == "broadcast" || action == "publish" || action == "server"
+    let live = action == "sessions:clear" || action == "sessions:revoke" || action == "broadcast" || action == "publish" || action == "server"
     let operational = live || action.starts_with("jobs:") || action.starts_with("mail:") || action.starts_with("cache:")
     if operational {
         if production {
             verify_schema()?
         } else if postgres() {
-            if !has_table("leaves_revision")? || !has_table("leaves_streams")? || !has_table("leaves_messages")? || applied()?.len() < history().len() {
+            if !has_table("leaves_revision")? || !has_table("leaves_streams")? || !has_table("leaves_messages")? || !has_table("leaves_gateway_sessions")? || !has_table("leaves_login_limits")? || applied()?.len() < history().len() {
                 let _ = migrate()?
             }
             verify_schema()?
@@ -176,6 +181,10 @@ priv fn prepare(action: str, production: bool) -> Option<u16> needs {
         } else {
             prepare_services()?
         }
+    }
+    if action == "sessions:clear" || action == "sessions:revoke" {
+        revoke_sessions(action)?
+        return .None
     }
     if action == "publish" {
         let channel = std.sys.Env.arg(1) ?? fail std.Malformed { at: 0 }
@@ -279,6 +288,7 @@ priv fn apply_migrations() -> u64 needs { sql.Db } fails { sql.Error } {
     if !job_names().is_empty() { prepare_jobs()? }
     let total = sql.migrate(plan)?
     prepare_sessions()?
+    prepare_gateway_sessions()?
     prepare_services()?
     prepare_attachments()?
     prepare_live()?
@@ -305,7 +315,7 @@ priv fn applied() -> Vec<Applied> needs { sql.Db } fails { sql.Error } {
 priv fn verify_schema() needs { sql.Db } fails { sql.Error } {
     if applied()?.len() != history().len() { fail .Usage }
     if sql.scalar<i64>("SELECT count(*) FROM leaves_revision WHERE id=1", [])? != 1 { fail .Usage }
-    let required: Vec<str> = ["leaves_cache", "leaves_mail", "leaves_sessions", "leaves_streams", "leaves_messages"]
+    let required: Vec<str> = ["leaves_cache", "leaves_mail", "leaves_sessions", "leaves_streams", "leaves_messages", "leaves_gateway_sessions", "leaves_login_limits"]
     if !job_names().is_empty() {
         required.push("leaves_jobs")
         required.push("leaves_schedules")
@@ -322,6 +332,7 @@ priv fn verify_schema() needs { sql.Db } fails { sql.Error } {
     for table in required {
         if !has_table(table)? { fail .Usage }
     }
+    if sql.scalar<i64>("SELECT COUNT(*) FROM leaves_login_limits WHERE address=''", [])? != 1 { fail .Usage }
     if sql.scalar<i64>("SELECT COUNT(*) FROM leaves_streams WHERE name='@messages' AND seq=(SELECT COALESCE(MAX(seq),0) FROM leaves_messages)", [])? != 1 { fail .Usage }
 }
 
@@ -427,7 +438,7 @@ pub fn index() -> http.Response {
 
 priv const SQLITE: str = r###"        let file = std.sys.Env.var("LEAVES_DATABASE") ?? "$env.sqlite3"
         if action == "about" {
-            std.sys.Stdio.write_out("Leaves 0.18.0\nEnvironment: $env\nDatabase: $file\n")?
+            std.sys.Stdio.write_out("Leaves 0.19.0\nEnvironment: $env\nDatabase: $file\n")?
             return
         }
         if production {
@@ -442,7 +453,7 @@ priv const SQLITE: str = r###"        let file = std.sys.Env.var("LEAVES_DATABAS
 "###
 
 priv const POSTGRES: str = r###"        if action == "about" {
-            std.sys.Stdio.write_out("Leaves 0.18.0\nEnvironment: $env\nDatabase: PostgreSQL\n")?
+            std.sys.Stdio.write_out("Leaves 0.19.0\nEnvironment: $env\nDatabase: PostgreSQL\n")?
             return
         }
         if production {

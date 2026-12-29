@@ -174,11 +174,15 @@ To send a notice to everyone on the feed, run this command with the same databas
 
 A notice appears as plain text. It does not reload the page. New subscribers receive future messages only. The database retains up to 256 messages across all channels. Keep sensitive data out of messages and shell arguments. See [live updates](https://leaves.mrpeker.com/docs#access).
 
-Back up the database. Update the application and gateway together to 0.18. Run `leaves db:migrate` to create the message table and initialize its counter. Run `leaves db:verify` before you restart. Skip the seed script.
+Back up the database. Update the application and gateway together to 0.19. Run `leaves db:migrate` to create the session and rate limit tables. Run `leaves db:verify` before you restart. Skip the seed script.
 
 Open `/read` over HTTPS. Run `./app-server broadcast JournalChannel` in the same database environment to refresh connected pages. Run `./app-server broadcast ReviewChannel` to notify subscribers to the editor-only channel. The feed does not subscribe to that channel.
 
-The channel list is in `config/channels.blood`. Readers can view records. Editors can change all records. Run one gateway instance per application.
+The channel list is in `config/channels.blood`. Readers can view records. Editors can change all records.
+
+The gateway stores sessions in memory by default. To keep sessions across restarts, set `LEAVES_SESSION_STORE=database` before starting the service. Sign in and open `/read`. Restart the service with the same database, origin, gateway key and user file. Reload the page. It should keep your session.
+
+Run `./app-server sessions:revoke NAME` with the application environment. Use the account name in place of `NAME`. Reload the page and sign in again. See [shared sessions](https://leaves.mrpeker.com/docs#shared-sessions) for multiple gateways and restore instructions.
 
 Follow the [deployment guide](https://leaves.mrpeker.com/docs#deployment). Build the gateway from the framework repository. Build this app with `leaves build`. Use the matching `scripts/serve.py` to start the service. It waits for the app to bind its local port before starting the gateway. Use `scripts/database.py` for SQLite backups or `pg_dump` for PostgreSQL backups. Use the [recovery guide](https://leaves.mrpeker.com/docs#recovery) before upgrading.
 

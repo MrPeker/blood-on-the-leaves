@@ -258,22 +258,27 @@ def verify_service(base, options):
         )
         assert (result.returncode == 0) == ok, args
 
-    def call(method, path, status, cookie="", data=None):
-        client = HTTPSConnection("localhost", port, timeout=10, context=ctx)
+    def call(method, path, status, cookie="", data=None, *, node=port):
+        client = HTTPSConnection("localhost", node, timeout=10, context=ctx)
         try:
-            login = path == "/session"
+            login = method == "POST" and path == "/session"
             mime = "application/x-www-form-urlencoded" if login else "application/json"
             body = urlencode(data) if login else json.dumps(data) if data else None
             client.request(
                 method,
                 path,
                 body,
-                {"Content-Type": mime, "Cookie": cookie, "Origin": origin},
+                {
+                    "Content-Type": mime,
+                    "Cookie": cookie,
+                    "Origin": origin,
+                    "Host": f"localhost:{port}",
+                },
             )
             reply = client.getresponse()
             raw = reply.read()
             assert reply.status == status, (method, path, reply.status)
-            if login:
+            if login and status == 303:
                 return reply.getheader("Set-Cookie").split(";")[0]
             return json.loads(raw) if raw and status in (200, 201) else None
         finally:
@@ -414,6 +419,44 @@ def verify_service(base, options):
             time.sleep(0.1)
         else:
             raise AssertionError("Worker did not persist the update")
+    # Two independent gateway/app pairs serve the same public origin.
+    env["LEAVES_SESSION_STORE"] = "database"
+    peer_port, peer_app = local_port(), local_port()
+    while len({port, backend, peer_port, peer_app}) < 4:
+        peer_port, peer_app = local_port(), local_port()
+    alt = {
+        **env,
+        "LEAVES_LISTEN": f"127.0.0.1:{peer_port}",
+        "PORT": str(peer_app),
+    }
+
+    def peer(*args, **kwargs):
+        return call(*args, node=peer_port, **kwargs)
+
+    with service(app, env, call), service(app, alt, peer):
+        cookie = login("editor")
+        assert peer("GET", "/tasks", 200, cookie) == rows
+        stored = psql(env, "SELECT * FROM leaves_gateway_sessions")
+        assert cookie.split("=", 1)[1] not in stored and "|editor|" in stored
+        psql(env, "UPDATE leaves_gateway_sessions SET notice=1")
+        with ThreadPoolExecutor(2) as pool:
+            replies = [
+                pool.submit(client, "GET", "/session", 200, cookie)
+                for client in (call, peer)
+            ]
+            assert sum(r.result()["notice"] for r in replies) == 1
+        peer("DELETE", "/session", 204, cookie)
+        call("GET", "/session", 401, cookie)
+        expired = login("reader")
+        psql(env, "UPDATE leaves_gateway_sessions SET expires=0")
+        peer("GET", "/tasks", 401, expired)
+        saved_cookie = login("reader")
+    with service(app, alt, peer):
+        assert peer("GET", "/session", 200, saved_cookie)["role"] == "reader"
+        peer("POST", "/projects", 403, saved_cookie, project)
+    print(
+        "Shared PostgreSQL sessions, atomic notices, logout, expiry and restart passed"
+    )
     backup = base / "board.dump"
     with backup.open("xb") as stream:
         subprocess.run(
@@ -437,7 +480,10 @@ def verify_service(base, options):
     )
     env["PGDATABASE"] = "restore"
     task("db:verify")
+    assert psql(env, "SELECT count(*) FROM leaves_gateway_sessions") == "1"
+    task("sessions:clear")
     with service(app, env, call):
+        call("GET", "/tasks", 401, saved_cookie)
         call("GET", "/tasks", 401, reader)
         session = login("reader")
         assert call("GET", "/tasks", 200, session) == rows

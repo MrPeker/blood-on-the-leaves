@@ -1,0 +1,148 @@
+namespace leaves
+
+priv const GATEWAY_SESSIONS: str = r###"namespace app
+
+priv const GATEWAY_SESSION: u32 = 2000005
+
+@derive(sql.Row, std.Json)
+priv struct GatewaySession {
+    username: str,
+    stamp: str,
+    expires: i64,
+    notice: i64,
+}
+
+@derive(sql.Row, std.Json)
+priv struct SessionDigest { digest: str }
+
+priv fn prepare_gateway_sessions() needs { sql.Db } fails { sql.Error } {
+    let _ = sql.exec("CREATE TABLE IF NOT EXISTS leaves_gateway_sessions (digest TEXT PRIMARY KEY, username TEXT NOT NULL, stamp TEXT NOT NULL, expires BIGINT NOT NULL, notice BIGINT NOT NULL DEFAULT 0, actions BIGINT NOT NULL DEFAULT 0, reset_at BIGINT NOT NULL DEFAULT 0)", [])?
+    let _ = sql.exec("CREATE TABLE IF NOT EXISTS leaves_login_limits (address TEXT PRIMARY KEY, attempts BIGINT NOT NULL, reset_at BIGINT NOT NULL)", [])?
+    let _ = sql.exec("INSERT INTO leaves_login_limits VALUES ('',0,0) ON CONFLICT DO NOTHING", [])?
+}
+
+// Serialize the capacity checks across processes. The empty address is a
+// permanent lock row. SQLite starts its write transactions in immediate mode.
+priv fn lock_session_capacity() needs { sql.Db } fails { sql.Error } {
+    if postgres() {
+        let _ = sql.scalar<i64>("SELECT attempts FROM leaves_login_limits WHERE address='' FOR UPDATE", [])?
+    }
+}
+
+priv fn login_attempt(address: str) -> bool needs { sql.Db } fails { sql.Error } {
+    sql.tx_write(|mut tx: sql.Tx| -> bool {
+        provide { sql.InTx(tx.id()) } {
+            lock_session_capacity()?
+            let now = sql.scalar<i64>("SELECT ${epoch()}", [])?
+            let _ = sql.exec("DELETE FROM leaves_login_limits WHERE address<>'' AND reset_at<=?", [sql.int(now)])?
+            let hits = sql.exec("UPDATE leaves_login_limits SET attempts=attempts+1 WHERE address=? AND attempts<10", [sql.text(address)])?
+            if hits == 1 { return true }
+            if sql.scalar<i64>("SELECT count(*) FROM leaves_login_limits WHERE address=?", [sql.text(address)])? > 0 { return false }
+            if sql.scalar<i64>("SELECT count(*) FROM leaves_login_limits WHERE address<>''", [])? >= 4096 { return false }
+            let _ = sql.exec("INSERT INTO leaves_login_limits VALUES (?,1,?)", [sql.text(address), sql.int(now + 60)])?
+            true
+        }
+    })?
+}
+
+priv struct NewSession {
+    digest: str,
+    username: str,
+    stamp: str,
+    previous: str,
+}
+
+priv fn open_session(entry: NewSession) -> bool needs { sql.Db } fails { sql.Error } {
+    sql.tx_write(|mut tx: sql.Tx| -> bool {
+        provide { sql.InTx(tx.id()) } {
+            lock_session_capacity()?
+            let now = sql.scalar<i64>("SELECT ${epoch()}", [])?
+            let _ = sql.exec("DELETE FROM leaves_gateway_sessions WHERE expires<=?", [sql.int(now)])?
+            if sql.scalar<i64>("SELECT count(*) FROM leaves_gateway_sessions WHERE digest<>?", [sql.text(entry.previous)])? >= 4096 { return false }
+            if !entry.previous.is_empty() {
+                let _ = sql.exec("DELETE FROM leaves_gateway_sessions WHERE digest=?", [sql.text(entry.previous)])?
+            }
+            let _ = sql.exec("INSERT INTO leaves_gateway_sessions(digest,username,stamp,expires) VALUES (?,?,?,?)", [sql.text(entry.digest), sql.text(entry.username), sql.text(entry.stamp), sql.int(now + 3600)])?
+            true
+        }
+    })?
+}
+
+priv fn load_session(digest: str, consume: bool) -> Option<GatewaySession> needs { sql.Db } fails { sql.Error } {
+    let query = "SELECT username,stamp,expires,notice FROM leaves_gateway_sessions WHERE digest=? AND expires>${epoch()}"
+    if !consume { return sql.query_opt<GatewaySession>(query, [sql.text(digest)])? }
+    sql.tx_write(|mut tx: sql.Tx| -> Option<GatewaySession> {
+        provide { sql.InTx(tx.id()) } {
+            let lock = if postgres() { " FOR UPDATE" } else { "" }
+            let .Some(row) = sql.query_opt<GatewaySession>("$query$lock", [sql.text(digest)])? else { return .None }
+            if row.notice == 1 {
+                let _ = sql.exec("UPDATE leaves_gateway_sessions SET notice=0 WHERE digest=?", [sql.text(digest)])?
+            }
+            .Some(row)
+        }
+    })?
+}
+
+priv fn gateway_session(req: http.Request) -> http.Response needs { sql.Db } fails { sql.Error, http.Answered } {
+    if media(req) != "application/json" || req.body_bytes().len > 20000 { fail reject(400) }
+    let op = req.header("X-Leaves-Store") ?? fail reject(404)
+    let args = req.json<Vec<str>>()?
+    if args.is_empty() || args.len() > 256 { fail reject(400) }
+    if op == "active" {
+        let marks: Vec<str> = []
+        let params: Vec<sql.Val> = []
+        for item in args {
+            if item.len() != 64 { fail reject(400) }
+            marks.push("?")
+            params.push(sql.text(item))
+        }
+        let ids = std.text.join(marks, ",")
+        let rows = sql.query_as<SessionDigest>("SELECT digest FROM leaves_gateway_sessions WHERE expires>${epoch()} AND digest IN ($ids)", params)?
+        return http.Response.json(200, rows)
+    }
+    let digest = args[0].clone()
+    if digest.len() != 64 { fail reject(400) }
+    if op == "create" {
+        if args.len() != 4 || args[1].is_empty() || args[1].len() > 64 || args[2].len() != 64 || (!args[3].is_empty() && args[3].len() != 64) { fail reject(400) }
+        let entry = NewSession { digest, username: args[1].clone(), stamp: args[2].clone(), previous: args[3].clone() }
+        if !open_session(entry)? { fail reject(503) }
+        return http.Response.no_content()
+    }
+    if args.len() != 1 { fail reject(400) }
+    match op {
+        "attempt" => if !login_attempt(digest)? { fail reject(429) },
+        "lookup" | "consume" => {
+            let row = load_session(digest, op == "consume")? ?? fail reject(401)
+            return http.Response.json(200, row)
+        },
+        "delete" => {
+            let _ = sql.exec("DELETE FROM leaves_gateway_sessions WHERE digest=?", [sql.text(digest)])?
+        },
+        "notice" => {
+            if sql.exec("UPDATE leaves_gateway_sessions SET notice=1 WHERE digest=? AND expires>${epoch()}", [sql.text(digest)])? != 1 { fail reject(401) }
+        },
+        "action" => {
+            let now = epoch()
+            let updated = sql.exec("UPDATE leaves_gateway_sessions SET actions=CASE WHEN reset_at<=$now THEN 1 ELSE actions+1 END, reset_at=CASE WHEN reset_at<=$now THEN $now+60 ELSE reset_at END WHERE digest=? AND expires>$now AND (reset_at<=$now OR actions<60)", [sql.text(digest)])?
+            if updated != 1 {
+                if load_session(digest, false)?.is_none() { fail reject(401) }
+                fail reject(429)
+            }
+        },
+        _ => fail reject(404),
+    }
+    http.Response.no_content()
+}
+
+priv fn revoke_sessions(action: str) needs { sql.Db, std.sys.Env, std.sys.Stdio } fails { sql.Error, std.sys.IoError, std.Malformed } {
+    let total = if action == "sessions:clear" {
+        if std.sys.Env.arg(1).is_some() { fail std.Malformed { at: 0 } }
+        sql.exec("DELETE FROM leaves_gateway_sessions", [])?
+    } else {
+        let user = std.sys.Env.arg(1) ?? fail std.Malformed { at: 0 }
+        if user.is_empty() || std.sys.Env.arg(2).is_some() { fail std.Malformed { at: 0 } }
+        sql.exec("DELETE FROM leaves_gateway_sessions WHERE username=?", [sql.text(user)])?
+    }
+    std.sys.Stdio.write_out("Revoked $total gateway session(s)\n")?
+}
+"###

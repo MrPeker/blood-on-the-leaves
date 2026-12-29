@@ -79,6 +79,9 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	gate := newGateway(u.Host, key, target, auth)
+	if err := gate.configureSessions(os.Getenv("LEAVES_SESSION_STORE")); err != nil {
+		log.Fatal(err)
+	}
 	go gate.watch(ctx)
 	server := &http.Server{Addr: required("LEAVES_LISTEN"), Handler: gate, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
 	done := make(chan struct{})
@@ -105,10 +108,14 @@ type gateway struct {
 	updates   hub
 }
 
+func gatewayTransport() *http.Transport {
+	return &http.Transport{DialContext: (&net.Dialer{Timeout: 3 * time.Second}).DialContext, ResponseHeaderTimeout: 12 * time.Second, MaxConnsPerHost: 32, DisableCompression: true}
+}
+
 func newGateway(host, key string, target *url.URL, auth *accounts) *gateway {
 	g := &gateway{host: host, key: key, target: target, auth: auth}
 	g.proxy = &httputil.ReverseProxy{
-		Transport: &http.Transport{DialContext: (&net.Dialer{Timeout: 3 * time.Second}).DialContext, ResponseHeaderTimeout: 12 * time.Second, MaxConnsPerHost: 32, DisableCompression: true},
+		Transport: gatewayTransport(),
 		Rewrite: func(p *httputil.ProxyRequest) {
 			p.SetURL(target)
 			p.Out.Host = target.Host
@@ -130,7 +137,13 @@ func newGateway(host, key string, target *url.URL, auth *accounts) *gateway {
 			res.Header.Del("Set-Cookie")
 			res.Header.Del("Cache-Control")
 			if res.StatusCode == 303 && res.Request.Method == "POST" {
-				res.Request.Context().Value(identity{}).(*session).notice.Store(true)
+				s := res.Request.Context().Value(identity{}).(*session)
+				if auth.db == nil {
+					s.notice.Store(true)
+				} else if auth.db.call(res.Request.Context(), "notice", []string{s.digest}, nil) != 204 {
+					// The form was already committed. Preserve the redirect.
+					log.Print("could not save the session notice")
+				}
 			}
 			return nil
 		},
@@ -176,7 +189,11 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.auth.login(w, r)
 		return
 	}
-	s := g.auth.lookup(r)
+	s, status := g.auth.lookup(r)
+	if status != 200 && status != 401 {
+		http.Error(w, "Session service unavailable", 503)
+		return
+	}
 	if s == nil {
 		if r.Method == "GET" && strings.Contains(r.Header.Get("Accept"), "text/html") {
 			http.Redirect(w, r, "/signin", 303)

@@ -17,7 +17,7 @@ def check(db):
         raise ValueError("Missing Leaves revision table")
 
 
-def copy_database(source, destination):
+def copy_database(source, destination, *, restore):
     if any(
         os.path.lexists(str(destination) + suffix)
         for suffix in ("", "-wal", "-shm", "-journal")
@@ -27,7 +27,17 @@ def copy_database(source, destination):
         tmp = Path(folder) / "snapshot.sqlite3"
         with closing(sqlite3.connect(tmp)) as snapshot:
             source.backup(snapshot)
+            snapshot.execute("PRAGMA trusted_schema=OFF")
             snapshot.execute("PRAGMA journal_mode=DELETE")
+            if restore:
+                # A backup can predate sign-out. Only change the new copy.
+                with snapshot:
+                    for table in ("leaves_gateway_sessions", "leaves_sessions"):
+                        if snapshot.execute(
+                            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                            (table,),
+                        ).fetchone():
+                            snapshot.execute(f"DELETE FROM {table}")
             check(snapshot)
         tmp.chmod(0o600)
         with tmp.open("rb") as stream:
@@ -55,7 +65,7 @@ def main():
             if args.action == "check":
                 check(db)
             else:
-                copy_database(db, args.destination)
+                copy_database(db, args.destination, restore=args.action == "restore")
     except (sqlite3.Error, OSError, ValueError) as exc:
         parser.exit(1, f"{args.action} failed: {exc}\n")
     print(f"{args.action} verified")

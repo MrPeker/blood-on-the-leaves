@@ -862,8 +862,19 @@ def verify(base, databases=None):
         restored = Path(folder) / "restored.sqlite3"
         source = board / "development.sqlite3"
         tool = [sys.executable, str(board / "scripts/database.py")]
+        with sqlite3.connect(source) as db:
+            db.execute("INSERT INTO leaves_sessions VALUES ('old', 4102444800)")
+            db.execute(
+                "INSERT INTO leaves_gateway_sessions(digest, username, stamp, expires) VALUES ('old', 'test', 'stamp', 4102444800)"
+            )
         subprocess.run([*tool, "backup", source, backup], check=True)
         subprocess.run([*tool, "restore", backup, restored], check=True)
+        for path, wanted in [(source, 1), (backup, 1), (restored, 0)]:
+            with sqlite3.connect(path) as db:
+                for table in ("leaves_sessions", "leaves_gateway_sessions"):
+                    assert db.execute(
+                        f"SELECT count(*) FROM {table} WHERE digest='old'"
+                    ).fetchone() == (wanted,)
         assert (
             subprocess.run(
                 [*tool, "restore", backup, restored], check=False, capture_output=True

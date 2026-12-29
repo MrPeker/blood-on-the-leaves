@@ -89,6 +89,18 @@ func (g *gateway) poll(ctx context.Context, client *http.Client, named bool, his
 	if !g.updates.active(named) {
 		return
 	}
+	// Check revocation after fetching updates and before letting sockets
+	// consume them. A failed poll must still enforce remote sign-out.
+	var ready bool
+	var state snapshot
+	defer func() {
+		if g.auth.db != nil {
+			g.auth.db.revalidate(ctx, named)
+		}
+		if ready {
+			g.updates.publish(named, state)
+		}
+	}()
 	path := "/_leaves/revision"
 	if named {
 		path = "/_leaves/channels"
@@ -102,7 +114,7 @@ func (g *gateway) poll(ctx context.Context, client *http.Client, named bool, his
 	if named {
 		r.Header.Set("X-Leaves-Poll", "channels")
 	}
-	state := snapshot{started: time.Now()}
+	state.started = time.Now()
 	res, err := client.Do(r)
 	if err != nil {
 		return
@@ -134,7 +146,7 @@ func (g *gateway) poll(ctx context.Context, client *http.Client, named bool, his
 	} else if err := dec.Decode(&state.revision); err != nil {
 		return
 	}
-	g.updates.publish(named, state)
+	ready = true
 }
 
 func (g *gateway) watch(ctx context.Context) {
@@ -187,6 +199,10 @@ func (g *gateway) subscribe(w http.ResponseWriter, r *http.Request, s *session) 
 		return
 	}
 	defer g.updates.remove(ch)
+	if g.auth.db != nil {
+		detach := g.auth.db.track(s, named)
+		defer detach()
+	}
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{cableProtocol}})
 	if err != nil {
 		return

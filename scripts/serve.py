@@ -30,6 +30,8 @@ def main():
     os.umask(0o077)
     if os.environ.get("LEAVES_ENV") != "production":
         parser.error("Set LEAVES_ENV=production")
+    if os.environ.get("LEAVES_SESSION_STORE", "memory") not in ("memory", "database"):
+        parser.error("Set LEAVES_SESSION_STORE to memory or database")
     adapter = Path("config/database").read_text().strip()
     if adapter not in ("sqlite", "libpq"):
         parser.error("Use a SQLite or libpq build in production")

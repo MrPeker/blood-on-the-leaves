@@ -245,4 +245,7 @@ func TestBoard(t *testing.T) {
 	if _, _, err := ws.Read(ctx); err == nil {
 		t.Fatal("socket survived revocation")
 	}
+	t.Run("shared sessions", func(t *testing.T) {
+		checkSharedGateways(t, target, key, users.Bytes(), password, app)
+	})
 }

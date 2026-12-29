@@ -31,6 +31,7 @@ type account struct {
 	hash []byte
 }
 type session struct {
+	digest     string
 	user, role string
 	until      time.Time
 	notice     atomic.Bool
@@ -43,6 +44,7 @@ type window struct {
 	until time.Time
 }
 type accounts struct {
+	db       *sessionStore
 	users    map[string]account
 	dummy    []byte
 	mu       sync.Mutex
@@ -131,7 +133,16 @@ func (a *accounts) allow(ip string, now time.Time) bool {
 
 func (a *accounts) login(w http.ResponseWriter, r *http.Request) {
 	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
-	if !a.allow(ip, time.Now()) {
+	if a.db != nil {
+		if status := a.db.call(r.Context(), "attempt", []string{a.db.digest("address", ip)}, nil); status != 204 {
+			if status == 429 {
+				http.Error(w, "Try again later", 429)
+			} else {
+				http.Error(w, "Session service unavailable", 503)
+			}
+			return
+		}
+	} else if !a.allow(ip, time.Now()) {
 		http.Error(w, "Try again later", 429)
 		return
 	}
@@ -158,6 +169,23 @@ func (a *accounts) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := rand.Text()
+	if a.db != nil {
+		previous := ""
+		if old, err := r.Cookie(cookieName); err == nil {
+			previous = a.db.digest("session", old.Value)
+		}
+		digest := a.db.digest("session", id)
+		if a.db.call(r.Context(), "create", []string{digest, user, a.db.stamp(digest, user, entry), previous}, nil) != 204 {
+			http.Error(w, "Session service unavailable", 503)
+			return
+		}
+		if previous != "" {
+			a.db.invalidate(previous)
+		}
+		setCookie(w, id, 3600)
+		http.Redirect(w, r, "/", 303)
+		return
+	}
 	a.mu.Lock()
 	if len(a.sessions) >= 4096 {
 		a.mu.Unlock()
@@ -176,18 +204,21 @@ func (a *accounts) login(w http.ResponseWriter, r *http.Request) {
 func setCookie(w http.ResponseWriter, value string, age int) {
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: value, MaxAge: age, HttpOnly: true, Secure: true, Path: "/", SameSite: http.SameSiteStrictMode})
 }
-func (a *accounts) lookup(r *http.Request) *session {
+func (a *accounts) lookup(r *http.Request) (*session, int) {
 	c, err := r.Cookie(cookieName)
-	if err != nil {
-		return nil
+	if err != nil || c.Value == "" {
+		return nil, 401
+	}
+	if a.db != nil {
+		return a.sharedLookup(r, c.Value)
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	s := a.sessions[c.Value]
 	if s == nil || !time.Now().Before(s.until) {
-		return nil
+		return nil, 401
 	}
-	return s
+	return s, 200
 }
 
 // Caller holds a.mu.
@@ -203,10 +234,18 @@ func (a *accounts) manage(w http.ResponseWriter, r *http.Request, s *session) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{"role": s.role, "user": s.user, "notice": s.notice.Swap(false)})
 	case "DELETE":
-		c, _ := r.Cookie(cookieName)
-		a.mu.Lock()
-		a.remove(c.Value)
-		a.mu.Unlock()
+		if a.db != nil {
+			if a.db.call(r.Context(), "delete", []string{s.digest}, nil) != 204 {
+				http.Error(w, "Session service unavailable", 503)
+				return
+			}
+			a.db.invalidate(s.digest)
+		} else {
+			c, _ := r.Cookie(cookieName)
+			a.mu.Lock()
+			a.remove(c.Value)
+			a.mu.Unlock()
+		}
 		setCookie(w, "", -1)
 		w.WriteHeader(204)
 	default:

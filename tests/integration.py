@@ -208,6 +208,14 @@ def exercise(directory, **options):
         request(
             port,
             "POST",
+            "/_leaves/sessions",
+            404,
+            ["a" * 64],
+            **{"X-Leaves-Store": "attempt", "X-Leaves-Role": "editor"},
+        )
+        request(
+            port,
+            "POST",
             "/_leaves/actions",
             404,
             {},
@@ -423,6 +431,25 @@ def check_actions(directory, options):
     }
     endpoint = "/_leaves/actions"
     with server(directory, **env) as port:
+        store = "/_leaves/sessions"
+        request(port, "POST", store, 401, [])
+        request(port, "POST", store, 404, [], **headers)
+        request(
+            port,
+            "POST",
+            store,
+            400,
+            ["invalid"],
+            **{**headers, "X-Leaves-Store": "lookup"},
+        )
+        request(
+            port,
+            "POST",
+            store,
+            403,
+            ["a" * 64],
+            **{**headers, "X-Leaves-Store": "lookup", "X-Leaves-Role": "reader"},
+        )
 
         def revisions():
             return request(port, "GET", "/_leaves/channels", 200, **headers)

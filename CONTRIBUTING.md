@@ -22,7 +22,7 @@ Start with an empty directory. Record the generator commands, the request and th
 | JSON broadcasts, sequence numbers and subscription filters | `messages.blood`, `gateway/messages.go`, `gateway/live.go`, `live.blood` | `make test`, `make test-libpq` and `make test-production` |
 | Action registration, dispatch and rollback | `actions.blood`, `gateway/actions.go`, `gateway/live.go`, `examples/*/actions.in` | `make test`, `make test-libpq` and `make test-production` |
 | Channel registration, triggers and browser updates | `channels.blood`, `records.blood`, `live.blood`, `server.blood`, `gateway/live.go`, `gateway/records.go` | `make test`, `make test-postgres`, `make test-libpq` and `make test-production` |
-| HTTPS, access control and live updates | `gateway/`, `scripts/` | `make test-production` |
+| HTTPS, shared sessions, access control and live updates | `gateway/`, `gateway_sessions.blood`, `scripts/` | `make test-production` and `make test-libpq` |
 | Guides and landing page | `site/` | `make site` |
 
 The PostgreSQL test requires a non-root account and PostgreSQL 15 server and client programs on PATH. It creates a temporary cluster with separate databases for each application. The native test also requires PostgreSQL client headers, libpq, OpenSSL 3 and the gateway build tools. It creates its own certificates and password file.

@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.18.0/leaves-0.18.0.zip">Leaves 0.18.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.18.0.zip
-cd leaves-0.18.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.19.0/leaves-0.19.0.zip">Leaves 0.19.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.19.0.zip
+cd leaves-0.19.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -134,7 +134,7 @@ for post in posts {
       <h1>Nested writes</h1>
       <p>Save a post and its comments in one transaction. If any change fails, the database rolls back the entire request.</p>
       <h2>Enable a collection</h2>
-      <p>Start in a new directory with Leaves 0.18. Generate the parent first. The child needs a reference to the parent.</p>
+      <p>Start in a new directory with Leaves 0.19. Generate the parent first. The child needs a reference to the parent.</p>
       <pre>leaves new notebook
 cd notebook
 leaves g scaffold Post title:string body:text
@@ -578,12 +578,36 @@ python3 scripts/serve.py</pre>
       <p>Use the exact browser origin without a trailing slash. Expose only the HTTPS port. The launcher waits up to 30 seconds for the app to bind the configured local port. If the port is in use, the gateway stays off. Keep the Blood listener on loopback. A supervisor should restart the launcher after failure. It stops the other server if either process exits. For apps with jobs, add <code>--worker-seconds 30</code> to the launcher. It runs one worker at a time. Mail delivery needs a separate invocation.</p>
       <p>Production rejects local Basic authentication, automatic migrations, seeding and rollback. An existing database needs a <a href="#recovery">tested backup</a> before migration. A production collection returns at most 100 rows by default. Pass a limit up to 1000 to override it.</p>
     </article>
+    <article id="shared-sessions">
+      <h1>Shared sessions</h1>
+      <p>Use this option to keep people signed in after a gateway restart or to serve one app through multiple gateways. The default <code>memory</code> store keeps sessions in one gateway process.</p>
+      <h2>Configure the service</h2>
+      <p>Complete the <a href="#deployment">HTTPS setup</a> first. Back up the database. Apply the 0.19 migrations before starting any instance. Use the same session store on all gateways.</p>
+      <pre>./app-server db:migrate
+./app-server db:verify
+export LEAVES_SESSION_STORE=database
+python3 scripts/serve.py</pre>
+      <p>Keep <code>leaves-gateway</code> on PATH. Each gateway connects to a Blood server on its own host. Use the same database, <code>LEAVES_ORIGIN</code>, gateway key and exact user file for every pair. Keep their clocks synchronized.</p>
+      <p>For separate hosts, use <a href="#postgresql">native PostgreSQL</a> and one writable database. Keep SQLite on one host. Give each pair on the same host separate listener ports. Route HTTPS and WebSocket traffic to the gateways. Preserve the public Host and Origin headers.</p>
+      <p>The sign-in limit uses the direct network peer. Clients behind one proxy can share its limit. The gateway ignores forwarded client addresses. A database can hold 4,096 active sessions and rate limits for 4,096 addresses. Each editor session can make 60 channel calls per minute.</p>
+      <h2>Check sign-in and sign-out</h2>
+      <p>Sign in and open the journal or board. Restart the gateway with the same settings. Reload the page. The cookie remains valid for one hour from sign-in. Signing in again replaces the current session. The database stores a keyed digest of the random cookie value.</p>
+      <p>Save a form. The next GET to <code>/session</code> can read the notice once, through any gateway. A failure to save the notice leaves the form data committed. Sign out in another tab. Other gateways reject the old cookie and close its live connections at the next session check.</p>
+      <p>If a gateway cannot check the session, it returns 503 for requests with the cookie. It closes sockets that fail verification. It does not switch to memory.</p>
+      <h2>End sessions</h2>
+      <p>Run the following command in the app directory with the same production database settings. Replace <code>ada</code> with the account name.</p>
+      <pre>./app-server sessions:revoke ada</pre>
+      <p>When a role or password changes, stop all gateways. Revoke the account’s sessions. Distribute the same updated user file and restart all gateways. A changed role or password hash invalidates the cookie on gateways with the new file.</p>
+      <p>To end all database sessions, run the following command before you change stores or restart a <a href="#recovery">restored PostgreSQL service</a>.</p>
+      <pre>./app-server sessions:clear</pre>
+      <p>These commands affect database sessions for the HTTPS gateway. Restart each gateway to end memory sessions. Local Basic authentication has a separate <a href="#sessions">session store</a>.</p>
+    </article>
     <article id="access">
       <h1>Access and live updates</h1>
       <p>Open <code>/signin</code> over HTTPS. A reader can view all records and attachments. An editor can also create, change and delete them. Use a separate app for each trust boundary. Do not store private data for multiple tenants together.</p>
       <h2>Session API</h2>
-      <p>POST a URL-encoded <code>user</code> and <code>password</code> to <code>/session</code>. Include the exact HTTPS Origin on all writes. A successful login redirects to the home page. The gateway issues an HttpOnly, Secure, SameSite=Strict cookie for one hour. It limits login attempts by client IP.</p>
-      <p>GET <code>/session</code> returns the username, role and a one-time notice after a successful form redirect. DELETE <code>/session</code> signs out and revokes active sockets. A gateway restart clears sessions. The gateway returns 401 for unauthenticated API requests and 403 for forbidden writes. It caps request bodies at 1 MiB. Attachments retain their smaller limit.</p>
+      <p>POST a URL-encoded <code>user</code> and <code>password</code> to <code>/session</code>. Include the exact HTTPS Origin on all writes. A successful login redirects to the home page. The gateway issues an HttpOnly, Secure, SameSite=Strict cookie for one hour. The gateway allows ten sign-in attempts per minute for each connecting IP address.</p>
+      <p>GET <code>/session</code> returns the username, role and a one-time notice after a successful form redirect. DELETE <code>/session</code> signs out and revokes active sockets. A restart ends the default memory sessions. Use <a href="#shared-sessions">shared sessions</a> to keep users signed in across restarts. The gateway returns 401 for unauthenticated API requests and 403 for forbidden writes. It caps request bodies at 1 MiB. Attachments retain their smaller limit.</p>
       <h2>Subscribe to live channels</h2>
       <p>A channel groups changes that a page needs to follow. The journal uses separate channels for entries and comments. The board follows project changes and task changes through one connection.</p>
       <p>Generate the Post and Comment scaffolds first. Run these commands in your blog directory.</p>
@@ -694,7 +718,9 @@ mkdir -p backups
 pg_dump --no-password --format=custom --file=backups/ledger.dump
 export PGDATABASE=ledger_restore
 pg_restore --no-password --single-transaction --no-owner --no-privileges --dbname="$PGDATABASE" backups/ledger.dump
-./app-server db:verify</pre>
+./app-server db:verify
+./app-server sessions:clear</pre>
+      <p>Confirm that <code>PGDATABASE</code> points to the restored copy. Clear its gateway sessions before accepting traffic. A backup can contain sessions that users have since closed.</p>
       <p>Set the password file to cover the restore database. Reapply the required permissions. Check records, attachments and pending jobs before switching traffic. Keep workers stopped until you decide which jobs can run again. See <a href="https://www.postgresql.org/docs/15/app-pgrestore.html">pg_restore</a> for restore options.</p>
       <h2>SQLite</h2>
       <p>The Python utility uses the <a href="https://www.sqlite.org/backup.html">SQLite backup API</a>. Run it on the database host. Protect the backup directory. A snapshot includes file attachments, queued jobs, cache entries and pending mail.</p>
@@ -703,7 +729,7 @@ mkdir -p backups
 python3 scripts/database.py check "$LEAVES_DATABASE"
 python3 scripts/database.py backup "$LEAVES_DATABASE" backups/before.sqlite3
 python3 scripts/database.py restore backups/before.sqlite3 restored.sqlite3</pre>
-      <p>Choose a fresh file for each backup and restore. The tool checks database integrity and foreign keys and refuses to overwrite an existing destination. The directory must support hard links. Store an encrypted copy outside the host. The utility does not encrypt files or set a retention policy.</p>
+      <p>Choose a fresh file for each backup and restore. The restore tool removes gateway and local sessions from the new copy. It preserves the backup and the original database. The tool checks database integrity and foreign keys and refuses to overwrite an existing destination. The directory must support hard links. Store an encrypted copy outside the host. The utility does not encrypt files or set a retention policy.</p>
       <h2>Verify before switching</h2>
       <pre>LEAVES_DATABASE="$PWD/restored.sqlite3" ./app-server db:verify</pre>
       <p>Use the executable that created the snapshot. Inspect the restored records in isolation. Review queued jobs and mail before restarting workers. Stop the service before switching to the restored path. Keep the previous file until you verify the restored application.</p>
@@ -727,7 +753,7 @@ leaves build</pre>
       <p>Use <code>leaves about</code> to verify the environment. The local HTTP server has no TLS. Use disposable credentials only.</p>
       <h2>Test the framework</h2>
       <p>Run <code>make test</code> in the Leaves source directory. The Python integration test compiles a temporary project and runs it on a local port. Run <code>make test-postgres</code> as a non-root user with PostgreSQL 15 tools on PATH. It creates a temporary server with three databases and checks the blog and both examples.</p>
-      <p>For the native adapter, run <code>make test-libpq</code>. Install libpq, the client headers, OpenSSL 3 and the gateway build tools first. The test uses a temporary certificate. It checks concurrent requests, session cleanup, overload, startup failure and a restore to an empty database.</p>
+      <p>For the native adapter, run <code>make test-libpq</code>. Install libpq, the client headers, OpenSSL 3 and the gateway build tools first. The test uses a temporary certificate. It checks concurrent requests, shared sessions across gateway processes, session cleanup, overload, startup failure and a restore to an empty database.</p>
     </article>
     <article id="api">
       <h1>API reference</h1>
@@ -780,6 +806,9 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.19.0</h2>
+      <p>Enable <a href="#shared-sessions">shared sessions</a> to keep users signed in across gateway restarts. Sign-out, notices and rate limits apply across instances. The default store remains in memory.</p>
+      <p>Back up the database. Generate a new app and port your changes. Keep your migrations. Update the server, gateway and scripts together. Run <code>leaves db:migrate</code> to create the session and sign-in limit tables, even with the default store. Run <code>leaves db:verify</code>. Skip the seed command.</p>
       <h2>0.18.0</h2>
       <p>Send <a href="#access">JSON messages</a> to a channel or a single record. The journal and board publish changes inside their transactions. Open pages show notices while you type.</p>
       <p>Back up the database. Generate a fresh project and port your changes. Keep your migrations. Update the server, launcher and gateway together. Run <code>leaves db:migrate</code> to create the message table and counter. Run <code>leaves db:verify</code> before restarting. Skip the seed command.</p>
