@@ -26,6 +26,11 @@ case "$1" in
     leaves g nested Post Location --update-only --allow-destroy
     leaves g routes Post Comment
     leaves g nested Post Comment
+    leaves g scaffold Label name:string subject:polymorphic:Post,Comment
+    leaves g routes Post Label --via=subject
+    leaves g routes Comment Label --via=subject
+    leaves g nested Post Label --via=subject --allow-destroy
+    leaves g nested Comment Label --via=subject
     leaves g controller Read
     model=comments
     cp "$src/read.in" app/controllers/read_page.blood
@@ -40,6 +45,11 @@ case "$1" in
     leaves g routes Project Task
     leaves g routes Task --prefix=/api/v1 --only=index,show
     leaves g nested Project Task --allow-destroy
+    leaves g scaffold Note body:text subject:polymorphic:Project,Task
+    leaves g routes Project Note --via=subject
+    leaves g routes Task Note --via=subject
+    leaves g nested Project Note --via=subject --allow-destroy
+    leaves g nested Task Note --via=subject
     leaves g job CloseProject 'UPDATE tasks SET done=TRUE WHERE project_id=CAST(? AS BIGINT)'
     leaves g controller Board
     model=tasks
@@ -54,9 +64,32 @@ import sys
 name = sys.argv[1]
 parent, fields = ("posts", '"title", "body"') if name == "comments" else ("projects", '"name"')
 one = "location" if name == "comments" else "brief"
-template = Path(sys.argv[2]).read_text().replace("@one", one)
+poly = "labels" if name == "comments" else "notes"
+template = Path(sys.argv[2]).read_text().replace("@one", one).replace("@poly", poly)
 controller = template.replace("@parent", parent).replace("@child", name).replace("@fields", fields)
 Path("app/controllers/imports.blood").write_text(controller)
+
+# Return from a label or note to the record it describes.
+view = Path(f"app/views/{poly}.blood")
+handler = Path(f"app/controllers/{poly}_controller.blood")
+signature = "priv fn detail(row: Record, links: app.Links) -> http.Response"
+footer = '    body.push("</dl><footer>")'
+show = "return detail(row, links)"
+source = view.read_text()
+actions = handler.read_text()
+if source.count(signature) != 1 or source.count(footer) != 1 or actions.count(show) != 1:
+    raise SystemExit("Expected one generated detail view and action")
+main_field, child_field = ("title", "author") if name == "comments" else ("name", "title")
+link = """
+    let subject = match parent_subject(row)? {
+        .Row_@parent { row: owner } => "<a href='/@parent/${owner.id}'>${html.escape_text(owner.@main_field)}</a>",
+        .Row_@child { row: owner } => "<a href='/@child/${owner.id}'>${html.escape_text(owner.@child_field)}</a>",
+    }
+    body.push(subject)"""
+link = link.replace("@main_field", main_field).replace("@child_field", child_field)
+view.write_text(source.replace(signature, signature + " needs { sql.Db } fails { sql.Error }")
+                .replace(footer, footer + link.replace("@parent", parent).replace("@child", name)))
+handler.write_text(actions.replace(show, show + "?"))
 
 config = Path("config/custom.blood")
 custom = config.read_text()
@@ -81,6 +114,7 @@ hook = """
     }"""
 path.write_text(source.replace(start, signature + " needs { sql.Db } fails { sql.Error } {" + hook.replace("@model", name)))
 PYTHON
+cp "$src/subject.in" test/subject_tests.blood
 cp "$src/seeds.sql" db/seeds.sql
 cp "$src/README.md" README.md
 mv LICENSE.leaves LICENSE

@@ -46,12 +46,16 @@ priv fn mount_resource(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio }
     let filter = ""
     let shallow = false
     let singular = false
+    let via = ""
     let start: u64 = if nested_route { 4 } else { 3 }
     for arg in args[start..args.len()] {
         if arg == "--shallow" && nested_route && !shallow {
             shallow = true
         } else if arg == "--singular" && !singular {
             singular = true
+        } else if arg.starts_with("--via=") && nested_route && via.is_empty() {
+            via = arg[6..arg.len()].clone()
+            if !identifier(via) { fail std.Malformed { at: 0 } }
         } else if arg.starts_with("--prefix=/") && prefix.is_empty() {
             prefix = arg[9..arg.len()].clone()
             for segment in prefix[1..prefix.len()].clone().split("/") {
@@ -82,7 +86,15 @@ priv fn mount_resource(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio }
         return 1
     }
     let model = std.sys.Fs.read_text("app/models/$resource.blood")?
-    if nested_route && !model.contains("app.resource_$parent.find(row.r#$owner)") {
+    let binding = ""
+    if !via.is_empty() {
+        owner = poly_key(via, first)
+        if !poly_target(model, owner, parent) {
+            std.sys.Stdio.eprintln("The $via association does not accept this parent.")
+            return 1
+        }
+        binding = "via: \"$via\", target: resource_$resource.type_$owner(), param: \"${first}_id\", "
+    } else if nested_route && (!model.contains("pub fn parent_$owner(") || !model.contains("app.resource_$parent.find(row.r#$owner)")) {
         std.sys.Stdio.eprintln("The child scaffold needs a ${first}:references field.")
         return 1
     }
@@ -110,7 +122,7 @@ priv fn mount_resource(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio }
         alias = if prefix.is_empty() { stem.clone() } else { "${prefix[1..prefix.len()].clone().replace("/", "_")}_$stem" }
     }
     let single = if singular { "singular: \"$child\", " } else { "" }
-    let spec = "resource: \"$resource\", parent: \"$parent\", prefix: \"$prefix\", ${single}owner: \"$owner\","
+    let spec = "resource: \"$resource\", parent: \"$parent\", prefix: \"$prefix\", ${single}owner:"
     let config = std.sys.Fs.read_text(path)?
     let marker = if standard_route { "    Mount { resource: resource.clone() }" } else { "    return routes" }
     if config.split(marker).len() != 2 || config.contains(spec) || config.contains("fn mount_$alias(") || (standard_route && config.contains("if resource == \"$resource\"")) {
@@ -120,7 +132,7 @@ priv fn mount_resource(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio }
     let param = if nested_route { "parent_id: i64" } else { "" }
     let id = if nested_route { "parent_id" } else { "0" }
     let registration = if standard_route { "    if resource == \"$resource\" { return mount_$alias() }\n" } else { "    routes.push(mount_$alias())\n" }
-    let code = "\npriv fn mount_$alias() -> Mount {\n    Mount { $spec ${filter}shallow: $shallow }\n}\n\npub fn route_$alias($param) -> Links {\n    mount_$alias().links($id)\n}\n"
+    let code = "\npriv fn mount_$alias() -> Mount {\n    Mount { $spec \"$owner\", $binding${filter}shallow: $shallow }\n}\n\npub fn route_$alias($param) -> Links {\n    mount_$alias().links($id)\n}\n"
     let updated = config.replace(marker, "$registration$marker")
     updated.push(code)
     std.sys.Fs.write_atomic(path, updated)?
@@ -137,11 +149,23 @@ pub struct Mount {
     pub resource: str,
     pub parent: str = "",
     pub owner: str = "",
+    pub via: str = "",
+    pub target: str = "",
+    pub param: str = "",
     pub prefix: str = "",
     pub shallow: bool = false,
     pub singular: str = "",
     pub only: Vec<Action> = [],
     pub except: Vec<Action> = [],
+}
+
+pub fn Mount.input_key(route: Mount) -> str {
+    if route.via.is_empty() { route.owner.clone() } else { "${route.via}_id" }
+}
+
+pub fn Mount.supplies(route: Mount, key: str) -> bool {
+    if route.owner.is_empty() { return false }
+    key == route.owner || (!route.via.is_empty() && (key == "${route.via}_type" || key == "${route.via}_id"))
 }
 
 pub fn Mount.allows(route: Mount, action: Action) -> bool {
@@ -216,7 +240,8 @@ priv fn describe(endpoint: Endpoint) -> str {
     if endpoint.id < FILE_BASE && slot >= count {
         let route = mounts()[slot-count].clone()
         if !route.owner.is_empty() {
-            return endpoint.path.replace("{id}", ":${route.owner}").replace("{child_id}", ":id")
+            let param = if route.param.is_empty() { route.owner.clone() } else { route.param.clone() }
+            return endpoint.path.replace("{id}", ":$param").replace("{child_id}", ":id")
         }
     }
     endpoint.path.replace("{id}", ":id")
@@ -292,16 +317,20 @@ pub fn links_for(req: http.Request, resource: str) -> Links fails { sql.Error } 
 }
 
 pub fn scoped_json<T: std.Json>(req: http.Request, links: Links, partial: bool) -> T fails { http.Answered } {
-    let key = links.route.owner
+    let key = links.route.input_key()
     let single = !links.route.singular.is_empty()
     if key.is_empty() && !single { return req.json<T>()? }
     let .Object { keys, values } = req.json<std.json.Value>()? else { fail reject(422) }
     for i in 0..keys.len() {
-        if keys.get(i) == key || (single && (keys.get(i) == "id" || keys.get(i) == "_method")) { fail reject(422) }
+        if links.route.supplies(keys.get(i)) || (single && (keys.get(i) == "id" || keys.get(i) == "_method")) { fail reject(422) }
     }
     if !partial && !key.is_empty() {
         keys.push(key.clone())
         values.push(.Number { value: std.json.Number { text: "${links.parent_id}" } })
+        if !links.route.via.is_empty() {
+            keys.push("${links.route.via}_type")
+            values.push(std.json.decode<std.json.Value>(std.json.encode(links.route.target)) ?? fail reject(422))
+        }
     }
     let data: std.json.Value = .Object { keys: move keys, values: move values }
     std.json.decode<T>(std.json.encode(data)) ?? fail reject(422)

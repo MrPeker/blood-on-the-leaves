@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.13.0/leaves-0.13.0.zip">Leaves 0.13.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.13.0.zip
-cd leaves-0.13.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.14.0/leaves-0.14.0.zip">Leaves 0.14.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.14.0.zip
+cd leaves-0.14.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -60,7 +60,8 @@ leaves server</pre>
       <tr><td>string, text</td><td>Nonblank text. The form uses an input or a multiline text area.</td></tr>
       <tr><td>rich_text</td><td>Text with **bold**, inline code between backticks and line breaks. The detail page escapes HTML. JSON stores the original text.</td></tr>
       <tr><td>integer</td><td>Signed 64-bit integer</td></tr><tr><td>float</td><td>Double precision number</td></tr>
-      <tr><td>boolean</td><td>JSON true or false</td></tr><tr><td>references</td><td>Required foreign key to an existing model</td></tr></table>
+      <tr><td>boolean</td><td>JSON true or false</td></tr><tr><td>references</td><td>Required foreign key to an existing model</td></tr>
+      <tr><td>polymorphic</td><td>Required reference to one of the listed models. Specify two or more types. This field does not accept :unique.</td></tr></table>
       <p>Use lowercase ASCII names starting with a letter. Digits and underscores can follow. The generator converts simple model names such as <code>BlogPost</code> to <code>blog_posts</code>. Use the exact path form for irregular names.</p>
       <pre>leaves generate people name:string
 leaves g model Tag name:string:unique</pre>
@@ -87,7 +88,7 @@ let found = app.resource_posts.exists(1)?</pre>
     .order("id", true)?
     .page(20, 0)?
     .load()?</pre>
-      <p>Use <code>with_ids("post_id", ids)?</code> on a comments scope to load replies for up to 1000 posts. An empty ID vector returns no rows. See the <a href="https://github.com/MrPeker/leaves-journal/blob/main/app/controllers/read_page.blood">journal feed</a>. It loads comments and locations in batches for the displayed posts.</p>
+      <p>Use <code>with_ids("post_id", ids)?</code> on a comments scope to load replies for up to 1000 posts. An empty ID vector returns no rows. See the <a href="https://github.com/MrPeker/leaves-journal/blob/main/app/controllers/read_page.blood">journal feed</a>. It loads comments, labels and locations in batches for the displayed posts.</p>
       <h2>Related records</h2>
       <pre>leaves g scaffold Comment post:references body:text
 leaves db:migrate</pre>
@@ -103,6 +104,20 @@ for post in posts {
     }
 }</pre>
       <p>See <a href="#nested">Nested writes</a> to edit the location on the post form. Delete the location before deleting its post.</p>
+      <h2>Polymorphic associations</h2>
+      <p>Each label can belong to a post or a comment. A polymorphic association stores the parent type and ID together. Generate the Post and Comment models first.</p>
+      <pre>leaves g scaffold Label name:string subject:polymorphic:Post,Comment
+leaves db:migrate</pre>
+      <p>The <code>subject_type</code> field accepts exactly <code>Post</code> or <code>Comment</code>. The <code>subject_id</code> field must identify a record of that type. The database checks the type and uses an indexed foreign key for each allowed model. Delete or move the labels before you delete a parent.</p>
+      <p>Use <code>app.resource_labels.parent_subject(label)?</code> to load a parent. Match <code>.Row_posts</code> or <code>.Row_comments</code> to get its typed record. Read <code>app.resource_labels.for_via_subject_post_id(post.id)?</code> for one post. To load labels for several posts, use a batch.</p>
+      <pre>let labels = app.resource_labels.preload_via_subject_post_id(posts.view_of())?
+for post in posts {
+    let tags = labels.remove(post.id) ?? []
+    for label in tags {
+        body.push(html.escape_text(label.name))
+    }
+}</pre>
+      <p>The model names are stored data. To change a name or add a type, migrate the existing data and constraints. Update the model, form and routes together. See <a href="#routing">Resource routes</a> to create labels through either parent.</p>
       <h2>Preload comments</h2>
       <p>The generator creates a loader for each reference. Give it the parent records. It groups the children by parent ID and splits large requests into batches. An empty input returns an empty map.</p>
       <pre>let posts = app.resource_posts.scope().page(20)?.load()?
@@ -119,7 +134,7 @@ for post in posts {
       <h1>Nested writes</h1>
       <p>Save a post and its comments in one transaction. If any change fails, the database rolls back the entire request.</p>
       <h2>Enable a collection</h2>
-      <p>Start in a new directory with Leaves 0.13. Generate the parent first. The child needs a reference to the parent.</p>
+      <p>Start in a new directory with Leaves 0.14. Generate the parent first. The child needs a reference to the parent.</p>
       <pre>leaves new notebook
 cd notebook
 leaves g scaffold Post title:string body:text
@@ -141,6 +156,16 @@ curl http://127.0.0.1:3000/comments</pre>
   -H 'Content-Type: application/json' \
   -d '{"comments_attributes":[{"id":1,"body":"Clear ice"},{"body":"Two ducks"}]}'</pre>
       <p>An item with an ID updates only the supplied fields. An item without an ID creates a record. Supply every required child field for creation. Omitted children stay unchanged. PUT requires all parent fields. PATCH accepts just the collection.</p>
+      <h2>Save labels with either parent</h2>
+      <p>After you generate the Label scaffold in <a href="#models">Models</a>, register each parent separately. Stop the server first.</p>
+      <pre>leaves g nested Post Label --via=subject --allow-destroy
+leaves g nested Comment Label --via=subject
+leaves server</pre>
+      <p>Select <strong>Add label</strong> on either parent form. For JSON, supply <code>labels_attributes</code> without the subject fields.</p>
+      <pre>curl -X PATCH http://127.0.0.1:3000/posts/1 \
+  -H 'Content-Type: application/json' \
+  -d '{"labels_attributes":[{"name":"Frost"}]}'</pre>
+      <p>In this example only the post can remove labels with <code>_destroy</code>. An ID from the wrong parent returns 404. The transaction rolls back all changes in that request.</p>
       <h2>Save one related record</h2>
       <p>Stop the server. Add a location to the notebook from this guide. A unique reference selects the single-record form.</p>
       <pre>leaves g scaffold Location post:references:unique place:string
@@ -337,6 +362,18 @@ curl 'http://127.0.0.1:3000/posts/1/comments?q=shore&amp;limit=10'</pre>
       <tr><td>/posts/:post_id/comments/:id/edit</td><td>GET opens the edit form.</td></tr></table>
       <p>A missing post or a comment that belongs to a different post returns 404. Search, sort and pagination apply to the selected post. The original comment routes remain available.</p>
       <p>Use <a href="#nested">nested writes</a> when one request must save the parent and several children. The two generators work independently.</p>
+      <h2>Route labels through different parent types</h2>
+      <p>Stop the server. Use the Post and Comment scaffolds above. Add the <a href="#models">Label scaffold</a> if you have not generated it yet. The <code>--via</code> option identifies the association on the label.</p>
+      <pre>leaves g routes Post Label --via=subject
+leaves g routes Comment Label --via=subject
+leaves server</pre>
+      <p>Replace the sample IDs with a post ID and a comment ID. The URL sets the subject type and ID. Sending either field to these routes returns 422.</p>
+      <pre>curl http://127.0.0.1:3000/posts/1/labels \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"Frost"}'
+curl http://127.0.0.1:3000/comments/1/labels</pre>
+      <p>The new post label does not appear in the comment list. Use <code>app.route_post_labels(post.id).new_path()</code> for a new post label. Use <code>app.route_comment_labels(comment.id).base</code> for a comment’s labels.</p>
+      <p>The standard <code>/labels</code> routes remain available. To move a label, PATCH <code>/labels/:id</code> with both <code>subject_type</code> and <code>subject_id</code>. An incomplete pair or unknown type returns 422. A missing foreign key target returns 409. Limit access to these routes if editors must not move labels.</p>
       <h2>Singular resources</h2>
       <p>A singular URL identifies one record without a record ID. For example, a post can have one location. Stop the server. Run these commands in the journal from the first example.</p>
       <pre>leaves g scaffold Location post:references:unique place:string
@@ -478,7 +515,7 @@ app.cache_delete("intro")?</pre>
       <h1>Example projects</h1>
       <p>Install the CLI from <a href="#start">Getting started</a>. Each example has its own database. Load the seed data once.</p>
       <h2>Field journal</h2>
-      <p>Browse <a href="https://github.com/MrPeker/leaves-journal">the journal source</a>. The feed shows recent posts with their locations and comments.</p>
+      <p>Browse <a href="https://github.com/MrPeker/leaves-journal">the journal source</a>. The feed shows recent posts with their locations, labels and comments. Select <strong>Add label</strong> under a post or <strong>Labels</strong> below a comment.</p>
       <pre>git clone https://github.com/MrPeker/leaves-journal.git
 cd leaves-journal
 leaves db:seed
@@ -491,16 +528,16 @@ leaves server -p 3100</pre>
 cd leaves-board
 leaves db:seed
 leaves server -p 3200</pre>
-      <p>Open <a href="http://127.0.0.1:3200/board">the board</a>. Select New project. Add a brief and tasks, then save. Select the project name to edit the project and its brief. Select the brief to edit it separately. Try <code>/api/v1/projects/1/brief</code> for read-only access. Select Open recent task to view a task saved in the last hour. Select an existing task to change its status. The project URL identifies which tasks you can edit there. Try the read-only <a href="http://127.0.0.1:3200/api/v1/tasks">task list</a>. The README shows how to close a project with a queued job.</p>
+      <p>Open <a href="http://127.0.0.1:3200/board">the board</a>. Select New project. Add a brief and tasks, then save. Select the project name to edit the project and its brief. Select the brief to edit it separately. Try <code>/api/v1/projects/1/brief</code> for read-only access. Select Open recent task to view a task saved in the last hour. Select an existing task to change its status. The project URL identifies which tasks you can edit there. Try the read-only <a href="http://127.0.0.1:3200/api/v1/tasks">task list</a>. Use <strong>Add note</strong> for a project. Select <strong>Task notes</strong> for a task. The README shows how to close a project with a queued job.</p>
       <h2>Import several records</h2>
-      <p>Each example accepts a JSON array of new records. Each item has its own <a href="#callbacks">savepoint</a>. The first command imports a post with a location and a comment. The second imports a project and rejects a second project with the same name.</p>
+      <p>Each example accepts a JSON array of new records. Each item has its own <a href="#callbacks">savepoint</a>. The first command imports a post with a location, label and comment. The second imports a project with a note and rejects a second project with the same name.</p>
       <pre>curl http://127.0.0.1:3100/imports/posts \
   -H 'Content-Type: application/json' \
-  -d '[{"title":"Dawn","body":"Fog","location_attributes":{"place":"Reed pond"},"comments_attributes":[{"author":"Ana","body":"Two birds"}]}]'
+  -d '[{"title":"Dawn","body":"Fog","location_attributes":{"place":"Reed pond"},"labels_attributes":[{"name":"Frost"}],"comments_attributes":[{"author":"Ana","body":"Two birds"}]}]'
 
 curl http://127.0.0.1:3200/imports/projects \
   -H 'Content-Type: application/json' \
-  -d '[{"name":"Archive","brief_attributes":{"summary":"Store the drafts"},"tasks_attributes":[{"title":"Pack","done":false}]},{"name":"Archive"}]'</pre>
+  -d '[{"name":"Archive","brief_attributes":{"summary":"Store the drafts"},"notes_attributes":[{"body":"Use recycled paper"}],"tasks_attributes":[{"title":"Pack","done":false}]},{"name":"Archive"}]'</pre>
       <p>Send 1 to 100 parents and up to 100 children in total. Omit record IDs and <code>_destroy</code>. An empty array or an oversized batch returns HTTP 422 before any writes. Use the editor role with the HTTPS gateway.</p>
       <p>After commit the server returns HTTP 200. Check each result in request order. Status 201 includes the new parent ID. Status 409 indicates a duplicate. Status 422 indicates invalid input. An invalid child cancels all writes for that parent. Check saved records before retrying after a connection or callback error.</p>
       <p>To rebuild both projects from the <a href="https://github.com/MrPeker/blood-on-the-leaves">framework source</a>, see <code>examples/build.sh</code>.</p>
@@ -644,6 +681,9 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.14.0</h2>
+      <p>Use <a href="#models">polymorphic associations</a> to give a label to a post or comment. The board uses the same feature for project and task notes. Both examples support nested forms, JSON requests and batch imports.</p>
+      <p>Generate a fresh application to update the router, controllers and forms together. Keep existing migrations and port your custom changes. Back up each 0.13 example database. Run <code>leaves db:migrate</code> to add a table and two indexes. Skip the seed script. Rolling back the table removes its data.</p>
       <h2>0.13.0</h2>
       <p>Generate <a href="#routing">singular routes</a> for unique references and singleton tables. The <a href="#examples">journal</a> uses a shared masthead and one location per post. The board adds one brief per project with a separate read-only API.</p>
       <p>Generate the router and controllers in a fresh application. Preserve existing migrations. Back up example databases and apply <code>leaves db:migrate</code>. The journal adds a masthead table. Set the title at <code>/masthead/new</code> after upgrading. Do not repeat the seed script.</p>

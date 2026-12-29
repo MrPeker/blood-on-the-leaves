@@ -9,6 +9,7 @@ pub fn index() -> http.Response needs { sql.Db } {
 priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
     let posts = app.resource_posts.scope().order("id", true)?.page(20)?.load()?
     let locations = app.resource_locations.preload_one_post_id(posts.view_of())?
+    let labels = app.resource_labels.preload_via_subject_post_id(posts.view_of())?
     let replies = app.resource_comments.preload_post_id(posts.view_of())?
     let recent = app.cache_read("recent-comments")? ?? ""
     let masthead = app.route_masthead()
@@ -29,6 +30,12 @@ priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
             body.push("<small><a href='${link.new_path()}'>Add location</a></small>")
         }
         body.push("<p>${app.rich_text(post.body)}</p>")
+        let tags = labels.remove(post.id) ?? []
+        let paths = app.route_post_labels(post.id)
+        for label in tags {
+            body.push("<a href='${paths.member(label.id)}'>${html.escape_text(label.name)}</a> ")
+        }
+        body.push("<a href='${paths.new_path()}'>Add label</a> ")
         let comments = replies.remove(post.id) ?? []
         comments.sort_by { a, b => a.id.cmp(b.id) }
         for reply in comments {
@@ -36,7 +43,7 @@ priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
                 let path = app.route_post_comments(post.id).member(reply.id)
                 shortcut = "<p><a href='$path'>Open recent comment</a></p>"
             }
-            body.push("<blockquote>${html.escape_text(reply.body)}<cite>${html.escape_text(reply.author)}</cite></blockquote>")
+            body.push("<blockquote>${html.escape_text(reply.body)}<cite>${html.escape_text(reply.author)}</cite><a href='${app.route_comment_labels(reply.id).base}'>Labels</a></blockquote>")
         }
         body.push("<a href='${app.route_post_comments(post.id).new_path()}'>Comment on entry #${post.id}</a></section>")
     }

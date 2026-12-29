@@ -2,7 +2,7 @@
 
 Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite by default. You can generate a PostgreSQL application for development and testing.
 
-[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.13.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.13.0/leaves-0.13.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
+[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.14.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.14.0/leaves-0.14.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
 
 ## Run a blog
 
@@ -69,6 +69,24 @@ To edit the location separately, open `/posts/1/location/edit`. Replace 1 with y
 
 See [Nested writes](https://leaves.mrpeker.com/docs#nested) for updates, deletion controls and limits.
 
+## Add labels to posts and comments
+
+A polymorphic association lets a record refer to one of several models. A label belongs to one post or one comment. Generate both parent scaffolds first. Stop the server and run these commands in the blog directory.
+
+```sh
+leaves g scaffold Label name:string subject:polymorphic:Post,Comment
+leaves g routes Post Label --via=subject
+leaves g routes Comment Label --via=subject
+leaves g nested Post Label --via=subject --allow-destroy
+leaves g nested Comment Label --via=subject
+leaves db:migrate
+leaves server
+```
+
+Open [the label form for post 1](http://127.0.0.1:3000/posts/1/labels/new). Enter a label and save. The route supplies both `subject_type` and `subject_id`. A comment with the same ID has its own labels. Use `labels_attributes` to save labels with a post or comment.
+
+The database checks the parent type and requires an existing record. Delete or move the labels before deleting their parent. See [Models](https://leaves.mrpeker.com/docs#models) for typed lookups and batch loading.
+
 ## Give a single record its own URL
 
 Use a singleton for a record that the whole application shares. For example, the journal has one title. Stop the server and run these commands.
@@ -108,7 +126,7 @@ The adapter does not replay failed queries. Check the database before retrying a
 
 ## Try the example projects
 
-The [field journal](https://github.com/MrPeker/leaves-journal) displays the latest posts and their comments. The [project board](https://github.com/MrPeker/leaves-board) groups tasks by project. A job closes the tasks for a project.
+The [field journal](https://github.com/MrPeker/leaves-journal) displays the latest posts with their labels and comments. The [project board](https://github.com/MrPeker/leaves-board) groups tasks by project. You can add notes to either record. A job closes the tasks for a project.
 
 To generate both from this checkout, build the CLI and set PATH as above. Run these commands in the framework source directory.
 
@@ -180,7 +198,7 @@ Leaves and the two examples use the [MIT + No Capture License, version 1.1](LICE
 
 ## Upgrading
 
-Install 0.13 in a new directory. Generate the scaffolds again to use singular routes and single-record forms. Keep existing migrations. Check for duplicate references before adding a unique constraint. Move custom paths into the endpoint list in `config/custom.blood`. Check them with `leaves routes`. Update the generated server and its launcher together. The launcher waits for the server to bind its port. The CLI does not rewrite earlier application templates. Back up the database and port custom changes. Rehearse migrations on a copy. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for queued jobs.
+Install 0.14 in a new directory. Generate a fresh application to use polymorphic associations. Update the router, nested forms, models and controllers together. Each example adds one table and two indexes. Apply all three migrations without repeating the seed script. Keep existing migrations. Check for duplicate references before adding a unique constraint. Move custom paths into the endpoint list in `config/custom.blood`. Check them with `leaves routes`. Update the generated server and its launcher together. The launcher waits for the server to bind its port. The CLI does not rewrite earlier application templates. Back up the database and port custom changes. Rehearse migrations on a copy. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for queued jobs.
 
 ## Scope and limits
 
@@ -190,7 +208,7 @@ The design draws on the [Rails guides](https://guides.rubyonrails.org/). Leaves 
 
 | Area | Available now | Remaining work |
 | --- | --- | --- |
-| Models | Typed CRUD, filters, association preloading, one-to-one and collection writes, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination and constraints | Polymorphic associations, automatic replacement of a single child, routing across databases and replicas |
+| Models | Typed CRUD, filters, association preloading, polymorphic references with explicit parent types, one-to-one and collection writes, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination and constraints | Adding parent types without a schema change, automatic replacement of a single child, routing across databases and replicas |
 | Controllers and views | Singular, nested and shallow resource routes, prefixes, action filters, named paths, standalone pages, HTML forms, JSON, PATCH, custom routes, local sessions, origin checks, session notices | Polymorphic URL helpers, host constraints, full localization, hot reload |
 | Operations | SQLite and PostgreSQL migrations, pooled PostgreSQL connections with verified TLS, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery and a service launcher | Multi-node orchestration, monitoring, disaster recovery drills at scale |
 | Other Rails components | Shared layout, fingerprinted CSS, binary attachments, outgoing mail queue, sendmail adapter, cache, inline formatting, WebSocket revisions and reader/editor roles | General asset pipeline, inbound mail, visual editor, subscription channels, account recovery, per-record permissions |

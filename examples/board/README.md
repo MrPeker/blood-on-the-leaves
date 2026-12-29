@@ -27,6 +27,24 @@ The [model callback](https://leaves.mrpeker.com/docs#callbacks) in `app/models/t
 
 Use local test data only in development. The server listens on loopback. The default configuration lets any local client change data.
 
+## Write a project or task note
+
+Select **Add note** below the project name. Enter the note and save it. For a task, select **Task notes** and then **New record**.
+
+The URL sets `subject_type` and `subject_id`. Omit both fields from the request. Compare these lists on a new database with sample records.
+
+```sh
+curl http://127.0.0.1:3000/projects/1/notes \
+  -H 'Content-Type: application/json' \
+  -d '{"body":"Use recycled paper"}'
+curl http://127.0.0.1:3000/projects/1/notes
+curl http://127.0.0.1:3000/tasks/1/notes
+```
+
+The two parent records have the same ID. Each list contains only its own notes. Send `notes_attributes` to add notes when saving either parent. Only requests to `/projects/:id` accept `_destroy` for this association. Delete or move the notes before deleting their parent.
+
+If you upgrade from 0.13, back up the database. Run `leaves db:migrate` to add the notes table and its two indexes. Keep the existing data. Skip `db:seed`.
+
 ## Add or change a brief
 
 Select the project name on the board. Edit the summary and save. Select **Add brief** on a project without a brief. Select **Delete brief** and save to remove it.
@@ -103,7 +121,7 @@ Run this command on a new local database. Each array item starts a [savepoint](h
 curl http://127.0.0.1:3000/imports/projects \
   -H 'Content-Type: application/json' \
   -d '[
-    {"name":"Archive","brief_attributes":{"summary":"Store the drafts"},"tasks_attributes":[{"title":"Pack","done":false}]},
+    {"name":"Archive","brief_attributes":{"summary":"Store the drafts"},"notes_attributes":[{"body":"Use recycled paper"}],"tasks_attributes":[{"title":"Pack","done":false}]},
     {"name":"Print","tasks_attributes":[{"title":"","done":true}]}
   ]'
 ```
@@ -118,7 +136,7 @@ Use a SQLite or libpq build. The Blood PostgreSQL driver supports development an
 
 The board loads tasks and briefs in separate batches for the displayed projects. Each column lists tasks in title order. The open count changes when you move tasks.
 
-The board refreshes after committed record changes when served through the Leaves 0.13 gateway. Readers can view records. Editors can change all records. Run one gateway instance per application.
+The board refreshes after committed record changes when served through the Leaves 0.14 gateway. Readers can view records. Editors can change all records. Run one gateway instance per application.
 
 Follow the [deployment guide](https://leaves.mrpeker.com/docs#deployment). Build the gateway from the framework repository. Build this app with `leaves build`. Use the matching `scripts/serve.py` to start the service. It waits for the app to bind its local port before starting the gateway. Use `scripts/database.py` for SQLite backups or `pg_dump` for PostgreSQL backups. Use the [recovery guide](https://leaves.mrpeker.com/docs#recovery) before upgrading.
 

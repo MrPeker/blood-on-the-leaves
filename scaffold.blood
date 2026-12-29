@@ -115,6 +115,7 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
     let extra = ""
     let down = ""
     let label = "create_$name"
+    let indexes: Vec<str> = []
     if mode == "job" {
         if args.len() != 4 || !args[3].contains("?") || jobs.contains(name) { fail std.Malformed { at: 0 } }
         jobs.push(name.clone())
@@ -135,6 +136,14 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
         let end = if singleton { args.len()-1 } else { args.len() }
         let fields = parse_fields(args[pos + 1..end])?
         for field in fields {
+            for target in field.targets {
+                let base_name = snake(target)
+                if !std.sys.Fs.exists("app/models/${plural(base_name)}.blood")? {
+                    std.sys.Stdio.eprintln("Generate the $target model first.")
+                    return 1
+                }
+                indexes.push(poly_key(field.via, base_name))
+            }
             if singleton && field.key == "leaves_singleton" { fail std.Malformed { at: 0 } }
             if !field.parent.is_empty() && !std.sys.Fs.exists("app/models/${plural(field.parent)}.blood")? {
                 std.sys.Stdio.eprintln("Generate the referenced model first.")
@@ -145,6 +154,10 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
         let nested_writes = mode != "model" && std.sys.Fs.exists("app/nested.blood")?
         let singles = routing && nested_writes && std.sys.Fs.exists("config/nested.blood")? && std.sys.Fs.read_text("config/nested.blood")?.contains("pub fn edit_pairs(")
         let singular_routes = routing && std.sys.Fs.read_text("app/routing.blood")?.contains("pub singular: str")
+        if !indexes.is_empty() && mode != "model" && (!singular_routes || !std.sys.Fs.read_text("app/routing.blood")?.contains("pub via: str")) {
+            std.sys.Stdio.eprintln("Generate a new application to use polymorphic scaffolds.")
+            return 1
+        }
         if singleton && !singular_routes {
             std.sys.Stdio.eprintln("Generate a new application to use --singleton.")
             return 1
@@ -183,6 +196,17 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
         let version = changes.len() + 1
         let key = "m${100000 + version}_$label"
         let migration = "namespace app\n\npriv fn $key() -> Change {\n    Change {\n        version: $version,\n        name: \"$label\",\n        up: ${literal(up)},\n        down: ${literal(down)},\n$extra    }\n}\n"
+        changes.push(key.clone())
+        pending.push(("db/migrate/$key.blood", migration))
+    }
+    // Keep each statement in its own reversible migration on both adapters.
+    for column in indexes {
+        let version = changes.len() + 1
+        let key = "m${100000 + version}_index_reference"
+        let index = "leaves_reference_$version"
+        let create_index = "CREATE INDEX $index ON \"$name\" (\"$column\")"
+        let remove_index = "DROP INDEX $index"
+        let migration = "namespace app\n\npriv fn $key() -> Change {\n    Change {\n        version: $version,\n        name: \"index_$column\",\n        up: ${literal(create_index)},\n        down: ${literal(remove_index)},\n    }\n}\n"
         changes.push(key.clone())
         pending.push(("db/migrate/$key.blood", migration))
     }

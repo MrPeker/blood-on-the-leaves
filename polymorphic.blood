@@ -1,0 +1,45 @@
+namespace leaves
+
+priv fn poly_key(via: str, base: str) -> str { "via_${via}_${base}_id" }
+
+priv fn poly_target(model: str, key: str, parent: str) -> bool {
+    model.contains("pub fn type_$key()") && model.contains("pub fn preload_$key(parents: [app.resource_$parent.Record])")
+}
+
+priv const POLY_TARGET: str = r###"pub fn type_@guard() -> str { "@target" }
+
+pub fn owns_@guard(row: Record, parent: i64) -> bool {
+    row.r#@tag == "@target" && row.r#@ref == parent
+}
+
+pub fn for_@guard(id: i64, limit: i64 = -1, offset: i64 = 0) -> Vec<Record> needs { sql.Db } fails { sql.Error } {
+    sql.query_as<Record>("SELECT id, @columns FROM \"@name\" WHERE \"@guard\" = ? ORDER BY id LIMIT ? OFFSET ?", [sql.int(id), sql.int(bound(limit)), sql.int(offset)])?
+}
+
+pub fn preload_@guard(parents: [app.resource_@parent.Record]) -> Map<i64, Vec<Record>> needs { sql.Db } fails { sql.Error } {
+    let ids: Vec<i64> = []
+    for row in parents { ids.push(row.id) }
+    sql.load_many<Record, i64>("@name", "@guard", ids.view_of(), |row: Record| -> i64 { row.r#@ref })?
+}
+"###
+
+priv const POLY_PARENT: str = r###"pub enum Parent_@via {
+@variants}
+
+priv fn valid_@tag(value: str) -> bool {
+    let allowed: Vec<str> = [@labels]
+    allowed.contains(value)
+}
+
+pub fn parent_@via(row: Record) -> Parent_@via needs { sql.Db } fails { sql.Error } {
+    match row.r#@tag {
+@cases        _ => fail .Constraint,
+    }
+}
+"###
+
+priv const POLY_FORM_OWNER: str = r###"        for pair in pairs {
+            if links.route.supplies(pair.0) { fail app.reject(422) }
+        }
+        pairs.push((links.route.input_key(), "${links.parent_id}"))
+        if !links.route.via.is_empty() { pairs.push(("${links.route.via}_type", links.route.target.clone())) }"###

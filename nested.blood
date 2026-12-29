@@ -30,8 +30,13 @@ priv const NESTED_LOOP: str = r###"    errdefer { tx.cancel() }
 priv fn nested(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
     let destroy = false
     let update_only = false
+    let via = ""
     for option in args[4..args.len()] {
         if option == "--allow-destroy" && !destroy { destroy = true }
+        else if option.starts_with("--via=") && via.is_empty() {
+            via = option[6..option.len()].clone()
+            if !identifier(via) { fail std.Malformed { at: 0 } }
+        }
         else if option == "--update-only" && !update_only { update_only = true }
         else { fail std.Malformed { at: 0 } }
     }
@@ -40,7 +45,8 @@ priv fn nested(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails {
     if !identifier(base) || !identifier(child_base) { fail std.Malformed { at: 0 } }
     let parent = plural(base)
     let child = plural(child_base)
-    let key = "${base}_id"
+    let key = if via.is_empty() { "${base}_id" } else { poly_key(via, base) }
+    let input_key = if via.is_empty() { key.clone() } else { "${via}_id" }
     let path = "config/nested.blood"
     let resources = files("app/controllers", "_controller.blood")?
     if !resources.contains(parent) || !resources.contains(child) || !std.sys.Fs.exists(path)? || !std.sys.Fs.exists("app/nested.blood")? {
@@ -58,8 +64,10 @@ priv fn nested(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails {
     let config = std.sys.Fs.read_text(path)?.replace("    if groups.len > 0 { fail reject(422) }", NESTED_LOOP)
     let indent = if config.contains("provide { sql.InTx(tx.id()) }") { "                " } else { "            " }
     let marker = "${indent}_ => fail reject(422),"
-    if !model.contains("pub fn write_$key(") || !model.contains("app.resource_$parent.find(row.r#$key)") {
-        std.sys.Stdio.eprintln("The child scaffold needs a ${base}:references field.")
+    let linked = if via.is_empty() { model.contains("app.resource_$parent.find(row.r#$key)") } else { poly_target(model, key, parent) }
+    if !model.contains("pub fn write_$key(") || !linked {
+        if via.is_empty() { std.sys.Stdio.eprintln("The child scaffold needs a ${base}:references field.") }
+        else { std.sys.Stdio.eprintln("The $via association does not accept this parent.") }
         return 1
     }
     let form_marker = "    return forms"
@@ -68,7 +76,7 @@ priv fn nested(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails {
         return 1
     }
     let tx_arg = if std.sys.Fs.exists("app/transactions.blood")? { "mut tx, " } else { "" }
-    let options = ""
+    let options = if via.is_empty() { "" } else { ", type_key: \"${via}_type\"" }
     let policy = "$destroy"
     if single {
         let controller = std.sys.Fs.read_text("app/controllers/${parent}_controller.blood")?
@@ -83,7 +91,7 @@ priv fn nested(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails {
             .replace("    return values", "${prefill}    return values")
     }
     let rule = "$indent\"$label\" => resource_$child.write_$key(${tx_arg}id, group, $policy)?,\n"
-    let form = "    if parent == \"$parent\" { forms.push(Relation { name: \"${field}_attributes\", label: \"$child_base\", owner: \"$key\", fields: resource_$child.form_fields()$options }) }\n"
+    let form = "    if parent == \"$parent\" { forms.push(Relation { name: \"${field}_attributes\", label: \"$child_base\", owner: \"$input_key\", fields: resource_$child.form_fields()$options }) }\n"
     let writer = "pub fn write_children(mut tx: Transaction, parent: str, id: i64, groups: [Collection])"
     let updated = config
         .replace("$writer fails { http.Answered }", "$writer needs { sql.Db } fails { sql.Error, http.Answered }")
@@ -162,14 +170,14 @@ pub struct Child {
     pub data: str,
 }
 
-pub fn child(item: std.json.Value, fields: Vec<str>, owner: str, parent: i64, allow_destroy: bool, current: i64 = 0) -> Child fails { http.Answered } {
+pub fn child(item: std.json.Value, fields: Vec<str>, owner: str, parent: i64, allow_destroy: bool, current: i64 = 0, type_key: str = "", target: str = "") -> Child fails { http.Answered } {
     let .Object { keys, values } = item.clone() else { fail reject(422) }
     let id: i64 = 0
     let destroy = false
     let seen: Vec<str> = []
     for i in 0..keys.len() {
         let key = keys.get(i)
-        if seen.contains(key) || key == owner { fail reject(422) }
+        if seen.contains(key) || key == owner || key == type_key { fail reject(422) }
         seen.push(key.clone())
         match key {
             "id" => {
@@ -188,6 +196,10 @@ pub fn child(item: std.json.Value, fields: Vec<str>, owner: str, parent: i64, al
     if id == 0 {
         keys.push(owner.clone())
         values.push(.Number { value: std.json.Number { text: "$parent" } })
+        if !type_key.is_empty() {
+            keys.push(type_key.clone())
+            values.push(std.json.decode<std.json.Value>(std.json.encode(target)) ?? fail reject(422))
+        }
     }
     let data: std.json.Value = .Object { keys: move keys, values: move values }
     Child { id, destroy, data: std.json.encode(data) }
@@ -202,7 +214,7 @@ priv const SINGLE_LOOKUP: str = r###"    if group.items.len() != 1 { fail app.re
     }
 "###
 
-priv const CHILD_WRITER: str = r###"pub fn write_@ref(@tx_paramparent: i64, group: app.Collection, @policy) needs { sql.Db } fails { sql.Error, http.Answered } {
+priv const CHILD_WRITER: str = r###"pub fn write_@writer(@tx_paramparent: i64, group: app.Collection, @policy) needs { sql.Db } fails { sql.Error, http.Answered } {
 @lookup    let seen: Vec<i64> = []
     for item in group.items {
         let edit = app.child(item, [@keys], "@ref", parent, allow_destroy@current)?
@@ -214,7 +226,7 @@ priv const CHILD_WRITER: str = r###"pub fn write_@ref(@tx_paramparent: i64, grou
         } else {
             if seen.contains(edit.id) { fail app.reject(422) }
             seen.push(edit.id)
-            if locked(edit.id)?.r#@ref != parent { fail .NotFound }
+            if @ownership { fail .NotFound }
             if edit.destroy {
                 destroy@in_tx(@tx_argedit.id)?
             } else {
@@ -248,6 +260,7 @@ priv struct Relation {
     name: str,
     label: str,
     owner: str,
+    type_key: str = "",
     fields: Vec<(str, str)>,
     single: bool = false,
     destroy: bool = false,
@@ -274,7 +287,7 @@ priv fn form_rows(rel: Relation, pairs: [(str, str)]) -> Vec<FormRow> fails { ht
         let key = parts[last][0..parts[last].len()-1]
         let known = key == "_new" || (rel.single && (key == "id" || (rel.destroy && key == "_destroy")))
         for field in rel.fields {
-            if field.0 == key && key != rel.owner { known = true }
+            if field.0 == key && key != rel.owner && key != rel.type_key { known = true }
         }
         if !known { fail reject(422) }
         let pos: u64 = 0
@@ -316,7 +329,7 @@ pub fn form_collections(parent: str, pairs: [(str, str)]) -> Vec<Collection> fai
             for field in rel.fields {
                 if destroy { break }
                 let key = field.0
-                if key == rel.owner { continue }
+                if key == rel.owner || key == rel.type_key { continue }
                 let value = match field.1 {
                     "boolean" => std.json.encode(read_bool(row.pairs, key)?),
                     "integer" | "references" => std.json.encode(read_i64(row.pairs, key)?),
@@ -344,7 +357,7 @@ priv fn child_fields(rel: Relation, index: str, pairs: [(str, str)]) -> str {
         out.push("<legend>Edit $label</legend><input type='hidden' name='${prefix}[id]' value='${html.escape_attr(id)}'>")
     }
     for field in rel.fields {
-        if field.0 != rel.owner { out.push(control(field.0, field.1, pairs, prefix)) }
+        if field.0 != rel.owner && field.0 != rel.type_key { out.push(control(field.0, field.1, pairs, prefix)) }
     }
     if id.is_empty() {
         out.push("<button type='button' class='danger' data-remove>Remove</button>")

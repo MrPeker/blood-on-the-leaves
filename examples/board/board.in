@@ -13,6 +13,7 @@ priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
     let body = ""
     let projects = app.resource_projects.scope().order("name")?.load()?
     let briefs = app.resource_briefs.preload_one_project_id(projects.view_of())?
+    let notes = app.resource_notes.preload_via_subject_project_id(projects.view_of())?
     let by_project = app.resource_tasks.preload_project_id(projects.view_of())?
     if projects.is_empty() { body.push("<p>Create a project to start.</p>") }
     for project in projects {
@@ -26,7 +27,7 @@ priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
                 let path = app.route_project_tasks(project.id).member(task.id)
                 shortcut = "<p><a href='$path'>Open recent task</a></p>"
             }
-            let card = "<a class='task' href='${app.route_project_tasks(project.id).edit_path(task.id)}'>${html.escape_text(task.title)}</a>"
+            let card = "<a class='task' href='${app.route_project_tasks(project.id).edit_path(task.id)}'>${html.escape_text(task.title)}</a><a href='${app.route_task_notes(task.id).base}'>Task notes</a>"
             if task.done {
                 closed.push(card)
             } else {
@@ -35,6 +36,12 @@ priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
             }
         }
         body.push("<section><header><h2><a href='/projects/${project.id}/edit'>${html.escape_text(project.name)}</a></h2><a href='${app.route_project_tasks(project.id).new_path()}'>Add task to project #${project.id}</a></header>")
+        let items = notes.remove(project.id) ?? []
+        let paths = app.route_project_notes(project.id)
+        for note in items {
+            body.push("<p><a href='${paths.member(note.id)}'>${html.escape_text(note.body)}</a></p>")
+        }
+        body.push("<a href='${paths.new_path()}'>Add note</a> ")
         let link = app.route_project_brief(project.id)
         if briefs.remove(project.id) is .Some(brief) {
             body.push("<p><a href='${link.base}'>${html.escape_text(brief.summary)}</a></p>")

@@ -1,5 +1,6 @@
 """Exercise both example projects in clean directories."""
 
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -495,6 +496,125 @@ def nested_tasks(port):
     return project["id"]
 
 
+def polymorphic(port, first, other, table, field, page_path):
+    parent = f"/{first.lower()}s/1"
+    child = f"/{other.lower()}s/1"
+    base = f"/{table}"
+    path, second = parent + base, child + base
+    key = f"{table}_attributes"
+    a, b = request(port, "GET", base, 200)
+    assert a["subject_type"] == first and b["subject_type"] == other
+    assert a["subject_id"] == b["subject_id"] == 1
+    assert set(a) == {"id", field, "subject_type", "subject_id"}
+    assert request(port, "GET", path, 200) == [a]
+    assert request(port, "GET", second, 200) == [b]
+    rendered = page(port, page_path)
+    assert a[field] in rendered and b[field] not in rendered
+    assert f"href='{second}'" in rendered
+    assert f"href='{parent}'" in page(port, f"{path}/{a['id']}")
+    assert f"href='{child}'" in page(port, f"{base}/{b['id']}")
+    assert request(port, "GET", path + "?limit=1&offset=1", 200) == []
+    form = page(port, base + "/new")
+    assert "<select name='subject_type'" in form and f"value='{other}'" in form
+    assert f"value='{first}' selected" in page(port, f"{base}/{a['id']}/edit")
+    for form_path in (path + "/new", f"{path}/{a['id']}/edit", parent + "/edit"):
+        html = page(port, form_path)
+        assert "subject_type" not in html and "subject_id" not in html
+    request(port, "GET", f"/{other.lower()}s/999999/{table}", 404)
+    request(port, "DELETE", child, 409)
+    data = {field: "Water <bird>"}
+    wrong = f"{second}/{a['id']}"
+    for method in ["GET", "PUT", "PATCH", "DELETE"]:
+        request(port, method, wrong, 404, data if method in ("PUT", "PATCH") else None)
+    for tag, ident, status in [
+        (first.lower(), 1, 422),
+        ("Other", 1, 422),
+        (other, 0, 422),
+        (other, 999999, 409),
+    ]:
+        request(
+            port,
+            "POST",
+            base,
+            status,
+            {**data, "subject_type": tag, "subject_id": ident},
+        )
+    for field_name, value in [("subject_type", other), ("subject_id", 1)]:
+        invalid = {**data, field_name: value}
+        request(port, "PATCH", f"{base}/{a['id']}", 422, invalid)
+        request(port, "POST", path, 422, invalid)
+        for method in ("PUT", "PATCH"):
+            request(port, method, f"{path}/{a['id']}", 422, invalid)
+        request(port, "PATCH", parent, 422, {key: [invalid]})
+        post_form(port, path, invalid, 422)
+    before = request(port, "GET", parent, 200)
+    rev = request(port, "GET", "/_leaves/revision", 200)
+    request(
+        port,
+        "PATCH",
+        parent,
+        404,
+        {
+            "title" if first == "Post" else "name": "Rollback",
+            key: [data, {"id": b["id"], "_destroy": True}],
+        },
+    )
+    assert request(port, "GET", parent, 200) == before
+    assert request(port, "GET", base, 200) == [a, b]
+    assert request(port, "GET", "/_leaves/revision", 200) == rev
+    saved = request(port, "POST", path, 201, data)
+    assert request(port, "GET", path + f"?q=water&sort={field}&limit=1", 200) == [saved]
+    assert request(port, "GET", second + "?q=water", 200) == []
+    rendered = page(port, page_path)
+    assert "Water &lt;bird&gt;" in rendered and "Water <bird>" not in rendered
+    member = f"{path}/{saved['id']}"
+    updated = request(port, "PUT", member, 200, {field: "Change"})
+    assert updated == {**saved, field: "Change"}
+    post_form(port, member, {field: "Form", "_method": "patch"}, 303, member)
+    assert request(port, "GET", member, 200)[field] == "Form"
+    assert request(port, "PATCH", member, 200, data) == saved
+    move = {"subject_id": 1, "subject_type": other}
+    moved = request(port, "PATCH", f"{base}/{saved['id']}", 200, move)
+    assert moved == {**saved, **move}
+    request(port, "GET", member, 404)
+    request(port, "PATCH", child, 422, {key: [{"id": saved["id"], "_destroy": True}]})
+    request(port, "DELETE", f"{second}/{saved['id']}", 204)
+    request(port, "PATCH", parent, 200, {key: [data]})
+    row = request(port, "GET", path, 200)[-1]
+    assert row == {**saved, "id": row["id"]}
+    request(port, "PATCH", parent, 200, {key: [{"id": row["id"], field: "Changed"}]})
+    assert request(port, "GET", path, 200)[-1][field] == "Changed"
+    request(port, "PATCH", parent, 200, {key: [{"id": row["id"], "_destroy": True}]})
+    assert request(port, "GET", base, 200) == [a, b]
+
+
+def check_sqlite(app):
+    db = sqlite3.connect(app / "development.sqlite3")
+    try:
+        db.execute("PRAGMA foreign_keys = ON")
+        for tag, ident, expected in [
+            ("Unknown", 1, "CHECK"),
+            ("Comment", 999999, "FOREIGN KEY"),
+            ("Post", 999999, "FOREIGN KEY"),
+        ]:
+            try:
+                db.execute(
+                    "INSERT INTO labels (name,subject_type,subject_id) VALUES ('Invalid',?,?)",
+                    (tag, ident),
+                )
+            except sqlite3.IntegrityError as exc:
+                assert expected in str(exc)
+            else:
+                raise AssertionError("The database accepted an invalid subject")
+        for kind in ("post", "comment"):
+            plan = db.execute(
+                f"EXPLAIN QUERY PLAN SELECT id FROM labels WHERE via_subject_{kind}_id = 1"
+            ).fetchone()
+            assert "INDEX leaves_reference_" in plan[-1], plan
+    finally:
+        db.close()
+
+
 def check_import(app, options, parent, child, primary, values, detail, page_path):
     url = f"/imports/{parent}"
     routes = subprocess.check_output(
@@ -507,7 +627,11 @@ def check_import(app, options, parent, child, primary, values, detail, page_path
         if parent == "posts"
         else ("brief_attributes", "summary", "/briefs")
     )
+    poly, text = ("labels", "name") if parent == "posts" else ("notes", "body")
+    poly_key = f"{poly}_attributes"
+    extra = {text: "Imported text"}
     first = {
+        poly_key: [extra],
         **values,
         primary: "Imported A",
         key: [detail],
@@ -517,6 +641,7 @@ def check_import(app, options, parent, child, primary, values, detail, page_path
     failed = {
         **values,
         primary: "Incomplete",
+        poly_key: [{text: "Not saved"}],
         single: {column: "Rolled back"},
         key: [detail, {}],
     }
@@ -529,10 +654,13 @@ def check_import(app, options, parent, child, primary, values, detail, page_path
         request(port, "POST", url, 415, [first], "text/plain")
         for bad in [[], {}, [first] * 101, [first, {**second, key: [detail] * 100}]]:
             request(port, "POST", url, 422, bad)
+        request(port, "POST", url, 422, [{**first, poly_key: [extra] * 99}])
         invalid = [
             None,
             {},
             {**first, "unknown": True},
+            {**first, poly_key: [{**extra, "subject_id": 1}]},
+            {**first, poly_key: [{**extra, "subject_type": "Post"}]},
             {**first, key: [{"id": 1}]},
             {**first, single: {"id": 1}},
             {**first, single: {"_destroy": True}},
@@ -565,6 +693,9 @@ def check_import(app, options, parent, child, primary, values, detail, page_path
             records[-1][column] == "Imported detail"
             and records[-1][parent[:-1] + "_id"] == ids[0]
         )
+        (attached,) = request(port, "GET", f"/{parent}/{ids[0]}/{poly}", 200)
+        assert attached[text] == "Imported text" and attached["subject_id"] == ids[0]
+        assert request(port, "GET", f"/{poly}?q=Not%20saved", 200) == []
         saved_children = request(port, "GET", f"/{child}", 200)
         assert len(saved_children) == len(children) + 2
         for i in ids:
@@ -582,6 +713,7 @@ def verify(base, databases=None):
     singular_paths(base / "journal", journal_options, "/masthead")
     singular_paths(base / "journal", journal_options, "/posts/:post_id/location")
     with server(base / "journal", **journal_options) as port:
+        polymorphic(port, "Post", "Comment", "labels", "name", "/read")
         masthead(port)
         singular_location(port)
         feed = page(port, "/read")
@@ -627,6 +759,7 @@ def verify(base, databases=None):
     board = base / "board"
     singular_paths(board, options, "/projects/:project_id/brief")
     with server(board, **options) as port:
+        polymorphic(port, "Project", "Task", "notes", "body", "/board")
         singular_brief(port)
         assert "Proofread" in page(port, "/board").split("<h3>Done")[0]
         assert "/projects/1/tasks/new" in page(port, "/board")
@@ -677,6 +810,7 @@ def verify(base, databases=None):
     if "LEAVES_DATABASE_URL" in options or "PGDATABASE" in options:
         print("Both PostgreSQL example applications passed")
         return
+    check_sqlite(base / "journal")
     with tempfile.TemporaryDirectory() as folder:
         backup = Path(folder) / "saved.sqlite3"
         restored = Path(folder) / "restored.sqlite3"
@@ -691,6 +825,7 @@ def verify(base, databases=None):
             != 0
         )
         with server(board, LEAVES_DATABASE=str(restored)) as port:
+            assert "Check the margins" in page(port, "/board")
             assert "Print &lt;proofs&gt;" in page(port, "/board")
             assert all(row["done"] for row in request(port, "GET", "/tasks", 200))
     print("Both example applications passed")

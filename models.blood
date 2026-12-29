@@ -116,8 +116,8 @@ pub fn search(term: str, order: str = "id", descending: bool = false, limit: i64
     let args: Vec<sql.Val> = []
     if !term.is_empty() { args.push(sql.text(term)) }
     if !owner.is_empty() {
-        check_column(owner)?
         if parent_id <= 0 { fail .Usage }
+        @owner_check
         filter = if term.is_empty() { "\"$owner\" = ?1" } else { "($filter) AND \"$owner\" = ?2" }
         args.push(sql.int(parent_id))
     }
@@ -202,20 +202,53 @@ priv struct Field {
     widget: str,
     parent: str,
     unique: bool,
+    via: str = "",
+    targets: Vec<str> = [],
 }
 
 priv fn parse_fields(specs: [str]) -> Vec<Field> fails { std.Malformed } {
     if specs.len == 0 || specs.len > 100 { fail std.Malformed { at: 0 } }
     let keys: Vec<str> = []
     let fields: Vec<Field> = []
+    let associations: Vec<str> = []
     for spec in specs {
         let parts = spec.split(":")
+        if parts.len() == 3 && parts[1] == "polymorphic" {
+            let via = parts[0]
+            let id = "${via}_id"
+            let tag = "${via}_type"
+            let names = parts[2].split(",")
+            if names.len() < 2 || !identifier(via) || !identifier(tag) || keys.contains(id) || keys.contains(tag) { fail std.Malformed { at: 0 } }
+            if associations.contains(via) { fail std.Malformed { at: 0 } }
+            associations.push(via.clone())
+            keys.push(id.clone())
+            keys.push(tag.clone())
+            let targets: Vec<str> = []
+            let tables: Vec<str> = []
+            for name in names {
+                let base = snake(name)
+                let guard = poly_key(via, base)
+                if !identifier(base) || !identifier(guard) || name.byte(0) < 65 || name.byte(0) > 90 || keys.contains(guard) || tables.contains(plural(base)) {
+                    fail std.Malformed { at: 0 }
+                }
+                tables.push(plural(base))
+                keys.push(guard)
+                targets.push(name.clone())
+            }
+            fields.push(Field { key: tag, kind: "str", storage: "TEXT", bind: "text", widget: "choice:${parts[2]}", parent: "", unique: false })
+            fields.push(Field { key: id, kind: "i64", storage: "INTEGER", bind: "int", widget: "references", parent: "", unique: false, via: via.clone(), targets })
+            continue
+        }
         let unique = parts.len() == 3 && parts[2] == "unique"
         if parts.len() != 2 && !unique { fail std.Malformed { at: 0 } }
         let widget = parts[1]
         let parent = if widget == "references" { parts[0].clone() } else { "" }
         let key = if parent.is_empty() { parts[0].clone() } else { "${parent}_id" }
         if !identifier(parts[0]) || !identifier(key) || key == "id" || keys.contains(key) { fail std.Malformed { at: 0 } }
+        if !parent.is_empty() {
+            if associations.contains(key) { fail std.Malformed { at: 0 } }
+            associations.push(key.clone())
+        }
         let (kind, storage, bind) = match widget {
             "string" | "text" | "rich_text" => ("str", "TEXT", "text"),
             "integer" | "references" => ("i64", "INTEGER", "int"),
@@ -226,6 +259,7 @@ priv fn parse_fields(specs: [str]) -> Vec<Field> fails { std.Malformed } {
         keys.push(key.clone())
         fields.push(Field { key, kind, storage, bind, widget: widget.clone(), parent, unique })
     }
+    if fields.len() > 100 { fail std.Malformed { at: 0 } }
     fields
 }
 
@@ -278,6 +312,8 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
     let parents = ""
     let owners = ""
     let lookups = ""
+    let guards: Vec<str> = []
+    let collections = ""
     let form = ""
     let controls = ""
     let widgets: Vec<str> = []
@@ -310,6 +346,43 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
         apply_patch.push("    if input.$member is .Set(value) {\n        draft.$member = value$copy\n        changed = true\n    }\n")
         let definition = "[$key] ${field.storage} NOT NULL"
         if field.unique { definition.push(" UNIQUE") }
+        if !field.targets.is_empty() {
+            let via = field.via
+            let tag = "${via}_type"
+            let names: Vec<str> = []
+            let cases = ""
+            let variants = ""
+            let labels: Vec<str> = []
+            for target in field.targets {
+                let base = snake(target)
+                let guard = poly_key(via, base)
+                let parent = plural(base)
+                let expr = "GENERATED ALWAYS AS (CASE WHEN $tag = '$target' THEN $key END) STORED"
+                names.push("'$target'")
+                labels.push(literal(target))
+                schema.push("[$guard] INTEGER $expr REFERENCES [$parent](id)")
+                pg_schema.push("\"$guard\" BIGINT $expr REFERENCES \"$parent\"(id)")
+                guards.push(literal(guard))
+                collections.push("                \"$guard\" => return for_$guard(parent_id, limit, offset)?,\n")
+                cases.push("        \"$target\" => .Row_$parent { row: app.resource_$parent.find(row.$member)? },\n")
+                variants.push("    Row_$parent { row: app.resource_$parent.Record },\n")
+                parents.push("        \"$guard\" => app.resource_$parent.exists(links.parent_id)?,\n")
+                owners.push("        \"$guard\" => owns_$guard(row, links.parent_id),\n")
+                associations.push(POLY_TARGET.replace("@guard", guard).replace("@parent", parent).replace("@tag", tag).replace("@ref", key).replace("@target", target))
+                if nested_writes {
+                    associations.push(CHILD_WRITER.replace("@policy", "allow_destroy: bool")
+                        .replace("@lookup", "").replace("@current", ", 0, \"$tag\", type_$guard()")
+                        .replace("@skip", "continue").replace("@ownership", "!owns_$guard(locked(edit.id)?, parent)")
+                        .replace("@writer", guard).replace("@ref", key))
+                }
+            }
+            definition.push(" CHECK ($key > 0 AND $tag IN (${std.text.join(names, ", ")}))")
+            associations.push(POLY_PARENT.replace("@via", via).replace("@tag", tag).replace("@variants", variants).replace("@cases", cases).replace("@labels", std.text.join(labels, ", ")))
+            validate.push("    if input.$member <= 0 || !valid_$tag(input.r#$tag) { return false }\n")
+            check_patch.push("    if input.$member is .Set(value) && value <= 0 { return false }\n")
+            check_patch.push("    if input.r#$tag is .Set(value) && !valid_$tag(value) { return false }\n")
+            check_patch.push("    if (input.$member is .Set(_)) != (input.r#$tag is .Set(_)) { return false }\n")
+        }
         if !field.parent.is_empty() {
             let parent = plural(field.parent)
             parents.push("        \"$key\" => app.resource_$parent.exists(links.parent_id)?,\n")
@@ -324,7 +397,8 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
                     .replace("@lookup", if single { SINGLE_LOOKUP } else { "" })
                     .replace("@current", if single { ", current" } else { "" })
                     .replace("@skip", if single { "fail app.reject(422)" } else { "continue" })
-                    .replace("@ref", key))
+                    .replace("@ownership", "locked(edit.id)?.r#@ref != parent")
+                    .replace("@writer", key).replace("@ref", key))
             }
             definition.push(" REFERENCES [$parent](id)")
             associations.push("pub fn preload_$key(parents: [app.resource_$parent.Record]) -> Map<i64, Vec<Record>> needs { sql.Db } fails { sql.Error } {\n    let ids: Vec<i64> = []\n    for row in parents { ids.push(row.id) }\n    sql.load_many<Record, i64>(\"$name\", \"$key\", ids.view_of(), |row: Record| -> i64 { row.$member })?\n}\n")
@@ -344,7 +418,7 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
             "bool" => "BOOLEAN",
             _ => "TEXT",
         }
-        pg_schema.push(definition.replace(field.storage, pg_type).replace("[", "\"").replace("]", "\""))
+        pg_schema.push(definition.replace("] ${field.storage} ", "] $pg_type ").replace("[", "\"").replace("]", "\""))
         schema.push(definition)
         columns.push("\\\"$key\\\"")
         terms.push("instr(lower(CAST(\\\"$key\\\" AS TEXT)), lower(?1)) > 0")
@@ -362,7 +436,11 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
         if !writes.is_empty() { writes.push("\n") }
         writes.push(write_method(callbacks, action))
     }
+    let owner_check = if guards.is_empty() { "check_column(owner)?" } else {
+        "let guards: Vec<str> = [${std.text.join(guards, ", ")}]\n        if !guards.contains(owner) { check_column(owner)? }\n        if term.is_empty() && order == \"id\" && !descending {\n            match owner {\n${collections}                _ => {},\n            }\n        }"
+    }
     let model = transaction_code(MODEL.replace("@associations", associations), callbacks)
+        .replace("@owner_check", owner_check)
         .replace("@writes", writes)
         .replace("@visibility", if callbacks { "pub" } else { "priv" })
         .replace("@outcomes", if callbacks { "\n    AfterCommit { operation: app.Operation }, AfterRollback { operation: app.Operation }," } else { "" })
@@ -390,6 +468,7 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
         model: "${model.trim()}\n",
         controller: if routing {
             transaction_code(SCOPED_CONTROLLER, callbacks)
+                .replace("@form_owner", if guards.is_empty() { FORM_OWNER } else { POLY_FORM_OWNER })
                 .replace("@single_record", if resolve { SINGLE_RECORD.replace("@lookups", lookups) } else { "" })
                 .replace("@single_form", if resolve { SINGLE_FORM } else { "" })
                 .replace("@single_id", if resolve { SINGLE_ID } else { "" })
@@ -408,6 +487,7 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
         },
         view: if routing {
             SCOPED_VIEW.replace("@name", name)
+                .replace("@not_owner", if guards.is_empty() { "field.0 != links.route.owner" } else { "!links.route.supplies(field.0)" })
                 .replace("@record_guard", if resolve { "<input type='hidden' name='_record_id' value='$${row.id}'>" } else { "" })
                 .replace("@edit_guard", if resolve { "<input type='hidden' name='_record_id' value='$$id'>" } else { "" })
                 .replace("@widgets", std.text.join(widgets, ", "))

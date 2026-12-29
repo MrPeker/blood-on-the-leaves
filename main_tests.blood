@@ -212,6 +212,48 @@ test "singular routes require enforced uniqueness and reject ambiguous declarati
     }
 }
 
+test "polymorphic fields require distinct models and both parent keys" {
+    for bad in ["Post", "Post,Post", "Post,post", "Post,", "Post,../Tag", "Post,Post!", "BlogPost,Blog_post"] {
+        assert (try parse_fields(["subject:polymorphic:$bad"])).is_err()
+    }
+    assert (try parse_fields(["post:references", "post_id:polymorphic:Post,Comment"])).is_err()
+    assert (try parse_fields(["post_id:polymorphic:Post,Comment", "post:references"])).is_err()
+    let spec = "subject:polymorphic:BlogPost,Comment"
+    for conflict in ["subject_type:string", "subject:references", "via_subject_blog_post_id:integer"] {
+        assert (try parse_fields([spec.clone(), conflict.clone()])).is_err()
+        assert (try parse_fields([conflict.clone(), spec.clone()])).is_err()
+    }
+    provide { std.sys.MemFs, std.sys.Stdio.Null } {
+        for dir in ["app/controllers", "app/models", "app/views", "app/jobs", "config", "db/migrate", "test"] {
+            std.sys.Fs.make_dir_all(dir)?
+        }
+        std.sys.write_text("app/routing.blood", ROUTING)?
+        std.sys.write_text("app/nested.blood", NESTED)?
+        std.sys.write_text("config/nested.blood", NESTED_CONFIG)?
+        std.sys.write_text("config/resources.blood", RESOURCE_ROUTES)?
+        std.sys.write_text("config/routes.blood", routes([], [], [], []))?
+        assert scaffold(["g", "scaffold", "BlogPost", "title:string"])? == 0
+        assert scaffold(["g", "scaffold", "Label", spec.clone()])? == 1
+        assert !std.sys.Fs.exists("app/models/labels.blood")?
+        assert scaffold(["g", "scaffold", "Comment", "body:text"])? == 0
+        assert scaffold(["g", "scaffold", "Post", "body:text"])? == 0
+        assert scaffold(["g", "scaffold", "Label", spec.clone(), "name:string"])? == 0
+        assert files("db/migrate", ".blood")?.len() == 6
+        assert scaffold(["g", "scaffold", "Note", "post:polymorphic:Post,Comment", "body:text"])? == 0
+        assert mount_resource(["g", "routes", "Post", "Note"])? == 1
+        for arg in ["--via=subject", "--via=subject_blog"] {
+            assert mount_resource(["g", "routes", "Post", "Label", arg.clone()])? == 1
+            assert nested(["g", "nested", "Post", "Label", arg.clone()])? == 1
+        }
+        assert std.sys.Fs.read_text("config/resources.blood")? == RESOURCE_ROUTES
+        assert std.sys.Fs.read_text("config/nested.blood")? == NESTED_CONFIG
+        assert mount_resource(["g", "routes", "BlogPost", "Label", "--via=subject"])? == 0
+        assert mount_resource(["g", "routes", "BlogPost", "Label", "--via=subject", "--as=tags"])? == 1
+        assert nested(["g", "nested", "Comment", "Label", "--via=subject", "--update-only"])? == 1
+        assert nested(["g", "nested", "Comment", "Label", "--via=subject"])? == 0
+    }
+}
+
 test "only native PostgreSQL projects link libpq and ignore local password files" {
     provide { std.sys.MemFs } {
         for adapter in ["sqlite", "postgresql", "libpq"] {

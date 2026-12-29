@@ -312,6 +312,47 @@ def verify_service(base, options):
         call("PATCH", "/api/v1" + singular, 405, editor, patch)
         assert call("PATCH", singular, 200, editor, patch) == {**brief, **patch}
         assert call("GET", "/api/v1" + singular, 200, reader) == {**brief, **patch}
+        notes = path + "/notes"
+        note = {"body": "Check binding"}
+        call("POST", notes, 403, reader, note)
+        call("POST", notes, 422, editor, {**note, "subject_type": "Task"})
+        written = call("POST", notes, 201, editor, note)
+        assert (
+            written["subject_type"] == "Project"
+            and written["subject_id"] == saved["id"]
+        )
+        assert call("GET", notes, 200, reader) == [written]
+        call("DELETE", f"{notes}/{written['id']}", 403, reader)
+        assert (
+            psql(
+                env,
+                "SELECT count(*) FROM pg_indexes WHERE tablename='notes' AND indexname LIKE 'leaves_reference_%'",
+            )
+            == "2"
+        )
+        for subject, ident, sqlstate in [
+            ("Unknown", 1, "23514"),
+            ("Task", 99999, "23503"),
+            ("Project", 99999, "23503"),
+        ]:
+            check = subprocess.run(
+                [
+                    "psql",
+                    "-XAtw",
+                    "-v",
+                    "ON_ERROR_STOP=1",
+                    "-v",
+                    "VERBOSITY=verbose",
+                    "-c",
+                    f"INSERT INTO notes (subject_type,subject_id,body) VALUES ('{subject}',{ident},'Invalid')",
+                ],
+                env=env,
+                check=False,
+                text=True,
+                capture_output=True,
+                timeout=10,
+            )
+            assert check.returncode and sqlstate in check.stderr, check.stderr
         batch = [project, {"name": "Imported"}]
         call("POST", "/imports/projects", 403, reader, batch)
         imported = call("POST", "/imports/projects", 200, editor, batch)
@@ -353,6 +394,7 @@ def verify_service(base, options):
         session = login("reader")
         assert call("GET", "/tasks", 200, session) == rows
         assert call("GET", "/briefs", 200, session) == [{**brief, **patch}]
+        assert call("GET", notes, 200, session) == [written]
         assert call("GET", singular, 200, session) == {**brief, **patch}
         assert (
             call("GET", f"/projects/{imported_id}", 200, session)["name"] == "Imported"

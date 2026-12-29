@@ -1,0 +1,23 @@
+namespace app
+
+test "a label resolves its own subject when two subjects share an ID" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
+        let _ = migrate()?
+        transaction(|mut tx: Transaction| -> () {
+            provide { sql.InTx(tx.id()) } {
+                let post = resource_posts.create_in(mut tx, resource_posts.Input { title: "May", body: "Spring" })?
+                let reply = resource_comments.create_in(mut tx, resource_comments.Input { post_id: post.id, author: "Ann", body: "Flowers" })?
+                assert post.id == reply.id
+                let label = resource_labels.create_in(mut tx, resource_labels.Input { name: "Month", subject_type: "Post", subject_id: post.id })?
+                let other = resource_labels.create_in(mut tx, resource_labels.Input { name: "Plants", subject_type: "Comment", subject_id: reply.id })?
+                let posts = resource_labels.for_via_subject_post_id(post.id)?
+                let comments = resource_labels.for_via_subject_comment_id(reply.id)?
+                assert posts.len() == 1 && posts[0].id == label.id
+                assert comments.len() == 1 && comments[0].id == other.id
+                let .Row_posts { row: entry } = resource_labels.parent_subject(label)? else { fail sql.Error.Constraint }
+                let .Row_comments { row: comment } = resource_labels.parent_subject(other)? else { fail sql.Error.Constraint }
+                assert entry.title == "May" && comment.author == "Ann"
+            }
+        })?
+    }
+}

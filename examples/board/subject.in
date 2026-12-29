@@ -1,0 +1,23 @@
+namespace app
+
+test "a note resolves its own subject when two subjects share an ID" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
+        let _ = migrate()?
+        transaction(|mut tx: Transaction| -> () {
+            provide { sql.InTx(tx.id()) } {
+                let project = resource_projects.create_in(mut tx, resource_projects.Input { name: "May" })?
+                let task = resource_tasks.create_in(mut tx, resource_tasks.Input { project_id: project.id, title: "Print", done: false })?
+                assert project.id == task.id
+                let note = resource_notes.create_in(mut tx, resource_notes.Input { body: "Month", subject_type: "Project", subject_id: project.id })?
+                let other = resource_notes.create_in(mut tx, resource_notes.Input { body: "Ink", subject_type: "Task", subject_id: task.id })?
+                let projects = resource_notes.for_via_subject_project_id(project.id)?
+                let tasks = resource_notes.for_via_subject_task_id(task.id)?
+                assert projects.len() == 1 && projects[0].id == note.id
+                assert tasks.len() == 1 && tasks[0].id == other.id
+                let .Row_projects { row: owner } = resource_notes.parent_subject(note)? else { fail sql.Error.Constraint }
+                let .Row_tasks { row: item } = resource_notes.parent_subject(other)? else { fail sql.Error.Constraint }
+                assert owner.name == "May" && item.title == "Print"
+            }
+        })?
+    }
+}

@@ -26,6 +26,24 @@ The [model callback](https://leaves.mrpeker.com/docs#callbacks) in `app/models/c
 
 Use local test data only in development. The server listens on loopback. The default configuration lets any local client change data.
 
+## Label a post or comment
+
+Select **Add label** under a post. Enter the label and save it. To label a comment, select **Labels** under the comment. Select **New record**.
+
+The URL sets `subject_type` and `subject_id`. Omit both fields from the request. Compare these lists on a new database with sample records.
+
+```sh
+curl http://127.0.0.1:3000/posts/1/labels \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"Frost"}'
+curl http://127.0.0.1:3000/posts/1/labels
+curl http://127.0.0.1:3000/comments/1/labels
+```
+
+The two parent records have the same ID. Each list contains only its own labels. Send `labels_attributes` to add labels when saving either parent. Only requests to `/posts/:id` accept `_destroy` for this association. Delete or move the labels before deleting their parent.
+
+If you upgrade from 0.13, back up the database. Run `leaves db:migrate` to add the labels table and its two indexes. Keep the existing data. Skip `db:seed`.
+
 ## Change the journal title
 
 Select the title on the journal page. Select **Edit**, change the title and save. The site stores a single masthead. Its URL stays the same when the record changes.
@@ -119,7 +137,7 @@ Run this command on a new local database. Each array item starts a [savepoint](h
 curl http://127.0.0.1:3000/imports/posts \
   -H 'Content-Type: application/json' \
   -d '[
-    {"title":"Dawn","body":"Fog","location_attributes":{"place":"Reed pond"},"comments_attributes":[{"author":"Ana","body":"Two birds"}]},
+    {"title":"Dawn","body":"Fog","location_attributes":{"place":"Reed pond"},"labels_attributes":[{"name":"Frost"}],"comments_attributes":[{"author":"Ana","body":"Two birds"}]},
     {"title":"Rain","body":"Wet","comments_attributes":[{"author":"Ana","body":""}]}
   ]'
 ```
@@ -134,7 +152,7 @@ Use a SQLite or libpq build. The Blood PostgreSQL driver supports development an
 
 Write `**bold**` text or enclose inline code in backticks. The feed loads locations and comments in separate batches for the displayed posts.
 
-The feed refreshes after committed record changes when served through the Leaves 0.13 gateway. Readers can view records. Editors can change all records. Run one gateway instance per application.
+The feed refreshes after committed record changes when served through the Leaves 0.14 gateway. Readers can view records. Editors can change all records. Run one gateway instance per application.
 
 Follow the [deployment guide](https://leaves.mrpeker.com/docs#deployment). Build the gateway from the framework repository. Build this app with `leaves build`. Use the matching `scripts/serve.py` to start the service. It waits for the app to bind its local port before starting the gateway. Use `scripts/database.py` for SQLite backups or `pg_dump` for PostgreSQL backups. Use the [recovery guide](https://leaves.mrpeker.com/docs#recovery) before upgrading.
 

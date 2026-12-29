@@ -44,6 +44,9 @@ priv const SINGLE_ID: str = r###"    if !links.route.singular.is_empty() {
     }
 "###
 
+priv const FORM_OWNER: str = r###"        if http.Form.get_cloned(pairs, links.route.owner).is_some() { fail app.reject(422) }
+        pairs.push((links.route.owner.clone(), "${links.parent_id}"))"###
+
 priv const SCOPED_CONTROLLER: str = r###"namespace app.resource_@name
 
 priv fn read_form(pairs: [(str, str)]) -> Input fails { http.Answered } {
@@ -114,8 +117,7 @@ priv fn remove(id: i64, links: app.Links) needs { sql.Db } fails { sql.Error } {
     let pairs = app.form_data(req)?
     let id = record_id
 @single_form    if links.parent_id > 0 {
-        if http.Form.get_cloned(pairs, links.route.owner).is_some() { fail app.reject(422) }
-        pairs.push((links.route.owner.clone(), "${links.parent_id}"))
+@form_owner
     }
     if id > 0 {
         match http.Form.get_cloned(pairs, "_method") ?? "" {
@@ -235,7 +237,7 @@ priv fn editor(id: i64, pairs: [(str, str)], message: str, links: app.Links) -> 
     if id > 0 { body.push("<input type='hidden' name='_method' value='patch'>@edit_guard") }
     if !message.is_empty() { body.push("<p role='alert'>${html.escape_text(message)}</p>") }
     for field in form_fields() {
-        if field.0 != links.route.owner { body.push(app.control(field.0, field.1, pairs)) }
+        if @not_owner { body.push(app.control(field.0, field.1, pairs)) }
     }
     body.push(app.nested_forms("@name", pairs))
     let back = if id > 0 && links.allows(.Show) { path.clone() } else { links.back() }

@@ -14,6 +14,7 @@ Start with an empty directory. Record the generator commands, the request and th
 | Models, HTML, HTTP, migrations and jobs | Root Blood templates | `make test` |
 | Savepoints and transaction callbacks | `transactions.blood`, `models.blood`, `tests/savepoints.in` | `make test`, `make test-postgres` and `make test-libpq` |
 | Resource routing | `routing.blood`, `scoped.blood`, `server.blood` | `make test` and `make test-examples` |
+| Polymorphic associations | `polymorphic.blood`, `scaffold.blood`, `models.blood`, `routing.blood`, `nested.blood` | `make test-examples`, `make test-postgres` and `make test-libpq` |
 | Nested writes | `nested.blood`, `models.blood`, `controllers.blood`, `views.blood`, `live.blood` | `make test-examples` |
 | PostgreSQL, including both examples | Database templates and `tests/postgres.py` | `make test-postgres` |
 | Native PostgreSQL, TLS and recovery | `libpq.blood`, `scripts/serve.py`, `tests/libpq.py` | `make test-libpq` |
