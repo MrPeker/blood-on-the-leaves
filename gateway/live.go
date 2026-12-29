@@ -208,6 +208,10 @@ func (g *gateway) subscribe(w http.ResponseWriter, r *http.Request, s *session) 
 		return
 	}
 	defer conn.CloseNow()
+	if g.metrics != nil {
+		g.metrics.sockets.Add(1)
+		defer g.metrics.sockets.Add(-1)
+	}
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	if named {
@@ -417,6 +421,9 @@ func (g *gateway) runChannels(ctx context.Context, conn *websocket.Conn, s *sess
 				var result json.RawMessage
 				if valid {
 					status, result = g.perform(ctx, s, sub.recordKey, name, args)
+				}
+				if g.metrics != nil {
+					g.metrics.action(status)
 				}
 				message := map[string]any{"action": name, "status": status}
 				if status == http.StatusOK {

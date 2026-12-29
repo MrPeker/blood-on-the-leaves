@@ -50,6 +50,7 @@ priv fn register_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } 
     add_route(mut b, .Get, "/_leaves/revision", REVISION)?
     add_route(mut b, .Get, "/_leaves/development", DEV_STATUS)?
     add_route(mut b, .Get, "/_leaves/development.js", DEV_SCRIPT)?
+    add_route(mut b, .Get, "/_leaves/metrics", QUEUE_METRICS)?
     add_route(mut b, .Get, "/_leaves/channels", CHANNEL_INDEX)?
     add_route(mut b, .Post, "/_leaves/actions", CHANNEL_ACTION)?
     add_route(mut b, .Post, "/_leaves/sessions", GATEWAY_SESSION)?
@@ -68,6 +69,10 @@ priv layer Web(auth: str, dev: str): http.App needs { sql.Db, std.sys.Random } {
     fn handle(mut req: http.Request) -> http.Response {
         let preview = !dev.is_empty() && req.method() == .Get
         let result = handle_request(mut req, auth, dev)
+        if auth.starts_with("Gateway ") && req.header("Authorization") == .Some(auth.clone())
+            && req.header("X-Leaves-Measure") == .Some("1") {
+            return result.with_header("X-Leaves-Route", measured_route(req))
+        }
         if preview { return development_page(move result, dev) }
         move result
     }
@@ -91,6 +96,10 @@ priv fn handle_request(mut req: http.Request, auth: str, dev: str) -> http.Respo
         return serve_asset(req)
     }
     try {
+        if req.route_id == QUEUE_METRICS {
+            if !auth.starts_with("Gateway ") || req.header("X-Leaves-Poll") != .Some("metrics") { return http.Response.status_json(404) }
+            return queue_metrics()?
+        }
         if req.route_id == GATEWAY_SESSION {
             if !auth.starts_with("Gateway ") || req.header("X-Leaves-Store").is_none() { return http.Response.status_json(404) }
             return gateway_session(req)?
@@ -450,7 +459,7 @@ pub fn index() -> http.Response {
 
 priv const SQLITE: str = r###"        let file = std.sys.Env.var("LEAVES_DATABASE") ?? "$env.sqlite3"
         if action == "about" {
-            std.sys.Stdio.write_out("Leaves 0.22.0\nEnvironment: $env\nDatabase: $file\n")?
+            std.sys.Stdio.write_out("Leaves 0.23.0\nEnvironment: $env\nDatabase: $file\n")?
             return
         }
         if production {
@@ -465,7 +474,7 @@ priv const SQLITE: str = r###"        let file = std.sys.Env.var("LEAVES_DATABAS
 "###
 
 priv const POSTGRES: str = r###"        if action == "about" {
-            std.sys.Stdio.write_out("Leaves 0.22.0\nEnvironment: $env\nDatabase: PostgreSQL\n")?
+            std.sys.Stdio.write_out("Leaves 0.23.0\nEnvironment: $env\nDatabase: PostgreSQL\n")?
             return
         }
         if production {

@@ -110,6 +110,12 @@ func TestBoard(t *testing.T) {
 		t.Fatal(err)
 	}
 	gate := newGateway("", key, target, auth)
+	gate.metrics = newMetrics()
+	monitor := gate.monitor(t.Context(), "127.0.0.1:9380")
+	scrape := func() string {
+		return monitorCall(t, monitor, "GET", "/metrics", "127.0.0.1:9380", 200)
+	}
+	monitorCall(t, monitor, "GET", "/ready", "127.0.0.1:9380", 200)
 	srv := httptest.NewUnstartedServer(gate)
 	gate.host = srv.Listener.Addr().String()
 	srv.StartTLS()
@@ -134,7 +140,14 @@ func TestBoard(t *testing.T) {
 		}
 		req.Header.Set("Cookie", cookie)
 		req.Header.Set("X-Leaves-Role", "editor")
-		req.Header.Set("X-Leaves-Poll", "channels")
+		req.Header.Set("X-Request-Id", "untrusted")
+		req.Header.Set("X-Leaves-Measure", "1")
+		req.Header.Set("X-Leaves-Route", "/forged")
+		if path == "/_leaves/metrics" {
+			req.Header.Set("X-Leaves-Poll", "metrics")
+		} else {
+			req.Header.Set("X-Leaves-Poll", "channels")
+		}
 		req.Header.Set("X-Leaves-Channel", "TasksChannel")
 		req.Header.Set("X-Leaves-Ids", "1")
 		req.Header.Set("X-Leaves-Record", "1")
@@ -154,6 +167,9 @@ func TestBoard(t *testing.T) {
 		if res.Header.Get("Cache-Control") != "private, no-store" {
 			t.Fatal("cache policy missing")
 		}
+		if id := res.Header.Get("X-Request-Id"); id == "" || id == "untrusted" || res.Header.Get("X-Leaves-Route") != "" {
+			t.Fatal("unexpected request ID or internal response header")
+		}
 		if path == "/session" && status == 303 {
 			c := res.Cookies()[0]
 			if !c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode {
@@ -168,6 +184,9 @@ func TestBoard(t *testing.T) {
 	request("POST", "/session", "user=reader&password=x", "https://elsewhere.invalid", "", 403)
 	_, reader := request("POST", "/session", "user=reader&password="+password, srv.URL, "", 303)
 	_, editor := request("POST", "/session", "user=editor&password="+password, srv.URL, "", 303)
+	for _, path := range []string{"/metrics", "/live", "/ready", "/_leaves/metrics"} {
+		request("GET", path, "", "", editor, 404)
+	}
 	board, _ := request("GET", "/board", "", "", reader, 200)
 	checkAssets(t, client, srv.URL, reader, board)
 	request("GET", "/assets/leaves.js", "", "", reader, 200)
@@ -231,11 +250,33 @@ func TestBoard(t *testing.T) {
 	if out, err := app("jobs:enqueue", "close_project", "1").CombinedOutput(); err != nil {
 		t.Fatalf("enqueue: %s %v", out, err)
 	}
+	report := scrape()
+	for _, field := range []string{
+		"leaves_queue_scrape_success 1\n", "leaves_jobs{state=\"ready\"} 1\n",
+		"leaves_channel_actions_total{status=\"403\"} 1\n",
+		"leaves_http_request_duration_seconds_bucket{route=\"/projects/{id}/tasks\",le=\"+Inf\"}",
+		"leaves_http_requests_total{method=\"GET\",route=\"/cable\",status=\"101\"}",
+	} {
+		if !strings.Contains(report, field) {
+			t.Errorf("missing metric %s", field)
+		}
+	}
+	if gate.metrics.sockets.Load() < 2 || gate.metrics.inFlight.Load() != 0 {
+		t.Fatal("active sockets counted as pending HTTP requests")
+	}
+	for _, private := range []string{key, password, editor, "Print", "Sketch", "/projects/1/", "/forged"} {
+		if strings.Contains(report, private) {
+			t.Fatal("sensitive data in metrics")
+		}
+	}
 	if out, err := app("jobs:work").CombinedOutput(); err != nil {
 		t.Fatalf("work: %s %v", out, err)
 	}
 	if revision() <= initial+1 {
 		t.Fatal("no job update")
+	}
+	if !strings.Contains(scrape(), "leaves_jobs{state=\"ready\"} 0\n") {
+		t.Fatal("stale queue count")
 	}
 	result, _ := request("GET", "/tasks", "", "", reader, 200)
 	if !strings.Contains(result, `"done":true`) {

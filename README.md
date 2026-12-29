@@ -2,7 +2,7 @@
 
 Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite by default. You can generate a PostgreSQL application for development and testing.
 
-[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.22.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.22.0/leaves-0.22.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
+[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.23.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.23.0/leaves-0.23.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
 
 ## Run a blog
 
@@ -227,6 +227,27 @@ Read the [deployment instructions](https://leaves.mrpeker.com/docs#deployment) a
 
 Run `make test-production` to build the examples, run the database checks, and test the gateway with a real Blood process over HTTPS. This requires Go with the race detector and a native compiler.
 
+## Monitor the gateway
+
+Both options are off by default. Set either variable before starting the HTTPS service.
+
+```sh
+export LEAVES_ACCESS_LOG=json
+export LEAVES_MONITOR_PORT=9394
+```
+
+Match the response header `X-Request-Id` to `request_id` in the JSON log on standard error. The log records the route pattern, status, duration and response size. It omits query strings, cookies and bodies.
+
+Choose a free port on a trusted host. Any local process can read the monitoring data. Keep this port off the public network.
+
+```sh
+curl -fsS http://127.0.0.1:9394/live
+curl -fsS http://127.0.0.1:9394/ready
+curl -fsS http://127.0.0.1:9394/metrics
+```
+
+Use `/live` to check the gateway. Use `/ready` to check the app and database. If `leaves_queue_scrape_success` is zero, the job and mail counts are unavailable. See [Monitoring](https://leaves.mrpeker.com/docs#monitoring) for the Prometheus configuration and WebSocket metrics.
+
 ## Subscribe to changes
 
 Register a channel after generating the scaffolds it tracks. This example uses the blog from the first section.
@@ -292,9 +313,9 @@ Leaves and the two examples use the [MIT + No Capture License, version 1.1](LICE
 
 ## Upgrading
 
-Install 0.22 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update models, controllers and `app/route_helpers.blood` together to enable record links.
+Install 0.23 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. For monitoring, include the new `app/monitoring.blood` file and update `main.blood`. Rebuild both the application and the gateway.
 
-Back up the database. Rehearse the upgrade on a copy. Move custom scripts to `app/assets/javascripts`. Run `leaves assets:precompile` and rebuild. This release adds no database tables to 0.21. Apply any pending migrations. Run `leaves db:verify` before starting the new server. Skip the seed script. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for earlier releases.
+Back up the database. Rehearse the upgrade on a copy. Move custom scripts to `app/assets/javascripts`. Run `leaves assets:precompile` and rebuild. This release adds no database tables to 0.22. Apply any pending migrations. Run `leaves db:verify` before starting the new server. Skip the seed script. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for earlier releases.
 
 ## Scope and limits
 
@@ -306,7 +327,7 @@ The design draws on the [Rails guides](https://guides.rubyonrails.org/). Leaves 
 | --- | --- | --- |
 | Models | Typed CRUD, filters, association preloading, polymorphic references with explicit parent types, one-to-one and collection writes, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination and constraints | Adding parent types without a schema change, automatic replacement of a single child, routing across databases and replicas |
 | Controllers and views | Singular, nested and shallow resource routes, prefixes, action filters, named paths, polymorphic paths and URLs, standalone pages, HTML forms, JSON, PATCH, custom routes, local and shared HTTPS sessions, origin checks, one-time notices and development page refresh | Deeper nesting, mounted engines, host constraints, full localization and code reload within a running process |
-| Operations | SQLite and PostgreSQL migrations, pooled PostgreSQL connections with verified TLS, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery and a service launcher | Multi-node orchestration, monitoring, disaster recovery drills at scale |
+| Operations | SQLite and PostgreSQL migrations, pooled PostgreSQL connections with verified TLS, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery, a service launcher, JSON access logs, health checks and local Prometheus metrics | Multi-node orchestration, distributed tracing, alerts and disaster recovery drills at scale |
 | Other Rails components | Shared layout, fingerprinted assets, automatic stylesheet updates, CSS and script references, binary attachments, outgoing mail queue, sendmail adapter, cache, inline formatting, named and per-record WebSocket subscriptions, ordered JSON broadcasts, transactional channel actions and reader/editor roles | Inbound mail, visual editor, durable event delivery and replay, account recovery, per-record permissions |
 
 This release is experimental. It has no independent security audit, load certification or high-availability guarantee. Only the tested compiler version is supported. The Blood project describes its runtime as pre-alpha. See the [upstream notes](https://github.com/anomalyco/blood/tree/v0.0.26) before using it.

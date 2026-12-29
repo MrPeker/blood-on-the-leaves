@@ -210,6 +210,7 @@ def exercise(directory, **options):
         check_assets(directory, port)
         request(port, "GET", "/_leaves/development", 404)
         request(port, "GET", "/_leaves/development.js", 404)
+        request(port, "GET", "/_leaves/metrics", 404, **{"X-Leaves-Poll": "metrics"})
         request(
             port,
             "POST",

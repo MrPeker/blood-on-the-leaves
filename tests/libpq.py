@@ -10,7 +10,7 @@ import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from http.client import HTTPSConnection
+from http.client import HTTPConnection, HTTPSConnection
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -28,8 +28,20 @@ def local_port():
         return sock.getsockname()[1]
 
 
+def monitor(port, path, status=200):
+    client = HTTPConnection("127.0.0.1", port, timeout=4)
+    try:
+        client.request("GET", path)
+        reply = client.getresponse()
+        assert reply.status == status, (path, reply.status)
+        assert reply.getheader("Cache-Control") == "no-store"
+        return reply.read().decode()
+    finally:
+        client.close()
+
+
 @contextmanager
-def service(app, env, call):
+def service(app, env, call, *, stderr=None):
     cmd = [
         sys.executable,
         "scripts/serve.py",
@@ -38,7 +50,7 @@ def service(app, env, call):
         "--worker-seconds",
         "1",
     ]
-    proc = subprocess.Popen(cmd, cwd=app, env=env)
+    proc = subprocess.Popen(cmd, cwd=app, env=env, stderr=stderr)
     try:
         for _ in range(150):
             if proc.poll() is not None:
@@ -107,6 +119,13 @@ def verify_concurrency(env, call, reader, editor, project):
             listing = clients.submit(call, "GET", "/tasks", 200, reader)
             wait_blocked(2)
             call("GET", "/projects", 503, reader)
+            port = int(env["LEAVES_MONITOR_PORT"])
+            monitor(port, "/live")
+            monitor(port, "/ready", 503)
+            report = monitor(port, "/metrics")
+            assert "leaves_http_in_flight 2\n" in report
+            assert "leaves_queue_scrape_success 0\n" in report
+            assert "leaves_jobs{" not in report
             assert not saving.done() and not listing.done()
         saved = saving.result()
         listing.result()
@@ -232,6 +251,9 @@ def verify_service(base, options):
     backend = local_port()
     while port == backend:
         backend = local_port()
+    monitor_port = local_port()
+    while monitor_port in (port, backend):
+        monitor_port = local_port()
     origin = f"https://localhost:{port}"
     env = {
         **ENV,
@@ -274,11 +296,15 @@ def verify_service(base, options):
                     "Cookie": cookie,
                     "Origin": origin,
                     "Host": f"localhost:{port}",
+                    "X-Request-Id": "forged",
+                    "X-Leaves-Poll": "metrics",
                 },
             )
             reply = client.getresponse()
             raw = reply.read()
             assert reply.status == status, (method, path, reply.status)
+            assert reply.getheader("X-Request-Id") not in (None, "", "forged")
+            assert reply.getheader("X-Leaves-Route") is None
             if login and status == 303:
                 return reply.getheader("Set-Cookie").split(";")[0]
             return json.loads(raw) if raw and status in (200, 201) else None
@@ -315,8 +341,18 @@ def verify_service(base, options):
         else:
             sock.close()
             raise AssertionError("Unexpected gateway traffic on the occupied port")
-    with service(app, env, call):
+    monitored = {
+        **env,
+        "LEAVES_MONITOR_PORT": str(monitor_port),
+        "LEAVES_ACCESS_LOG": "json",
+    }
+    log_path = base / "gateway.log"
+    with log_path.open("w") as output, service(app, monitored, call, stderr=output):
         reader, editor = login("reader"), login("editor")
+        call("GET", "/_leaves/metrics", 404, editor)
+        call("GET", "/metrics", 404, editor)
+        monitor(monitor_port, "/live")
+        monitor(monitor_port, "/ready")
         call("GET", "/_leaves/development", 404, editor)
         call("GET", "/_leaves/development.js", 404, editor)
         channels = "/_leaves/channels"
@@ -350,7 +386,7 @@ def verify_service(base, options):
         assert call("GET", "/projects", 200, reader) == []
         assert call("GET", "/tasks", 200, reader) == []
         assert call("GET", "/briefs", 200, reader) == []
-        saved = verify_concurrency(env, call, reader, editor, project)
+        saved = verify_concurrency(monitored, call, reader, editor, project)
         (brief,) = call("GET", "/briefs", 200, reader)
         assert brief["project_id"] == saved["id"]
         change = {
@@ -422,6 +458,33 @@ def verify_service(base, options):
             time.sleep(0.1)
         else:
             raise AssertionError("Worker did not persist the update")
+        monitor(monitor_port, "/ready")
+        task("jobs:schedule", "close_project", str(saved["id"]), "3600")
+        task("mail:queue", "operator@example.invalid", "Test", "monitor-private-token")
+        report = monitor(monitor_port, "/metrics")
+        assert "leaves_queue_scrape_success 1\n" in report
+        assert 'leaves_jobs{state="delayed"} 1\n' in report
+        assert 'leaves_mail{state="pending"} 1\n' in report
+        assert 'route="/projects/{id}/notes"' in report
+    logs = log_path.read_text()
+    events = [json.loads(line) for line in logs.splitlines() if line.startswith("{")]
+    assert any(
+        e["route"] == "/projects/{id}/notes" and e["status"] == 201 for e in events
+    )
+    for secret in (
+        password,
+        reader,
+        editor,
+        gate.read_text().strip(),
+        "monitor-private-token",
+        "Check binding",
+        "operator@example.invalid",
+        notes,
+    ):
+        assert secret not in logs and secret not in report
+    with socket.socket() as closed:
+        assert closed.connect_ex(("127.0.0.1", monitor_port)) != 0
+    print("Gateway monitoring, pool saturation, recovery and log privacy passed")
     # Two independent gateway/app pairs serve the same public origin.
     env["LEAVES_SESSION_STORE"] = "database"
     peer_port, peer_app = local_port(), local_port()

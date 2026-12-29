@@ -1,6 +1,7 @@
 """Exercise both example projects in clean directories."""
 
 import json
+import secrets
 import sqlite3
 import subprocess
 import sys
@@ -728,11 +729,39 @@ def verify_assets(port, app, route):
             assert data.index(imports[0]) < data.index(imports[1])
 
 
+def check_journal_metrics(app, options):
+    """The journal has a mail queue but does not register jobs."""
+    with tempfile.TemporaryDirectory() as tmp:
+        gate = Path(tmp) / "gateway.key"
+        key = secrets.token_hex(32)
+        gate.write_text(key)
+        gate.chmod(0o600)
+        env = {**options, "LEAVES_ENV": "production", "LEAVES_GATE_FILE": str(gate)}
+        if "PGDATABASE" not in options:
+            env["LEAVES_DATABASE"] = str(app / "development.sqlite3")
+        headers = {"Authorization": f"Gateway {key}", "X-Leaves-Role": "reader"}
+        with server(app, **env) as port:
+            path = "/_leaves/metrics"
+            request(port, "GET", path, 401)
+            request(port, "GET", path, 404, **headers)
+            headers["X-Leaves-Poll"] = "metrics"
+            assert request(port, "GET", path, 200, **headers) == {
+                "ready": 0,
+                "delayed": 0,
+                "failed": 0,
+                "schedules": 0,
+                "mail_pending": 0,
+                "mail_claimed": 0,
+            }
+
+
 def verify(base, databases=None):
     journal_options = databases["journal"] if databases else {}
     options = databases["board"] if databases else {}
     singular_paths(base / "journal", journal_options, "/masthead")
     singular_paths(base / "journal", journal_options, "/posts/:post_id/location")
+    if "LEAVES_DATABASE_URL" not in journal_options:
+        check_journal_metrics(base / "journal", journal_options)
     with server(base / "journal", **journal_options) as port:
         verify_assets(port, base / "journal", "/read")
         polymorphic(port, "Post", "Comment", "labels", "name", "/read")

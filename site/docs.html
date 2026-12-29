@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.22.0/leaves-0.22.0.zip">Leaves 0.22.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.22.0.zip
-cd leaves-0.22.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.23.0/leaves-0.23.0.zip">Leaves 0.23.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.23.0.zip
+cd leaves-0.23.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -134,7 +134,7 @@ for post in posts {
       <h1>Nested writes</h1>
       <p>Save a post and its comments in one transaction. If any change fails, the database rolls back the entire request.</p>
       <h2>Enable a collection</h2>
-      <p>Start in a new directory with Leaves 0.22. Generate the parent first. The child needs a reference to the parent.</p>
+      <p>Start in a new directory with Leaves 0.23. Generate the parent first. The child needs a reference to the parent.</p>
       <pre>leaves new notebook
 cd notebook
 leaves g scaffold Post title:string body:text
@@ -675,6 +675,50 @@ export PORT=3000
 python3 scripts/serve.py</pre>
       <p>Use the exact browser origin without a trailing slash. Expose only the HTTPS port. The launcher waits up to 30 seconds for the app to bind the configured local port. If the port is in use, the gateway stays off. Keep the Blood listener on loopback. A supervisor should restart the launcher after failure. It stops the other server if either process exits. For apps with jobs, add <code>--worker-seconds 30</code> to the launcher. It runs one worker at a time. Mail delivery needs a separate invocation.</p>
       <p>Production rejects local Basic authentication, automatic migrations, seeding and rollback. An existing database needs a <a href="#recovery">tested backup</a> before migration. A production collection returns at most 100 rows by default. Pass a limit up to 1000 to override it.</p>
+      <p>Set up <a href="#monitoring">monitoring</a> before starting the launcher to check readiness, response times and queues.</p>
+    </article>
+    <article id="monitoring">
+      <h1>Monitoring</h1>
+      <p>Use the <a href="#deployment">HTTPS gateway</a> to record requests and check service health. Both options are off by default. Enable either option before you start the launcher.</p>
+      <pre>export LEAVES_ACCESS_LOG=json
+export LEAVES_MONITOR_PORT=9394
+python3 scripts/serve.py</pre>
+      <p>Choose a free port from 1 to 65535. The gateway stops at startup if the port is invalid or busy. It also rejects access log settings other than <code>json</code> or an empty value.</p>
+      <h2>Check the service</h2>
+      <p>The monitoring port accepts plain HTTP on <code>127.0.0.1</code>. Any process on the same host can read this data without a password. Use a trusted host. Keep this port out of public proxy rules. Use the exact address and port below if you select port 9394.</p>
+      <pre>curl -fsS http://127.0.0.1:9394/live
+curl -fsS http://127.0.0.1:9394/ready
+curl -fsS http://127.0.0.1:9394/metrics</pre>
+      <table><tr><th>Request</th><th>Result</th></tr>
+      <tr><td>GET /live</td><td>200 while the gateway runs. This check does not contact the application.</td></tr>
+      <tr><td>GET /ready</td><td>200 if the app responds to the protected <code>/up</code> check. The app runs <code>SELECT 1</code>. A failure or a two-second timeout returns 503.</td></tr>
+      <tr><td>GET /metrics</td><td>Prometheus text with gateway statistics and available queue counts. Each request reads the queues from the application.</td></tr></table>
+      <p>If only the first check succeeds, inspect the application process and database connections. A busy PostgreSQL worker pool can return 503. Check readiness again after the requests finish.</p>
+      <h2>Find a request</h2>
+      <p>Open the network panel in your browser and follow a record link. Match the response header <code>X-Request-Id</code> to <code>request_id</code> in the JSON log on standard error. The gateway generates this ID.</p>
+      <p>Each event includes the start time, method, route, status, duration in seconds, response body bytes and an <code>aborted</code> flag. A request for <code>/posts/42</code> records <code>/posts/{id}</code>. Unmatched paths use <code>unmatched</code>. The event excludes query strings, cookies, request bodies and response content.</p>
+      <h2>Collect metrics</h2>
+      <p>Run <a href="https://prometheus.io/docs/prometheus/latest/getting_started/">Prometheus</a> on the same host. Add the following job to the <code>scrape_configs</code> list in <code>prometheus.yml</code>. Use one target per gateway.</p>
+      <pre>scrape_configs:
+  - job_name: leaves
+    scrape_interval: 30s
+    static_configs:
+      - targets: ['127.0.0.1:9394']</pre>
+      <p>Open a page, then read <code>/metrics</code> again. Gateway counters and histograms start again at zero after a restart. The monitoring requests do not increase the application request count.</p>
+      <table><tr><th>Metric</th><th>Interpretation</th></tr>
+      <tr><td>leaves_http_requests_total</td><td>Completed requests by method, route and status. The gateway groups additional routes under <code>other</code> after 512 distinct routes.</td></tr>
+      <tr><td>leaves_http_request_duration_seconds</td><td>Response time histogram per route. WebSocket requests measure the handshake. A successful upgrade has status 101.</td></tr>
+      <tr><td>leaves_http_in_flight</td><td>Current requests. Upgraded sockets have a separate count.</td></tr>
+      <tr><td>leaves_http_response_bytes_total</td><td>Response body bytes written through the HTTP handler.</td></tr>
+      <tr><td>leaves_http_aborted_total</td><td>Requests that ended with a write error or an interrupted handler.</td></tr>
+      <tr><td>leaves_proxy_errors_total</td><td>Failures in the gateway proxy.</td></tr>
+      <tr><td>leaves_websocket_connections</td><td>Open WebSocket connections.</td></tr>
+      <tr><td>leaves_channel_actions_total</td><td>Channel action results by status.</td></tr>
+      </table>
+      <h2>Check the queues</h2>
+      <p>Check <code>leaves_queue_scrape_success</code> first. A value of 1 means the gateway received all counts. A value of 0 means the counts are unavailable. In that case the gateway omits the queue metrics. It keeps the HTTP and WebSocket metrics.</p>
+      <p>Read <code>leaves_jobs</code> by state. A <code>ready</code> job can run now. A <code>delayed</code> job waits for its start time or retry. A <code>failed</code> job has exhausted its retries. Check <code>leaves_job_schedules</code> for recurring schedules and <code>leaves_mail</code> for pending and claimed messages.</p>
+      <p>Gateways that share one database report the same queues. Use a single copy of those counts. If ready jobs accumulate, check the <a href="#jobs">worker</a>. If mail accumulates, check <a href="#services">mail delivery</a>.</p>
     </article>
     <article id="shared-sessions">
       <h1>Shared sessions</h1>
@@ -847,6 +891,8 @@ leaves build</pre>
       <tr><td>LEAVES_DATABASE_URL</td><td>Connection URL for the <a href="#postgresql">Blood PostgreSQL driver</a>. Change it when switching between development and test databases.</td></tr>
       <tr><td>LEAVES_DB_POOL</td><td>Maximum simultaneous requests per native PostgreSQL web server. The default is 4 or the Blood worker limit, whichever is lower. See <a href="#postgresql">PostgreSQL</a>.</td></tr>
       <tr><td>PGHOST, PGUSER, PGDATABASE, PGSSLMODE</td><td>Use the <a href="#postgresql">native client settings</a> for libpq apps. Production also requires PGSSLROOTCERT and PGPASSFILE.</td></tr>
+      <tr><td>LEAVES_ACCESS_LOG</td><td>Set to <code>json</code> for gateway request logs. Off by default.</td></tr>
+      <tr><td>LEAVES_MONITOR_PORT</td><td>Port for local <a href="#monitoring">health checks and metrics</a>. Off by default.</td></tr>
       <tr><td>LEAVES_BASIC_AUTH</td><td>Optional user and password separated by a colon. Set through the environment. The default is open access on loopback.</td></tr></table>
       <p>Use <code>leaves about</code> to verify the environment. The local HTTP server has no TLS. Use disposable credentials only.</p>
       <h2>Test the framework</h2>
@@ -905,6 +951,9 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.23.0</h2>
+      <p>Use <a href="#monitoring">monitoring</a> for JSON access logs, local health checks and Prometheus metrics. The journal and board include the new queue queries.</p>
+      <p>Back up the database. Generate a fresh app and port your changes. Include <code>app/monitoring.blood</code> and update <code>main.blood</code>. Rebuild the application and gateway together. The upgrade from 0.22 requires no schema changes.</p>
       <h2>0.22.0</h2>
       <p>Use <a href="#route-helpers">polymorphic routes</a> for record links, collections, forms and full URLs. Generated redirects and JSON creation responses keep the selected route group. The journal and board use the same helpers for different parent types.</p>
       <p>Back up the database. Generate a fresh project and port your changes. Update <code>app/route_helpers.blood</code>, models, controllers and tests together. Preserve your migrations. The upgrade from 0.21 requires no schema changes.</p>

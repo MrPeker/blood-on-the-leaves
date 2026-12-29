@@ -1,6 +1,6 @@
 namespace leaves
 
-priv const USAGE: str = r#"Blood on the Leaves 0.22.0
+priv const USAGE: str = r#"Blood on the Leaves 0.23.0
   leaves new DIRECTORY [--database=postgresql|libpq]
   leaves generate scaffold Post title:string body:text published:boolean
   leaves generate model Comment post:references body:text
@@ -68,6 +68,7 @@ priv fn create(dir: str, adapter: str) needs { std.sys.Fs, std.sys.Stdio } fails
     std.sys.write_text("$dir/app/gateway_sessions.blood", GATEWAY_SESSIONS)?
     std.sys.write_text("$dir/app/live.blood", LIVE)?
     std.sys.write_text("$dir/app/development.blood", DEVELOPMENT)?
+    std.sys.write_text("$dir/app/monitoring.blood", MONITORING)?
     std.sys.write_text("$dir/app/channels.blood", "$STREAMS$RECORD_STREAMS")?
     std.sys.write_text("$dir/config/channels.blood", CHANNELS)?
     std.sys.write_text("$dir/app/channel_actions.blood", CHANNEL_ACTIONS)?
@@ -133,7 +134,7 @@ priv fn execute(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
     }
     let action = args[0]
     if action == "--version" || action == "-v" {
-        std.sys.Stdio.write_out("Leaves 0.22.0\n")?
+        std.sys.Stdio.write_out("Leaves 0.23.0\n")?
         return 0
     }
     if action == "new" && (args.len() == 2 || args.len() == 3) {

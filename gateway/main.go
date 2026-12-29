@@ -82,6 +82,20 @@ func main() {
 	if err := gate.configureSessions(os.Getenv("LEAVES_SESSION_STORE")); err != nil {
 		log.Fatal(err)
 	}
+	switch os.Getenv("LEAVES_ACCESS_LOG") {
+	case "":
+	case "json":
+		gate.access = log.New(os.Stderr, "", 0)
+	default:
+		log.Fatal("LEAVES_ACCESS_LOG must be json or empty")
+	}
+	if port := os.Getenv("LEAVES_MONITOR_PORT"); port != "" {
+		monitor, err := gate.startMonitor(ctx, port)
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer monitor.Close()
+	}
 	go gate.watch(ctx)
 	server := &http.Server{Addr: required("LEAVES_LISTEN"), Handler: gate, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
 	done := make(chan struct{})
@@ -106,6 +120,8 @@ type gateway struct {
 	auth      *accounts
 	proxy     *httputil.ReverseProxy
 	updates   hub
+	access    *log.Logger
+	metrics   *gatewayMetrics
 }
 
 func gatewayTransport() *http.Transport {
@@ -148,6 +164,10 @@ func newGateway(host, key string, target *url.URL, auth *accounts) *gateway {
 				}
 			}
 			p.Out.Header.Set("Authorization", "Gateway "+key)
+			if event, ok := p.In.Context().Value(traceKey{}).(*requestEvent); ok {
+				p.Out.Header.Set("X-Leaves-Measure", "1")
+				p.Out.Header.Set("X-Request-Id", event.ID)
+			}
 			p.Out.Header.Set("Origin", "http://"+target.Host)
 			s := p.In.Context().Value(identity{}).(*session)
 			p.Out.Header.Set("X-Leaves-Role", s.role)
@@ -155,6 +175,7 @@ func newGateway(host, key string, target *url.URL, auth *accounts) *gateway {
 			p.Out.Trailer = nil
 		},
 		ModifyResponse: func(res *http.Response) error {
+			captureRoute(res)
 			res.Header.Del("Set-Cookie")
 			res.Header.Set("Cache-Control", proxyCache(res))
 			if res.StatusCode == 303 && res.Request.Method == "POST" {
@@ -169,6 +190,12 @@ func newGateway(host, key string, target *url.URL, auth *accounts) *gateway {
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			if g.metrics != nil {
+				g.metrics.failures.Add(1)
+			}
+			if event, ok := r.Context().Value(traceKey{}).(*requestEvent); ok {
+				event.Route = "proxy"
+			}
 			w.Header().Set("Cache-Control", "private, no-store")
 			http.Error(w, "Service unavailable", 503)
 		},
@@ -185,6 +212,14 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Referrer-Policy", "same-origin")
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("X-Request-Id", rand.Text())
+	if g.metrics != nil || g.access != nil {
+		g.observe(w, r)
+		return
+	}
+	g.serve(w, r)
+}
+
+func (g *gateway) serve(w http.ResponseWriter, r *http.Request) {
 	if r.Host != g.host || r.URL.IsAbs() {
 		http.Error(w, "Invalid host", 421)
 		return

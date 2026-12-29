@@ -1,6 +1,6 @@
 # Field journal
 
-An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.22 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
+An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.23 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
 Run these commands from this directory. Seed a new database once.
 
@@ -192,7 +192,7 @@ To send a notice to everyone on the feed, run this command with the same databas
 
 A notice appears as plain text. It does not reload the page. New subscribers receive future messages only. The database retains up to 256 messages across all channels. Keep sensitive data out of messages and shell arguments. See [live updates](https://leaves.mrpeker.com/docs#access).
 
-Back up the database. Update the application and gateway together to 0.22. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
+Back up the database. Update the application and gateway together to 0.23. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
 
 Open `/read` over HTTPS. Run `./app-server broadcast JournalChannel` in the same database environment to refresh connected pages. Run `./app-server broadcast ReviewChannel` to notify subscribers to the editor-only channel. The feed does not subscribe to that channel.
 
@@ -211,3 +211,21 @@ See the [contribution guide](https://github.com/MrPeker/leaves-journal/blob/main
 ## License
 
 The example uses the [MIT + No Capture License, version 1.1](https://leaves.mrpeker.com/license.txt). See Section 2 for exclusions.
+
+## Check a running service
+
+Set these variables before you start the HTTPS gateway. Choose a free local port.
+
+```sh
+export LEAVES_MONITOR_PORT=9394
+export LEAVES_ACCESS_LOG=json
+```
+
+Open the feed. Follow a post link, then add a comment. Check the service from the same host.
+
+```sh
+curl -fsS http://127.0.0.1:9394/ready
+curl -fsS http://127.0.0.1:9394/metrics
+```
+
+Match the browser’s `X-Request-Id` header to the `request_id` in the gateway log. Check the request count and response time for each route. Keep the monitoring port private. See [Monitoring](https://leaves.mrpeker.com/docs#monitoring) for queue counts and failure checks.
