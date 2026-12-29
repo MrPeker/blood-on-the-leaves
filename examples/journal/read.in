@@ -11,14 +11,22 @@ priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
     let locations = app.resource_locations.preload_one_post_id(posts.view_of())?
     let replies = app.resource_comments.preload_post_id(posts.view_of())?
     let recent = app.cache_read("recent-comments")? ?? ""
-    let header = "<header data-live><h1>Field journal</h1><a class='button' href='/posts/new'>Write an entry</a></header>"
+    let masthead = app.route_masthead()
+    let heading = match app.resource_mastheads.singleton()? {
+        .Some(row) => "<a href='${masthead.base}'>${html.escape_text(row.title)}</a>",
+        .None => "<a href='${masthead.new_path()}'>Field journal</a>",
+    }
+    let header = "<header data-live><h1>$heading</h1><a class='button' href='/posts/new'>Write an entry</a></header>"
     let shortcut = ""
     let body = ""
     if posts.is_empty() { body.push("<p>No entries yet.</p>") }
     for post in posts {
         body.push("<section><h2><a href='/posts/${post.id}'>${html.escape_text(post.title)}</a></h2>")
+        let link = app.route_post_location(post.id)
         if locations.remove(post.id) is .Some(location) {
-            body.push("<small>${html.escape_text(location.place)}</small>")
+            body.push("<small><a href='${link.base}'>${html.escape_text(location.place)}</a></small>")
+        } else {
+            body.push("<small><a href='${link.new_path()}'>Add location</a></small>")
         }
         body.push("<p>${app.rich_text(post.body)}</p>")
         let comments = replies.remove(post.id) ?? []

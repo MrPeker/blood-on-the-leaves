@@ -103,6 +103,13 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
         std.sys.Stdio.eprintln("Name already in use. No files written.")
         return 1
     }
+    if (mode == "controller" || mode == "scaffold" || mode == "resource") && std.sys.Fs.exists("config/resources.blood")? {
+        let config = std.sys.Fs.read_text("config/resources.blood")?
+        if config.contains("parent: \"\", prefix: \"\", singular: \"$name\"") {
+            std.sys.Stdio.eprintln("A singular route already uses this path.")
+            return 1
+        }
+    }
     let pending: Vec<(str, str)> = []
     let up = ""
     let extra = ""
@@ -124,8 +131,11 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
         down = args[4].clone()
         label = name.clone()
     } else {
-        let fields = parse_fields(args[pos + 1..args.len()])?
+        let singleton = mode == "scaffold" && args[args.len()-1] == "--singleton"
+        let end = if singleton { args.len()-1 } else { args.len() }
+        let fields = parse_fields(args[pos + 1..end])?
         for field in fields {
+            if singleton && field.key == "leaves_singleton" { fail std.Malformed { at: 0 } }
             if !field.parent.is_empty() && !std.sys.Fs.exists("app/models/${plural(field.parent)}.blood")? {
                 std.sys.Stdio.eprintln("Generate the referenced model first.")
                 return 1
@@ -134,7 +144,14 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
         let routing = mode != "model" && std.sys.Fs.exists("app/routing.blood")?
         let nested_writes = mode != "model" && std.sys.Fs.exists("app/nested.blood")?
         let singles = routing && nested_writes && std.sys.Fs.exists("config/nested.blood")? && std.sys.Fs.read_text("config/nested.blood")?.contains("pub fn edit_pairs(")
-        let code = render(name, fields, nested_writes, routing, callbacks, singles)
+        let singular_routes = routing && std.sys.Fs.read_text("app/routing.blood")?.contains("pub singular: str")
+        if singleton && !singular_routes {
+            std.sys.Stdio.eprintln("Generate a new application to use --singleton.")
+            return 1
+        }
+        let code = render(name, fields, Features {
+            nested: nested_writes, routing, callbacks, singles, singular_routes, singleton,
+        })
         models.push(name.clone())
         models.sort()
         let modern = std.sys.Fs.exists("app/live.blood")?

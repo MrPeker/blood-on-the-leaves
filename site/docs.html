@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.12.0/leaves-0.12.0.zip">Leaves 0.12.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.12.0.zip
-cd leaves-0.12.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.13.0/leaves-0.13.0.zip">Leaves 0.13.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.13.0.zip
+cd leaves-0.13.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -119,7 +119,7 @@ for post in posts {
       <h1>Nested writes</h1>
       <p>Save a post and its comments in one transaction. If any change fails, the database rolls back the entire request.</p>
       <h2>Enable a collection</h2>
-      <p>Start in a new directory with Leaves 0.12. Generate the parent first. The child needs a reference to the parent.</p>
+      <p>Start in a new directory with Leaves 0.13. Generate the parent first. The child needs a reference to the parent.</p>
       <pre>leaves new notebook
 cd notebook
 leaves g scaffold Post title:string body:text
@@ -337,6 +337,36 @@ curl 'http://127.0.0.1:3000/posts/1/comments?q=shore&amp;limit=10'</pre>
       <tr><td>/posts/:post_id/comments/:id/edit</td><td>GET opens the edit form.</td></tr></table>
       <p>A missing post or a comment that belongs to a different post returns 404. Search, sort and pagination apply to the selected post. The original comment routes remain available.</p>
       <p>Use <a href="#nested">nested writes</a> when one request must save the parent and several children. The two generators work independently.</p>
+      <h2>Singular resources</h2>
+      <p>A singular URL identifies one record without a record ID. For example, a post can have one location. Stop the server. Run these commands in the journal from the first example.</p>
+      <pre>leaves g scaffold Location post:references:unique place:string
+leaves g routes Post Location --singular
+leaves routes
+leaves server</pre>
+      <p>Replace 1 with an existing post ID. Supply only the location fields. Use the same URL to create, read and edit the record.</p>
+      <pre>curl -i http://127.0.0.1:3000/posts/1/location \
+  -H 'Content-Type: application/json' \
+  -d '{"place":"North shore"}'
+curl http://127.0.0.1:3000/posts/1/location
+curl -X PATCH http://127.0.0.1:3000/posts/1/location \
+  -H 'Content-Type: application/json' \
+  -d '{"place":"East shore"}'</pre>
+      <table><tr><th>Path</th><th>Methods</th></tr>
+      <tr><td>/posts/:post_id/location</td><td>GET shows one record. POST creates it. PATCH or PUT updates it. DELETE removes it.</td></tr>
+      <tr><td>/posts/:post_id/location/new</td><td>GET opens the creation form.</td></tr>
+      <tr><td>/posts/:post_id/location/edit</td><td>GET opens the edit form.</td></tr></table>
+      <p>The generator requires a unique reference. The original <code>/locations</code> routes remain available. Use <code>app.route_post_location(post.id).base</code> to build the singular path. Use <code>.new_path()</code> for the creation form.</p>
+      <p>A successful JSON creation returns 201. If the route permits show, the Location header contains the singular path. A missing parent or requested record returns 404. A second insert returns 409. The server rejects an explicit ID or parent field with 422.</p>
+      <p>Use action filters and prefixes to limit a path. For example, the board exposes a read-only brief. This restriction applies only to the prefixed route.</p>
+      <pre>leaves g routes Project Brief --singular --prefix=/api/v1 --only=show</pre>
+      <p>Singular routes have no index or attachment endpoints. The generator rejects <code>--shallow</code> and index filters on these routes. Browser forms submit a method override to the same URL. The server checks the selected action and rejects a form for a replaced record with 409.</p>
+      <h2>One record for the application</h2>
+      <p>Use a singleton table for a value shared by the whole application. Stop the server. Add a masthead to the journal.</p>
+      <pre>leaves g scaffold Masthead title:string --singleton
+leaves g routes Masthead --singular
+leaves server</pre>
+      <p>Open <a href="http://127.0.0.1:3000/masthead/new">the masthead form</a> and save a title. Read it at <code>/masthead</code>. Use <code>/masthead/edit</code> to change it. Call <code>app.route_masthead().base</code> for the path and <code>app.resource_mastheads.singleton()?</code> for the optional record.</p>
+      <p>The scaffold adds a database constraint that permits at most one row. The unprefixed singular declaration replaces the default plural routes. A prefixed declaration adds an independent path. All users share the record. Use a parent reference for a separate value per parent.</p>
       <h2>Build paths in Blood</h2>
       <p>The generator adds a named helper to <code>config/resources.blood</code>. Use it in a controller or view. The journal and board use these helpers.</p>
       <pre>let links = app.route_post_comments(post.id)
@@ -453,7 +483,7 @@ app.cache_delete("intro")?</pre>
 cd leaves-journal
 leaves db:seed
 leaves server -p 3100</pre>
-      <p>Open <a href="http://127.0.0.1:3100/read">the journal</a>. Select Write an entry. Use Add location once and Add comment for each comment. Save the post and its related records together. To comment on an existing post, select Comment on entry. The URL sets the post ID.</p>
+      <p>Open <a href="http://127.0.0.1:3100/read">the journal</a>. Select the journal title to edit the masthead. Select a place to open its location. Select Write an entry. Use Add location once and Add comment for each comment. Save the post and its related records together. To comment on an existing post, select Comment on entry. The URL sets the post ID.</p>
       <p>Return to the feed and select Open recent comment. The shortcut uses a <a href="#callbacks">commit callback</a>. It appears for up to one hour when the comment is visible.</p>
       <h2>Project board</h2>
       <p>Browse <a href="https://github.com/MrPeker/leaves-board">the board source</a>. Use a separate terminal for this example.</p>
@@ -461,7 +491,7 @@ leaves server -p 3100</pre>
 cd leaves-board
 leaves db:seed
 leaves server -p 3200</pre>
-      <p>Open <a href="http://127.0.0.1:3200/board">the board</a>. Select New project. Add a brief and tasks, then save. Select the project name to edit its brief. Select Open recent task to view a task saved in the last hour. Select an existing task to change its status. The project URL identifies which tasks you can edit there. Try the read-only <a href="http://127.0.0.1:3200/api/v1/tasks">task list</a>. The README shows how to close a project with a queued job.</p>
+      <p>Open <a href="http://127.0.0.1:3200/board">the board</a>. Select New project. Add a brief and tasks, then save. Select the project name to edit the project and its brief. Select the brief to edit it separately. Try <code>/api/v1/projects/1/brief</code> for read-only access. Select Open recent task to view a task saved in the last hour. Select an existing task to change its status. The project URL identifies which tasks you can edit there. Try the read-only <a href="http://127.0.0.1:3200/api/v1/tasks">task list</a>. The README shows how to close a project with a queued job.</p>
       <h2>Import several records</h2>
       <p>Each example accepts a JSON array of new records. Each item has its own <a href="#callbacks">savepoint</a>. The first command imports a post with a location and a comment. The second imports a project and rejects a second project with the same name.</p>
       <pre>curl http://127.0.0.1:3100/imports/posts \
@@ -614,6 +644,9 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.13.0</h2>
+      <p>Generate <a href="#routing">singular routes</a> for unique references and singleton tables. The <a href="#examples">journal</a> uses a shared masthead and one location per post. The board adds one brief per project with a separate read-only API.</p>
+      <p>Generate the router and controllers in a fresh application. Preserve existing migrations. Back up example databases and apply <code>leaves db:migrate</code>. The journal adds a masthead table. Set the title at <code>/masthead/new</code> after upgrading. Do not repeat the seed script.</p>
       <h2>0.12.0</h2>
       <p>Use <a href="#models">unique references</a> for one-to-one associations. Edit a single related record on the parent form or through <a href="#nested">nested JSON</a>. The examples accept locations and project briefs in batch imports.</p>
       <p>Generate both scaffolds in a fresh application. The CLI leaves existing templates and data unchanged. Keep existing migrations. Check for duplicate references before adding a unique constraint. Back up the database and rehearse the migration on a copy.</p>

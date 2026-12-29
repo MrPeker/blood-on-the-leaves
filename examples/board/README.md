@@ -31,7 +31,18 @@ Use local test data only in development. The server listens on loopback. The def
 
 Select the project name on the board. Edit the summary and save. Select **Add brief** on a project without a brief. Select **Delete brief** and save to remove it.
 
-Use the brief ID for a JSON update. The following commands assume the first project and brief both have ID 1.
+To work on the brief separately, select its summary. The [singular route](https://leaves.mrpeker.com/docs#routing) uses only the project ID. Use POST for a new brief. Use PATCH to edit an existing brief.
+
+```sh
+curl -X PATCH http://127.0.0.1:3000/projects/1/brief \
+  -H 'Content-Type: application/json' \
+  -d '{"summary":"Print on Friday"}'
+curl http://127.0.0.1:3000/api/v1/projects/1/brief
+```
+
+The API under `/api/v1` permits only GET for this brief. A write to that path returns 405. The project route and the original brief routes remain writable for editors.
+
+To update a brief and its project in one request, include the brief ID in the nested object. The following commands assume that both IDs are 1.
 
 ```sh
 curl http://127.0.0.1:3000/briefs
@@ -107,7 +118,7 @@ Use a SQLite or libpq build. The Blood PostgreSQL driver supports development an
 
 The board loads tasks and briefs in separate batches for the displayed projects. Each column lists tasks in title order. The open count changes when you move tasks.
 
-The board refreshes after committed record changes when served through the Leaves 0.12 gateway. Readers can view records. Editors can change all records. Run one gateway instance per application.
+The board refreshes after committed record changes when served through the Leaves 0.13 gateway. Readers can view records. Editors can change all records. Run one gateway instance per application.
 
 Follow the [deployment guide](https://leaves.mrpeker.com/docs#deployment). Build the gateway from the framework repository. Build this app with `leaves build`. Use the matching `scripts/serve.py` to start the service. It waits for the app to bind its local port before starting the gateway. Use `scripts/database.py` for SQLite backups or `pg_dump` for PostgreSQL backups. Use the [recovery guide](https://leaves.mrpeker.com/docs#recovery) before upgrading.
 

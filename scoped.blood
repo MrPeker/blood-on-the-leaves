@@ -1,5 +1,49 @@
 namespace leaves
 
+priv const SINGLE_RECORD: str = r###"priv fn single_record(links: app.Links) -> Record needs { sql.Db } fails { sql.Error } {
+    let row = match links.route.owner {
+@lookups        _ => fail .NotFound,
+    }
+    row ?? fail .NotFound
+}
+
+"###
+
+priv const SINGLE_FORM: str = r###"    if !links.route.singular.is_empty() {
+        let method = ""
+        for pair in pairs {
+            if pair.0 == "id" { fail app.reject(422) }
+            if pair.0 == "_method" {
+                if !method.is_empty() || pair.1.is_empty() { fail app.reject(405) }
+                method = pair.1.clone()
+            }
+        }
+        match method {
+            "" => if !links.allows(.Create) { fail app.reject(405) },
+            "patch" => if !links.allows(.Update) { fail app.reject(405) },
+            "delete" => if !links.allows(.Destroy) { fail app.reject(405) },
+            _ => fail app.reject(405),
+        }
+        if !method.is_empty() {
+            let current = single_record(links)?
+            if http.Form.get_cloned(pairs, "_record_id") is .Some(expected) {
+                if expected != "${current.id}" { fail app.reject(409) }
+            }
+            id = current.id
+        }
+    }
+"###
+
+priv const SINGLE_ID: str = r###"    if !links.route.singular.is_empty() {
+        if action == 1 {
+            let form = app.media(req) == "application/x-www-form-urlencoded"
+            if !form && !links.allows(.Create) { fail app.reject(405) }
+        } else {
+            id = single_record(links)?.id
+        }
+    }
+"###
+
 priv const SCOPED_CONTROLLER: str = r###"namespace app.resource_@name
 
 priv fn read_form(pairs: [(str, str)]) -> Input fails { http.Answered } {
@@ -66,9 +110,10 @@ priv fn remove(id: i64, links: app.Links) needs { sql.Db } fails { sql.Error } {
     })?
 }
 
-priv fn submit(req: http.Request, id: i64, links: app.Links) -> http.Response needs { sql.Db } fails { sql.Error, http.Answered } {
+@single_recordpriv fn submit(req: http.Request, record_id: i64, links: app.Links) -> http.Response needs { sql.Db } fails { sql.Error, http.Answered } {
     let pairs = app.form_data(req)?
-    if links.parent_id > 0 {
+    let id = record_id
+@single_form    if links.parent_id > 0 {
         if http.Form.get_cloned(pairs, links.route.owner).is_some() { fail app.reject(422) }
         pairs.push((links.route.owner.clone(), "${links.parent_id}"))
     }
@@ -104,7 +149,7 @@ pub fn handle(req: http.Request) -> http.Response needs { sql.Db } fails { sql.E
     if action == 2 { return editor(0, app.query(req)?, "", links) }
     let position: u64 = if links.parent_id > 0 { 1 } else { 0 }
     let id = std.num.parse_i64(req.param(position) ?? "") ?? 0
-    if action != 1 && id <= 0 { fail .NotFound }
+@single_id    if action != 1 && id <= 0 { fail .NotFound }
     if action == 3 || action == 4 {
         let row = find(id)?
         owned(row, links)?
@@ -177,7 +222,7 @@ priv fn detail(row: Record, links: app.Links) -> http.Response {
     body.push("</dl><footer>")
     if links.allows(.Index) { body.push("<a href='${links.base}'>Back to @name</a>") }
     if links.allows(.Destroy) {
-        body.push("<form method='post' action='$path'><button class='danger' name='_method' value='delete'>Delete</button></form>")
+        body.push("<form method='post' action='$path'>@record_guard<button class='danger' name='_method' value='delete'>Delete</button></form>")
     }
     body.push("</footer>")
     app.layout(200, "@name #${row.id}", body)
@@ -187,7 +232,7 @@ priv fn editor(id: i64, pairs: [(str, str)], message: str, links: app.Links) -> 
     let path = if id == 0 { links.base.clone() } else { links.member(id) }
     let title = if id == 0 { "New record" } else { "Edit record #$id" }
     let body = "<h1>$title</h1><form method='post' action='$path'>"
-    if id > 0 { body.push("<input type='hidden' name='_method' value='patch'>") }
+    if id > 0 { body.push("<input type='hidden' name='_method' value='patch'>@edit_guard") }
     if !message.is_empty() { body.push("<p role='alert'>${html.escape_text(message)}</p>") }
     for field in form_fields() {
         if field.0 != links.route.owner { body.push(app.control(field.0, field.1, pairs)) }

@@ -179,6 +179,39 @@ test "resource routes validate registration, references and action selection" {
     }
 }
 
+test "singular routes require enforced uniqueness and reject ambiguous declarations" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null } {
+        for dir in ["app/controllers", "app/models", "app/views", "app/jobs", "config", "db/migrate", "test"] {
+            std.sys.Fs.make_dir_all(dir)?
+        }
+        std.sys.write_text("app/routing.blood", ROUTING)?
+        std.sys.write_text("app/nested.blood", NESTED)?
+        std.sys.write_text("config/resources.blood", RESOURCE_ROUTES)?
+        std.sys.write_text("config/routes.blood", routes([], [], [], []))?
+        assert scaffold(["g", "scaffold", "Post", "title:string"])? == 0
+        assert scaffold(["g", "scaffold", "Note", "post:references", "body:text"])? == 0
+        assert scaffold(["g", "scaffold", "Location", "post:references:unique", "place:string"])? == 0
+        assert scaffold(["g", "scaffold", "Masthead", "title:string", "--singleton"])? == 0
+        assert mount_resource(["g", "routes", "Post", "--singular"])? == 1
+        assert mount_resource(["g", "routes", "Post", "Note", "--singular"])? == 1
+        for flag in ["--only=index", "--shallow", "--singular"] {
+            assert invalid_route(["g", "routes", "Post", "Location", "--singular", flag.clone()])?
+        }
+        assert std.sys.Fs.read_text("config/resources.blood")? == RESOURCE_ROUTES
+        assert mount_resource(["g", "routes", "Masthead", "--singular"])? == 0
+        assert mount_resource(["g", "routes", "Post", "Location", "--singular"])? == 0
+        assert mount_resource(["g", "routes", "Post", "Location"])? == 0
+        let config = std.sys.Fs.read_text("config/resources.blood")?
+        assert config.contains("pub fn route_post_location(parent_id: i64)")
+        assert config.contains("pub fn route_post_locations(parent_id: i64)")
+        assert config.contains("pub fn route_masthead()")
+        assert mount_resource(["g", "routes", "Masthead", "--only=show"])? == 1
+        assert mount_resource(["g", "routes", "Post", "Location", "--singular", "--as=other"])? == 1
+        assert scaffold(["g", "controller", "Masthead"])? == 1
+        assert std.sys.Fs.read_text("config/resources.blood")? == config
+    }
+}
+
 test "only native PostgreSQL projects link libpq and ignore local password files" {
     provide { std.sys.MemFs } {
         for adapter in ["sqlite", "postgresql", "libpq"] {

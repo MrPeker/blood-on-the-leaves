@@ -1,12 +1,13 @@
 namespace leaves
 
-priv const USAGE: str = r#"Blood on the Leaves 0.12.0
+priv const USAGE: str = r#"Blood on the Leaves 0.13.0
   leaves new DIRECTORY [--database=postgresql|libpq]
   leaves generate scaffold Post title:string body:text published:boolean
   leaves generate model Comment post:references body:text
   leaves generate nested Post Comment [--allow-destroy]
   leaves generate nested Post Location [--update-only] [--allow-destroy]
-  leaves generate routes [Parent] Resource [--prefix=/api/v1] [--as=name] [--shallow] [--only=index,show | --except=destroy]
+  leaves generate scaffold Masthead title:string --singleton
+  leaves generate routes [Parent] Resource [--prefix=/api/v1] [--as=name] [--shallow | --singular] [--only=index,show | --except=destroy]
   leaves generate controller About
   leaves generate job NAME 'SQL_WITH_ONE_PARAMETER'
   leaves jobs:every NAME PAYLOAD INTERVAL_SECONDS | jobs:cancel NAME
@@ -110,7 +111,7 @@ priv fn execute(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
     }
     let action = args[0]
     if action == "--version" || action == "-v" {
-        std.sys.Stdio.write_out("Leaves 0.12.0\n")?
+        std.sys.Stdio.write_out("Leaves 0.13.0\n")?
         return 0
     }
     if action == "new" && (args.len() == 2 || args.len() == 3) {

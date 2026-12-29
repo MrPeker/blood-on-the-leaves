@@ -176,6 +176,17 @@ func TestBoard(t *testing.T) {
 	if !strings.Contains(items, `"title":"Sketch"`) {
 		t.Fatal("nested task missing")
 	}
+	brief := "/projects/1/brief"
+	readOnlyBrief := "/api/v1" + brief
+	request("POST", brief, `{"summary":"Initial"}`, srv.URL, editor, 201)
+	request("PATCH", brief, `{"summary":"Changed"}`, srv.URL, reader, 403)
+	request("PATCH", brief, `{"summary":"Changed"}`, srv.URL, editor, 200)
+	request("PATCH", readOnlyBrief, `{"summary":"Blocked"}`, srv.URL, reader, 403)
+	request("PATCH", readOnlyBrief, `{"summary":"Blocked"}`, srv.URL, editor, 405)
+	summary, _ := request("GET", readOnlyBrief, "", "", reader, 200)
+	if !strings.Contains(summary, `"summary":"Changed"`) {
+		t.Fatal("the read-only route returned the wrong project brief")
+	}
 	childPath := "/projects/1/tasks"
 	request("POST", childPath, `{"title":"Print","done":false}`, srv.URL, reader, 403)
 	request("POST", childPath, `{"title":"Print","done":false}`, srv.URL, editor, 201)

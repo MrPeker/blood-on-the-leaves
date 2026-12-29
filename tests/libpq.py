@@ -306,6 +306,12 @@ def verify_service(base, options):
         assert call("GET", "/briefs", 200, reader) == [
             {**brief, "summary": "Publish next week"}
         ]
+        singular = path + "/brief"
+        patch = {"summary": "Run release checks"}
+        call("PATCH", singular, 403, reader, patch)
+        call("PATCH", "/api/v1" + singular, 405, editor, patch)
+        assert call("PATCH", singular, 200, editor, patch) == {**brief, **patch}
+        assert call("GET", "/api/v1" + singular, 200, reader) == {**brief, **patch}
         batch = [project, {"name": "Imported"}]
         call("POST", "/imports/projects", 403, reader, batch)
         imported = call("POST", "/imports/projects", 200, editor, batch)
@@ -346,9 +352,8 @@ def verify_service(base, options):
         call("GET", "/tasks", 401, reader)
         session = login("reader")
         assert call("GET", "/tasks", 200, session) == rows
-        assert call("GET", "/briefs", 200, session) == [
-            {**brief, "summary": "Publish next week"}
-        ]
+        assert call("GET", "/briefs", 200, session) == [{**brief, **patch}]
+        assert call("GET", singular, 200, session) == {**brief, **patch}
         assert (
             call("GET", f"/projects/{imported_id}", 200, session)["name"] == "Imported"
         )

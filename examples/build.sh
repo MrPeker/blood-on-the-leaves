@@ -20,6 +20,9 @@ case "$1" in
     leaves g scaffold Post title:string:unique body:rich_text
     leaves g scaffold Comment post:references author:string body:text
     leaves g scaffold Location post:references:unique place:string
+    leaves g scaffold Masthead title:string --singleton
+    leaves g routes Masthead --singular
+    leaves g routes Post Location --singular
     leaves g nested Post Location --update-only --allow-destroy
     leaves g routes Post Comment
     leaves g nested Post Comment
@@ -31,6 +34,8 @@ case "$1" in
     leaves g scaffold Project name:string:unique
     leaves g scaffold Task title:string project:references done:boolean
     leaves g scaffold Brief project:references:unique summary:text
+    leaves g routes Project Brief --singular
+    leaves g routes Project Brief --singular --prefix=/api/v1 --only=show
     leaves g nested Project Brief --allow-destroy
     leaves g routes Project Task
     leaves g routes Task --prefix=/api/v1 --only=index,show

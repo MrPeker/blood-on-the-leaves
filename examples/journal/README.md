@@ -26,6 +26,19 @@ The [model callback](https://leaves.mrpeker.com/docs#callbacks) in `app/models/c
 
 Use local test data only in development. The server listens on loopback. The default configuration lets any local client change data.
 
+## Change the journal title
+
+Select the title on the journal page. Select **Edit**, change the title and save. The site stores a single masthead. Its URL stays the same when the record changes.
+
+```sh
+curl -X PATCH http://127.0.0.1:3000/masthead \
+  -H 'Content-Type: application/json' \
+  -d '{"title":"Shore notes"}'
+curl http://127.0.0.1:3000/masthead
+```
+
+For an existing 0.12 database, back up the database and run `leaves db:migrate`. Open [the new masthead form](http://127.0.0.1:3000/masthead/new) to set the title. Do not run the seed script again.
+
 ## Add or change a location
 
 Open [the first post](http://127.0.0.1:3000/posts/1/edit). Change the place and save. Check the location in the journal. Select **Add location** on a post without a location. Each post can have one location.
@@ -35,6 +48,15 @@ curl -X PATCH http://127.0.0.1:3000/posts/1 \
   -H 'Content-Type: application/json' \
   -d '{"location_attributes":{"place":"North shore"}}'
 curl http://127.0.0.1:3000/locations
+```
+
+Select the place on the journal page to view it. Use [the location form](http://127.0.0.1:3000/posts/1/location/edit) to edit it separately. The URL supplies the post ID.
+
+```sh
+curl http://127.0.0.1:3000/posts/1/location
+curl -X PATCH http://127.0.0.1:3000/posts/1/location \
+  -H 'Content-Type: application/json' \
+  -d '{"place":"Old pier"}'
 ```
 
 The journal enables `--update-only`. A request without a location ID updates the existing location or creates one. To remove it, select **Delete location** on the edit form and save. This keeps the post and its comments.
@@ -62,6 +84,15 @@ The same operation accepts JSON.
 curl http://127.0.0.1:3000/posts \
   -H 'Content-Type: application/json' \
   -d '{"title":"At dawn","body":"A quiet lake","comments_attributes":[{"author":"Ela","body":"Two birds"}]}'
+```
+
+Select the place on the journal page to view it. Use [the location form](http://127.0.0.1:3000/posts/1/location/edit) to edit it separately. The URL supplies the post ID.
+
+```sh
+curl http://127.0.0.1:3000/posts/1/location
+curl -X PATCH http://127.0.0.1:3000/posts/1/location \
+  -H 'Content-Type: application/json' \
+  -d '{"place":"Old pier"}'
 ```
 
 The journal enables `leaves g nested Post Comment`. The JSON API can edit comments through their post. It rejects nested deletions. See [Nested writes](https://leaves.mrpeker.com/docs#nested) for the request format.
@@ -103,7 +134,7 @@ Use a SQLite or libpq build. The Blood PostgreSQL driver supports development an
 
 Write `**bold**` text or enclose inline code in backticks. The feed loads locations and comments in separate batches for the displayed posts.
 
-The feed refreshes after committed record changes when served through the Leaves 0.12 gateway. Readers can view records. Editors can change all records. Run one gateway instance per application.
+The feed refreshes after committed record changes when served through the Leaves 0.13 gateway. Readers can view records. Editors can change all records. Run one gateway instance per application.
 
 Follow the [deployment guide](https://leaves.mrpeker.com/docs#deployment). Build the gateway from the framework repository. Build this app with `leaves build`. Use the matching `scripts/serve.py` to start the service. It waits for the app to bind its local port before starting the gateway. Use `scripts/database.py` for SQLite backups or `pg_dump` for PostgreSQL backups. Use the [recovery guide](https://leaves.mrpeker.com/docs#recovery) before upgrading.
 

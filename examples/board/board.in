@@ -35,8 +35,11 @@ priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
             }
         }
         body.push("<section><header><h2><a href='/projects/${project.id}/edit'>${html.escape_text(project.name)}</a></h2><a href='${app.route_project_tasks(project.id).new_path()}'>Add task to project #${project.id}</a></header>")
+        let link = app.route_project_brief(project.id)
         if briefs.remove(project.id) is .Some(brief) {
-            body.push("<p>${html.escape_text(brief.summary)}</p>")
+            body.push("<p><a href='${link.base}'>${html.escape_text(brief.summary)}</a></p>")
+        } else {
+            body.push("<a href='${link.new_path()}'>Add brief</a>")
         }
         body.push("<div class='board'><div><h3>Open ($remaining)</h3>$open</div><div><h3>Done</h3>$closed</div></div></section>")
     }

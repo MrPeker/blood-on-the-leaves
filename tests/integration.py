@@ -51,7 +51,15 @@ def server(directory, **options):
 
 
 def request(
-    port, method, path, expected, data=None, media="application/json", **headers
+    port,
+    method,
+    path,
+    expected,
+    data=None,
+    media="application/json",
+    *,
+    location=None,
+    **headers,
 ):
     client = HTTPConnection("127.0.0.1", port, timeout=5)
     try:
@@ -61,7 +69,9 @@ def request(
         raw = response.read()
         assert response.status == expected, (method, path, response.status, raw)
         if expected == 201:
-            assert response.getheader("Location") == f"{path}/{json.loads(raw)['id']}"
+            assert response.getheader("Location") == (
+                location if location is not None else f"{path}/{json.loads(raw)['id']}"
+            )
         if expected == 204:
             assert not raw
         return json.loads(raw) if raw and expected < 300 else None

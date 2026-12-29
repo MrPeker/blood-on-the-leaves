@@ -2,7 +2,7 @@
 
 Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite by default. You can generate a PostgreSQL application for development and testing.
 
-[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.12.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.12.0/leaves-0.12.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
+[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.13.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.13.0/leaves-0.13.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
 
 ## Run a blog
 
@@ -57,6 +57,7 @@ Stop the server. Run these commands in the blog directory.
 ```sh
 leaves g scaffold Location post:references:unique place:string
 leaves g nested Post Location --update-only --allow-destroy
+leaves g routes Post Location --singular
 leaves server
 ```
 
@@ -64,7 +65,21 @@ Edit a post. Select **Add location**, enter a place and save. Edit the post agai
 
 Send `{"location_attributes":{"place":"Reed pond"}}` with a JSON PATCH request to the post URL. The `--update-only` option allows updates without a location ID. Deletion requires the location ID and `_destroy: true`.
 
+To edit the location separately, open `/posts/1/location/edit`. Replace 1 with your post ID. Use `/posts/1/location/new` to add a missing location. A second POST to the same location returns 409 for JSON.
+
 See [Nested writes](https://leaves.mrpeker.com/docs#nested) for updates, deletion controls and limits.
+
+## Give a single record its own URL
+
+Use a singleton for a record that the whole application shares. For example, the journal has one title. Stop the server and run these commands.
+
+```sh
+leaves g scaffold Masthead title:string --singleton
+leaves g routes Masthead --singular
+leaves server
+```
+
+Open [the new masthead form](http://127.0.0.1:3000/masthead/new). Save a title. Use `/masthead` for GET, POST, PUT, PATCH and DELETE. The generated database constraint prevents duplicate rows. See [Resource routes](https://leaves.mrpeker.com/docs#routing) for filters and named helpers.
 
 ## Use PostgreSQL in development
 
@@ -165,7 +180,7 @@ Leaves and the two examples use the [MIT + No Capture License, version 1.1](LICE
 
 ## Upgrading
 
-Install 0.12 in a new directory. Generate both scaffolds again to use single-record forms. Keep existing migrations. Check for duplicate references before adding a unique constraint. Move custom paths into the endpoint list in `config/custom.blood`. Check them with `leaves routes`. Update the generated server and its launcher together. The launcher waits for the server to bind its port. The CLI does not rewrite earlier application templates. Back up the database and port custom changes. Rehearse migrations on a copy. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for queued jobs.
+Install 0.13 in a new directory. Generate the scaffolds again to use singular routes and single-record forms. Keep existing migrations. Check for duplicate references before adding a unique constraint. Move custom paths into the endpoint list in `config/custom.blood`. Check them with `leaves routes`. Update the generated server and its launcher together. The launcher waits for the server to bind its port. The CLI does not rewrite earlier application templates. Back up the database and port custom changes. Rehearse migrations on a copy. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for queued jobs.
 
 ## Scope and limits
 
@@ -176,7 +191,7 @@ The design draws on the [Rails guides](https://guides.rubyonrails.org/). Leaves 
 | Area | Available now | Remaining work |
 | --- | --- | --- |
 | Models | Typed CRUD, filters, association preloading, one-to-one and collection writes, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination and constraints | Polymorphic associations, automatic replacement of a single child, routing across databases and replicas |
-| Controllers and views | Nested and shallow resource routes, prefixes, action filters, named paths, standalone pages, HTML forms, JSON, PATCH, custom routes, local sessions, origin checks, session notices | Polymorphic URL helpers, host constraints, full localization, hot reload |
+| Controllers and views | Singular, nested and shallow resource routes, prefixes, action filters, named paths, standalone pages, HTML forms, JSON, PATCH, custom routes, local sessions, origin checks, session notices | Polymorphic URL helpers, host constraints, full localization, hot reload |
 | Operations | SQLite and PostgreSQL migrations, pooled PostgreSQL connections with verified TLS, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery and a service launcher | Multi-node orchestration, monitoring, disaster recovery drills at scale |
 | Other Rails components | Shared layout, fingerprinted CSS, binary attachments, outgoing mail queue, sendmail adapter, cache, inline formatting, WebSocket revisions and reader/editor roles | General asset pipeline, inbound mail, visual editor, subscription channels, account recovery, per-record permissions |
 

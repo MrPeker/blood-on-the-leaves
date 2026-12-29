@@ -229,6 +229,11 @@ priv fn parse_fields(specs: [str]) -> Vec<Field> fails { std.Malformed } {
     fields
 }
 
+priv const SINGLETON: str = r###"pub fn singleton() -> Option<Record> needs { sql.Db } fails { sql.Error } {
+    sql.query_opt<Record>("SELECT id, @columns FROM \"@name\" WHERE leaves_singleton = 1", [])?
+}
+"###
+
 priv const SINGLE_ASSOCIATION: str = r###"pub fn one_for_@ref(id: i64) -> Option<Record> needs { sql.Db } fails { sql.Error } {
     sql.query_opt<Record>("SELECT id, @columns FROM \"@name\" WHERE \"@ref\" = ?", [sql.int(id)])?
 }
@@ -247,7 +252,21 @@ pub fn preload_one_@ref(parents: [app.resource_@parent.Record]) -> Map<i64, Reco
 
 priv struct Code { schema: str, pg_schema: str, model: str, controller: str, view: str }
 
-priv fn render(name: str, fields: Vec<Field>, nested_writes: bool = false, routing: bool = false, callbacks: bool = false, singles: bool = false) -> Code {
+@derive(Copy)
+priv struct Features {
+    nested: bool = false,
+    routing: bool = false,
+    callbacks: bool = false,
+    singles: bool = false,
+    singular_routes: bool = false,
+    singleton: bool = false,
+}
+
+priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) -> Code {
+    let nested_writes = features.nested
+    let routing = features.routing
+    let callbacks = features.callbacks
+    let singles = features.singles
     let members = ""
     let from_row = ""
     let from_input = ""
@@ -258,6 +277,7 @@ priv fn render(name: str, fields: Vec<Field>, nested_writes: bool = false, routi
     let associations = ""
     let parents = ""
     let owners = ""
+    let lookups = ""
     let form = ""
     let controls = ""
     let widgets: Vec<str> = []
@@ -271,6 +291,13 @@ priv fn render(name: str, fields: Vec<Field>, nested_writes: bool = false, routi
     let bindings: Vec<str> = []
     let assignments: Vec<str> = []
     let params: Vec<str> = []
+    if features.singleton {
+        let guard = "leaves_singleton INTEGER NOT NULL DEFAULT 1 CHECK (leaves_singleton = 1) UNIQUE"
+        schema.push(guard.clone())
+        pg_schema.push(guard.clone())
+        associations.push(SINGLETON.clone())
+        lookups.push("        \"\" => singleton()?,\n")
+    }
     for field in fields {
         let key = field.key
         let kind = field.kind
@@ -287,7 +314,10 @@ priv fn render(name: str, fields: Vec<Field>, nested_writes: bool = false, routi
             let parent = plural(field.parent)
             parents.push("        \"$key\" => app.resource_$parent.exists(links.parent_id)?,\n")
             owners.push("        \"$key\" => row.$member == links.parent_id,\n")
-            if field.unique { associations.push(SINGLE_ASSOCIATION.replace("@ref", key).replace("@parent", parent)) }
+            if field.unique {
+                associations.push(SINGLE_ASSOCIATION.replace("@ref", key).replace("@parent", parent))
+                lookups.push("        \"$key\" => one_for_$key(links.parent_id)?,\n")
+            }
             if nested_writes {
                 let single = field.unique && singles
                 associations.push(CHILD_WRITER.replace("@policy", if single { "policy: app.SinglePolicy" } else { "allow_destroy: bool" })
@@ -326,6 +356,7 @@ priv fn render(name: str, fields: Vec<Field>, nested_writes: bool = false, routi
         controls.push("    body.push(app.control(\"$key\", \"${field.widget}\", pairs))\n")
         pairs.push("        (\"$key\", std.text.show(row.$member)),\n")
     }
+    let resolve = features.singular_routes && !lookups.is_empty()
     let writes = ""
     for action in ["create", "update", "patch", "destroy"] {
         if !writes.is_empty() { writes.push("\n") }
@@ -359,6 +390,9 @@ priv fn render(name: str, fields: Vec<Field>, nested_writes: bool = false, routi
         model: "${model.trim()}\n",
         controller: if routing {
             transaction_code(SCOPED_CONTROLLER, callbacks)
+                .replace("@single_record", if resolve { SINGLE_RECORD.replace("@lookups", lookups) } else { "" })
+                .replace("@single_form", if resolve { SINGLE_FORM } else { "" })
+                .replace("@single_id", if resolve { SINGLE_ID } else { "" })
                 .replace("@edit_pairs", if singles { "app.edit_pairs(\"@name\", id, attributes(row))?" } else { "attributes(row)" })
                 .replace("@name", name).replace("@form", form)
                 .replace("@parent_needs", if parents.is_empty() { "" } else { " needs { sql.Db }" })
@@ -373,7 +407,10 @@ priv fn render(name: str, fields: Vec<Field>, nested_writes: bool = false, routi
             .replace("@name", name).replace("@form", form).replace("@keys", std.text.join(keys, ", "))
         },
         view: if routing {
-            SCOPED_VIEW.replace("@name", name).replace("@widgets", std.text.join(widgets, ", "))
+            SCOPED_VIEW.replace("@name", name)
+                .replace("@record_guard", if resolve { "<input type='hidden' name='_record_id' value='$${row.id}'>" } else { "" })
+                .replace("@edit_guard", if resolve { "<input type='hidden' name='_record_id' value='$$id'>" } else { "" })
+                .replace("@widgets", std.text.join(widgets, ", "))
                 .replace("@rich", std.text.join(rich, ", ")).replace("@pairs", pairs)
         } else {
             VIEW.replace("@form_fields", if nested_writes { "pub fn form_fields() -> Vec<(str, str)> { [${std.text.join(widgets, ", ")}] }\n\n" } else { "" })

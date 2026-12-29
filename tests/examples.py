@@ -219,6 +219,149 @@ def nested_form(port):
         client.close()
 
 
+def post_form(port, path, data, status, target=None):
+    client = HTTPConnection("127.0.0.1", port, timeout=5)
+    headers = {
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Origin": f"http://127.0.0.1:{port}",
+        "Accept": "text/html",
+    }
+    try:
+        client.request("POST", path, urlencode(data), headers)
+        response = client.getresponse()
+        raw = response.read().decode()
+        assert response.status == status, (path, response.status, raw)
+        assert response.getheader("Location") == target
+        return raw
+    finally:
+        client.close()
+
+
+def singular_paths(app, options, base):
+    routes = subprocess.check_output(
+        ["./app-server", "routes"], cwd=app, env={**ENV, **options}, text=True
+    ).splitlines()
+    actual = [line for line in routes if line.split()[-1].startswith(base)]
+    expected = [f"{verb} {base}" for verb in ("GET", "PUT", "PATCH", "POST", "DELETE")]
+    expected.extend((f"GET {base}/new", f"GET {base}/edit"))
+    assert sorted(actual) == sorted(expected), actual
+
+
+def masthead(port):
+    path = "/masthead"
+    row = request(port, "GET", path, 200)
+    assert row == {"id": 1, "title": "Field journal"}
+    assert "href='/masthead'>Field journal" in page(port, "/read")
+    for missing in (
+        "/mastheads",
+        "/mastheads/1",
+        "/masthead/1",
+        "/masthead/attachment",
+    ):
+        request(port, "GET", missing, 404)
+    request(port, "POST", path, 409, {"title": "Duplicate"})
+    request(port, "PUT", path, 422, {"title": ""})
+    request(port, "PATCH", path, 422, {"title": "Rejected", "id": 1})
+    assert request(port, "PATCH", path, 200, {"title": "Ink <lake>"}) == {
+        **row,
+        "title": "Ink <lake>",
+    }
+    assert "Ink &lt;lake&gt;" in page(port, "/read")
+    assert "href='/masthead/edit'" in page(port, path)
+    assert "action='/masthead'" in page(port, path + "/edit")
+    post_form(
+        port, path, {"_method": "patch", "_record_id": "1", "title": "Rain"}, 303, path
+    )
+    assert request(port, "GET", path, 200)["title"] == "Rain"
+    request(port, "DELETE", path, 204)
+    for method in ("GET", "PATCH", "PUT", "DELETE"):
+        request(
+            port,
+            method,
+            path,
+            404,
+            {"title": "Missing"} if method in ("PATCH", "PUT") else None,
+        )
+    assert "href='/masthead/new'" in page(port, "/read")
+    post_form(port, path, {"title": "New name"}, 303, path)
+    replacement = request(port, "GET", path, 200)
+    assert replacement["id"] != row["id"]
+    for method in ("patch", "delete"):
+        post_form(
+            port, path, {"_method": method, "_record_id": "1", "title": "Stale"}, 409
+        )
+    assert request(port, "GET", path, 200) == replacement
+    post_form(
+        port, path, {"_method": "delete", "_record_id": replacement["id"]}, 303, "/"
+    )
+    new = request(port, "POST", path, 201, {"title": "Lake notes"}, location=path)
+    assert new["title"] == "Lake notes"
+
+
+def singular_location(port):
+    path = "/posts/2/location"
+    other = "/posts/1/location"
+    first = request(port, "GET", other, 200)
+    assert first["post_id"] == 1 and "href='/posts/1/location'" in page(port, "/read")
+    for missing in (
+        path,
+        path + "/edit",
+        path + "/1",
+        "/posts/0/location",
+        "/posts/999/location/new",
+    ):
+        request(port, "GET", missing, 404)
+    request(port, "POST", "/posts/999/location", 404, {"place": "Unknown"})
+    form = page(port, path + "/new")
+    assert "name='post_id'" not in form and f"action='{path}'" in form
+    post_form(port, path, {"place": "Rejected", "post_id": 1}, 422)
+    request(port, "POST", path, 422, {"post_id": 1, "place": "Rejected"})
+    post_form(port, path, {"_method": "patch", "place": "Missing"}, 404)
+    created = request(port, "POST", path, 201, {"place": "Lagoon"}, location=path)
+    assert created["post_id"] == 2
+    request(port, "POST", path, 409, {"place": "Duplicate"})
+    for verb in ("PUT", "PATCH"):
+        request(port, verb, path, 422, {"post_id": 1, "place": "Moved"})
+        request(port, verb, path, 422, {"id": 1, "place": "Wrong"})
+    assert request(port, "GET", path, 200) == created
+    assert request(port, "PUT", path, 200, {"place": "Quarry"}) == {
+        **created,
+        "place": "Quarry",
+    }
+    assert request(port, "PATCH", path, 200, {"place": "Grove"}) == {
+        **created,
+        "place": "Grove",
+    }
+    assert f"href='{path}/edit'" in page(port, path)
+    assert "value='Grove'" in page(port, path + "/edit")
+    raw = post_form(port, path, {"_method": "patch", "place": " "}, 422)
+    assert "role='alert'" in raw and f"action='{path}'" in raw
+    post_form(
+        port, path, [("_method", "patch"), ("_method", "delete"), ("place", "No")], 405
+    )
+    post_form(port, path, {"_method": "delete"}, 303, "/posts/2")
+    request(port, "GET", path, 404)
+    post_form(port, path, {"place": "Willow"}, 303, path)
+    post_form(port, path, {"_method": "delete", "_record_id": created["id"]}, 409)
+    assert request(port, "GET", path, 200)["place"] == "Willow"
+    request(port, "DELETE", path, 204)
+    assert request(port, "GET", other, 200) == first
+
+
+def singular_brief(port):
+    path = "/projects/1/brief"
+    api = "/api/v1" + path
+    current = request(port, "GET", path, 200)
+    assert current["project_id"] == 1 and f"href='{path}'" in page(port, "/board")
+    assert request(port, "GET", api, 200) == current
+    assert "Delete" not in page(port, api) and "/edit" not in page(port, api)
+    for method in ("POST", "PUT", "PATCH", "DELETE"):
+        request(port, method, api, 405, {"summary": "Blocked"})
+    post_form(port, api, {"_method": "delete"}, 405)
+    request(port, "GET", api + "/edit", 404)
+    assert request(port, "GET", path, 200) == current
+
+
 def locations(port):
     first = request(port, "GET", "/locations/1", 200)
     assert first == {"id": 1, "post_id": 1, "place": "Reed pond"}
@@ -436,7 +579,11 @@ def check_import(app, options, parent, child, primary, values, detail, page_path
 def verify(base, databases=None):
     journal_options = databases["journal"] if databases else {}
     options = databases["board"] if databases else {}
+    singular_paths(base / "journal", journal_options, "/masthead")
+    singular_paths(base / "journal", journal_options, "/posts/:post_id/location")
     with server(base / "journal", **journal_options) as port:
+        masthead(port)
+        singular_location(port)
         feed = page(port, "/read")
         assert "<strong>twelve</strong>" in feed
         assert "/posts/2/comments/new" in feed
@@ -466,6 +613,7 @@ def verify(base, databases=None):
         post = nested_comments(port)
         nested_form(port)
     with server(base / "journal", **journal_options) as port:
+        assert request(port, "GET", "/masthead", 200)["title"] == "Lake notes"
         assert request(port, "GET", post, 200)["title"] == "First light"
         assert "North &lt;pond&gt;" in page(port, "/read")
         assert "Two birds" in page(port, "/read")
@@ -477,7 +625,9 @@ def verify(base, databases=None):
         )
 
     board = base / "board"
+    singular_paths(board, options, "/projects/:project_id/brief")
     with server(board, **options) as port:
+        singular_brief(port)
         assert "Proofread" in page(port, "/board").split("<h3>Done")[0]
         assert "/projects/1/tasks/new" in page(port, "/board")
         assert "name='project_id'" not in page(port, "/projects/1/tasks/new")

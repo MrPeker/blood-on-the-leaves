@@ -45,10 +45,13 @@ priv fn mount_resource(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio }
     let alias = ""
     let filter = ""
     let shallow = false
+    let singular = false
     let start: u64 = if nested_route { 4 } else { 3 }
     for arg in args[start..args.len()] {
         if arg == "--shallow" && nested_route && !shallow {
             shallow = true
+        } else if arg == "--singular" && !singular {
+            singular = true
         } else if arg.starts_with("--prefix=/") && prefix.is_empty() {
             prefix = arg[9..arg.len()].clone()
             for segment in prefix[1..prefix.len()].clone().split("/") {
@@ -64,7 +67,8 @@ priv fn mount_resource(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio }
         } else { fail std.Malformed { at: 0 } }
     }
     let standard_route = !nested_route && prefix.is_empty()
-    if standard_route && filter.is_empty() { fail std.Malformed { at: 0 } }
+    if singular && (shallow || filter.contains(".Index")) { fail std.Malformed { at: 0 } }
+    if standard_route && !singular && filter.is_empty() { fail std.Malformed { at: 0 } }
     if shallow && (filter.contains(".Show") || filter.contains(".Edit") || filter.contains(".Update") || filter.contains(".Destroy")) { fail std.Malformed { at: 0 } }
     let path = "config/resources.blood"
     let resources = files("app/controllers", "_controller.blood")?
@@ -72,29 +76,51 @@ priv fn mount_resource(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio }
         std.sys.Stdio.eprintln("Generate the required scaffolds in an application with resource routing.")
         return 1
     }
-    if !std.sys.Fs.read_text("app/controllers/${resource}_controller.blood")?.contains("app.links_for(req, \"$resource\")") {
+    let controller = std.sys.Fs.read_text("app/controllers/${resource}_controller.blood")?
+    if !controller.contains("app.links_for(req, \"$resource\")") {
         std.sys.Stdio.eprintln("Upgrade the resource controller before adding routes.")
         return 1
     }
-    if nested_route && !std.sys.Fs.read_text("app/models/$resource.blood")?.contains("app.resource_$parent.find(row.r#$owner)") {
+    let model = std.sys.Fs.read_text("app/models/$resource.blood")?
+    if nested_route && !model.contains("app.resource_$parent.find(row.r#$owner)") {
         std.sys.Stdio.eprintln("The child scaffold needs a ${first}:references field.")
         return 1
     }
+    let segment = if singular { child.clone() } else { resource.clone() }
+    if singular {
+        if nested_route && !model.contains("pub fn one_for_$owner(") {
+            std.sys.Stdio.eprintln("A singular child needs ${first}:references:unique.")
+            return 1
+        }
+        if !nested_route && !model.contains("pub fn singleton()") {
+            std.sys.Stdio.eprintln("Generate the scaffold with --singleton for a site-wide resource.")
+            return 1
+        }
+        if !controller.contains("priv fn single_record(") {
+            std.sys.Stdio.eprintln("Generate the scaffold in an application with singular route support.")
+            return 1
+        }
+        if standard_route && (resources.contains(child) || files("app/controllers", "_page.blood")?.contains(child) || child == "up" || child == "session") {
+            std.sys.Stdio.eprintln("The singular path is already in use.")
+            return 1
+        }
+    }
     if alias.is_empty() {
-        let stem = if nested_route { "${first}_$resource" } else { resource.clone() }
+        let stem = if nested_route { "${first}_$segment" } else { segment.clone() }
         alias = if prefix.is_empty() { stem.clone() } else { "${prefix[1..prefix.len()].clone().replace("/", "_")}_$stem" }
     }
-    let spec = "resource: \"$resource\", parent: \"$parent\", prefix: \"$prefix\","
+    let single = if singular { "singular: \"$child\", " } else { "" }
+    let spec = "resource: \"$resource\", parent: \"$parent\", prefix: \"$prefix\", ${single}owner: \"$owner\","
     let config = std.sys.Fs.read_text(path)?
     let marker = if standard_route { "    Mount { resource: resource.clone() }" } else { "    return routes" }
-    if config.split(marker).len() != 2 || config.contains(spec) || config.contains("fn mount_$alias(") {
+    if config.split(marker).len() != 2 || config.contains(spec) || config.contains("fn mount_$alias(") || (standard_route && config.contains("if resource == \"$resource\"")) {
         std.sys.Stdio.eprintln("Cannot register route. Check the path, helper name and config/resources.blood.")
         return 1
     }
     let param = if nested_route { "parent_id: i64" } else { "" }
     let id = if nested_route { "parent_id" } else { "0" }
     let registration = if standard_route { "    if resource == \"$resource\" { return mount_$alias() }\n" } else { "    routes.push(mount_$alias())\n" }
-    let code = "\npriv fn mount_$alias() -> Mount {\n    Mount { $spec owner: \"$owner\", ${filter}shallow: $shallow }\n}\n\npub fn route_$alias($param) -> Links {\n    mount_$alias().links($id)\n}\n"
+    let code = "\npriv fn mount_$alias() -> Mount {\n    Mount { $spec ${filter}shallow: $shallow }\n}\n\npub fn route_$alias($param) -> Links {\n    mount_$alias().links($id)\n}\n"
     let updated = config.replace(marker, "$registration$marker")
     updated.push(code)
     std.sys.Fs.write_atomic(path, updated)?
@@ -113,11 +139,13 @@ pub struct Mount {
     pub owner: str = "",
     pub prefix: str = "",
     pub shallow: bool = false,
+    pub singular: str = "",
     pub only: Vec<Action> = [],
     pub except: Vec<Action> = [],
 }
 
 pub fn Mount.allows(route: Mount, action: Action) -> bool {
+    if !route.singular.is_empty() && (action == .Index || action == .Attachment) { return false }
     (route.only.is_empty() || route.only.contains(action)) && !route.except.contains(action)
 }
 
@@ -128,8 +156,9 @@ pub struct Links {
 }
 
 priv fn Mount.collection(route: Mount, id: str) -> str {
-    if route.parent.is_empty() { return "${route.prefix}/${route.resource}" }
-    "${route.prefix}/${route.parent}/$id/${route.resource}"
+    let segment = if route.singular.is_empty() { route.resource.clone() } else { route.singular.clone() }
+    if route.parent.is_empty() { return "${route.prefix}/$segment" }
+    "${route.prefix}/${route.parent}/$id/$segment"
 }
 
 pub fn Mount.links(route: Mount, id: i64) -> Links {
@@ -146,6 +175,7 @@ pub fn Links.allows(links: Links, action: Action) -> bool {
 pub fn Links.new_path(links: Links) -> str { "${links.base}/new" }
 
 pub fn Links.member(links: Links, id: i64) -> str {
+    if !links.route.singular.is_empty() { return links.base.clone() }
     if links.route.shallow { return "/${links.route.resource}/$id" }
     "${links.base}/$id"
 }
@@ -153,7 +183,12 @@ pub fn Links.member(links: Links, id: i64) -> str {
 pub fn Links.edit_path(links: Links, id: i64) -> str { "${links.member(id)}/edit" }
 
 pub fn Links.back(links: Links) -> str {
-    if links.allows(.Index) { links.base.clone() } else { "/" }
+    if links.allows(.Index) { return links.base.clone() }
+    if links.parent_id > 0 && !links.route.singular.is_empty() {
+        let parent = standard(links.route.parent)
+        if parent.allows(.Show) { return parent.links(0).member(links.parent_id) }
+    }
+    "/"
 }
 
 priv struct Endpoint {
@@ -203,10 +238,15 @@ priv fn endpoints() -> Vec<Endpoint> {
             continue
         }
         if route.allows(.Index) { entries.push(Endpoint { method: .Get, path: base.clone(), id: start }) }
-        if route.allows(.Create) { entries.push(Endpoint { method: .Post, path: base.clone(), id: start+1 }) }
+        let single = !route.singular.is_empty()
+        let overrides = route.allows(.Update) || route.allows(.Destroy)
+        // A singular form submits creation and method overrides to the same path.
+        if route.allows(.Create) || (single && overrides) {
+            entries.push(Endpoint { method: .Post, path: base.clone(), id: start+1 })
+        }
         if route.allows(.New) { entries.push(Endpoint { method: .Get, path: "$base/new", id: start+2 }) }
         if !route.shallow {
-            let path = if route.parent.is_empty() { "$base/{id}" } else { "$base/{child_id}" }
+            let path = if single { base.clone() } else if route.parent.is_empty() { "$base/{id}" } else { "$base/{child_id}" }
             if route.allows(.Show) { entries.push(Endpoint { method: .Get, path: path.clone(), id: start+3 }) }
             if route.allows(.Edit) { entries.push(Endpoint { method: .Get, path: "$path/edit", id: start+4 }) }
             if route.allows(.Update) {
@@ -214,7 +254,7 @@ priv fn endpoints() -> Vec<Endpoint> {
                 entries.push(Endpoint { method: .Patch, path: path.clone(), id: start+6 })
             }
             if route.allows(.Destroy) { entries.push(Endpoint { method: .Delete, path: path.clone(), id: start+7 }) }
-            if route.allows(.Update) || route.allows(.Destroy) {
+            if overrides && !single {
                 entries.push(Endpoint { method: .Post, path: path.clone(), id: start+8 })
             }
             if slot < RESOURCE_COUNT && route.allows(.Attachment) {
@@ -253,12 +293,13 @@ pub fn links_for(req: http.Request, resource: str) -> Links fails { sql.Error } 
 
 pub fn scoped_json<T: std.Json>(req: http.Request, links: Links, partial: bool) -> T fails { http.Answered } {
     let key = links.route.owner
-    if key.is_empty() { return req.json<T>()? }
+    let single = !links.route.singular.is_empty()
+    if key.is_empty() && !single { return req.json<T>()? }
     let .Object { keys, values } = req.json<std.json.Value>()? else { fail reject(422) }
     for i in 0..keys.len() {
-        if keys.get(i) == key { fail reject(422) }
+        if keys.get(i) == key || (single && (keys.get(i) == "id" || keys.get(i) == "_method")) { fail reject(422) }
     }
-    if !partial {
+    if !partial && !key.is_empty() {
         keys.push(key.clone())
         values.push(.Number { value: std.json.Number { text: "${links.parent_id}" } })
     }
