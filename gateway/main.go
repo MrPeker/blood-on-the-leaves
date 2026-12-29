@@ -32,6 +32,10 @@ func required(name string) string {
 }
 
 func secretFile(name string) []byte {
+	return bytes.TrimSpace(privateFile(name))
+}
+
+func privateFile(name string) []byte {
 	file, err := os.Open(required(name))
 	if err != nil {
 		log.Fatal("cannot open ", name)
@@ -45,17 +49,20 @@ func secretFile(name string) []byte {
 	if err != nil {
 		log.Fatal("cannot read ", name)
 	}
-	return bytes.TrimSpace(data)
+	return data
 }
 
 func main() {
+	if len(os.Args) == 2 && (os.Args[1] == "smtp" || os.Args[1] == "smtp-check") {
+		os.Exit(sendSMTP(os.Args[1] == "smtp-check"))
+	}
 	if len(os.Args) == 2 && os.Args[1] == "receive" {
 		receiveLocal()
 		return
 	}
 	if len(os.Args) > 1 {
 		if len(os.Args) != 4 || os.Args[1] != "user" {
-			log.Fatal("usage: leaves-gateway user NAME reader|editor < password-file or leaves-gateway receive < message.eml")
+			log.Fatal("usage: leaves-gateway user NAME reader|editor < password-file or leaves-gateway receive|smtp < message.eml or leaves-gateway smtp-check")
 		}
 		if err := userLine(os.Args[2], os.Args[3], os.Stdin, os.Stdout); err != nil {
 			log.Fatal(err)

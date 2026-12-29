@@ -19,7 +19,7 @@ case "$1" in
   journal)
     leaves g scaffold Post title:string:unique body:rich_text
     leaves g scaffold Comment post:references author:string body:text
-    leaves g mailbox comments Comment post_id:route author:sender body:body
+    leaves g mailbox comments Comment post_id:route author:sender body:body --receipt
     leaves g scaffold Location post:references:unique place:string
     leaves g scaffold Masthead title:string --singleton
     leaves g routes Masthead --singular
@@ -76,7 +76,7 @@ case "$1" in
   board)
     leaves g scaffold Project name:string:unique
     leaves g scaffold Task title:string project:references done:boolean
-    leaves g mailbox tasks Task project_id:route title:subject done:false
+    leaves g mailbox tasks Task project_id:route title:subject done:false --receipt
     leaves g scaffold Brief project:references:unique summary:text
     leaves g routes Project Brief --singular
     leaves g routes Project Brief --singular --prefix=/api/v1 --only=show

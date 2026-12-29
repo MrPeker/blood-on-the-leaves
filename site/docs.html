@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.46.0/leaves-0.46.0.zip">Leaves 0.46.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.46.0.zip
-cd leaves-0.46.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.47.0/leaves-0.47.0.zip">Leaves 0.47.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.47.0.zip
+cd leaves-0.47.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -139,7 +139,7 @@ for post in posts {
       <h1>Optional references</h1>
       <p>An idea can exist before it belongs to a project. An optional reference stores a database NULL until you assign a project. A foreign key checks every assigned ID.</p>
       <h2>Create an unassigned idea</h2>
-      <p>Use Leaves 0.46 in a new directory. Generate the parent first. This example keeps the idea when a project is deleted.</p>
+      <p>Use Leaves 0.47 in a new directory. Generate the parent first. This example keeps the idea when a project is deleted.</p>
       <pre>leaves new planning
 cd planning
 leaves g scaffold Project name:string
@@ -315,7 +315,7 @@ assert first.len() == topics.len()</pre>
       <p>Use <code>posts_for_topic(id)</code> or <code>preload_posts_for_topic(rows)</code> for the reverse direction. Results use ascending target IDs. The map omits owners with no links.</p>
       <p>Call <code>app.resource_taggings.replace_topics_for_post(1, [1, 2])?</code> to set both links. Inside an existing transaction, use <code>replace_topics_for_post_in(mut tx, 1, [1, 2])?</code>. The writer preserves unchanged links. It runs model callbacks for created and deleted links.</p>
       <h2>Store a value on a link</h2>
-      <p>One topic can be the main subject of a post and a related subject of another post. Store that context on each tagging. Stop the server in the notes project. Back up the database. Run these commands with Leaves 0.46.</p>
+      <p>One topic can be the main subject of a post and a related subject of another post. Store that context on each tagging. Stop the server in the notes project. Back up the database. Run these commands with Leaves 0.47.</p>
       <pre>leaves g join_fields Tagging post:references topic:references context:string:default=Related
 leaves db:migrate
 leaves db:verify
@@ -389,7 +389,7 @@ leaves db:migrate</pre>
       <h1>Nested writes</h1>
       <p>Save a post and its comments in one transaction. If any change fails, the database rolls back the entire request.</p>
       <h2>Enable a collection</h2>
-      <p>Start in a new directory with Leaves 0.46. Generate the parent first. The child needs a reference to the parent.</p>
+      <p>Start in a new directory with Leaves 0.47. Generate the parent first. The child needs a reference to the parent.</p>
       <pre>leaves new notebook
 cd notebook
 leaves g scaffold Post title:string body:text
@@ -474,7 +474,7 @@ curl http://127.0.0.1:3200/projects/1/brief</pre>
       <h1>Optimistic locking</h1>
       <p>Two people open the same invoice. The first person saves a change. The second person still sees the old invoice. Optimistic locking checks the version at save time. It keeps the first change and gives the second person a chance to review it.</p>
       <h2>Try two edits</h2>
-      <p>Use Leaves 0.46 in a new directory. Put <code>--lock</code> last.</p>
+      <p>Use Leaves 0.47 in a new directory. Put <code>--lock</code> last.</p>
       <pre>leaves new billing
 cd billing
 leaves g scaffold Invoice number:integer --lock
@@ -637,7 +637,7 @@ python3 scripts/serve.py --gateways secrets/gateways.json</pre>
       <p>Each gateway checks the incoming host and supplies its configured origin to the app. Client headers cannot override the selection. Keep the app port and key private. A gateway with the shared key has access to every shard.</p>
       <p>The launcher requires one gateway for each host. It ignores global gateway profile settings in this mode. Put optional <a href="#monitoring">monitor ports</a> and <a href="#mailboxes">mailbox settings</a> in each profile. Give each relay a separate key. The launcher stops the service if a gateway or the app exits.</p>
       <h2>Plan for workers and connections</h2>
-      <p>With registered jobs, add <code>--worker-seconds 30</code>. For incoming mail, use <code>--mailbox-seconds 5</code>. Each enabled worker runs separately for each database. A missing worker stops startup. Set the target host when you enqueue work or revoke sessions.</p>
+      <p>With registered jobs, add <code>--worker-seconds 30</code>. For incoming mail, use <code>--mailbox-seconds 5</code>. For <a href="#smtp">outgoing mail</a>, use <code>--mail-seconds 60</code>. Each enabled worker runs separately for each database. A missing worker stops startup. Set the target host when you enqueue work or revoke sessions.</p>
       <p>The web app shares its worker limit across hosts. Each host can keep up to <code>LEAVES_DB_POOL</code> primary connections and the same number on the standby. Add one primary connection for each running worker. With two hosts and a pool size of four, allow eight primary web connections.</p>
       <p>To return to a single database, stop the service. Unset both shard variables. Set <code>PGDATABASE</code> and the single gateway variables. Start the launcher without <code>--gateways</code>. This change keeps the other databases intact.</p>
     </article>
@@ -1085,7 +1085,7 @@ leaves server</pre>
       <h1>Dates and currency</h1>
       <p>A visit has a calendar date and a cost. An expense has a date and an amount. Change your browser language to change the display. The saved date, amount and currency stay the same.</p>
       <h2>Save an expense</h2>
-      <p>Start in a new directory with Leaves 0.46. Generate an expense form with a US dollar amount.</p>
+      <p>Start in a new directory with Leaves 0.47. Generate an expense form with a US dollar amount.</p>
       <pre>leaves new ledger
 cd ledger
 leaves g scaffold Expense spent_on:date amount:money:USD description:string
@@ -1300,7 +1300,7 @@ let totals = selected.order("_sum", true)?.page(10)?.stats("amount")?</pre>
       <h1>Time zones</h1>
       <p>Use <code>datetime</code> to record an instant, such as a deadline. Forms show the time in the application zone. JSON and the database use Coordinated Universal Time (UTC). Use <a href="#formats">date</a> for a calendar day that stays the same in every zone.</p>
       <h2>Set the application time zone</h2>
-      <p>Install the host time zone data for named zones. For example, use the <code>tzdata</code> package on Linux. Start in a new directory with Leaves 0.46.</p>
+      <p>Install the host time zone data for named zones. For example, use the <code>tzdata</code> package on Linux. Start in a new directory with Leaves 0.47.</p>
       <pre>leaves new agenda
 cd agenda
 leaves g scaffold Event starts_at:datetime title:string --lock
@@ -1470,6 +1470,7 @@ rm "$jar"</pre>
 leaves mail:export</pre>
       <p>Read the exported messages under <code>tmp/mail</code>. Export keeps the messages in the database. Remove old exports when you finish. The queue accepts one simple ASCII address, a subject of 1 to 45 bytes and a plain text body. Command arguments can appear in shell history. Use test data.</p>
       <pre>app.mail("reader@example.invalid", "New entry", "Open the journal.")?</pre>
+      <p>Use <a href="#smtp">SMTP delivery</a> to submit mail directly to a server. To use sendmail instead, follow the instructions below. Choose one adapter for each worker.</p>
       <p>To deliver all queued messages, set <code>LEAVES_SENDMAIL</code> to the absolute path of a trusted, configured sendmail executable. Run <code>leaves mail:deliver</code>. The adapter writes the message to standard input with <code>-i -t</code>. Exit code zero means the adapter accepted the message. A failed command keeps it in the queue.</p>
       <p>If the worker stops while sending, check the delivery log before retrying. Inspect <code>SELECT id FROM leaves_mail WHERE claimed=1</code> with <code>leaves dbconsole</code>. Reset <code>claimed</code> only for undelivered messages. An incorrect reset can send duplicates.</p>
       <h2>Cache text by key</h2>
@@ -1477,6 +1478,40 @@ leaves mail:export</pre>
 let value = app.cache_read("intro")? ?? "Expired"
 app.cache_delete("intro")?</pre>
       <p>Call these functions from a database handler. The lifetime is in seconds. Expired entries return no value. Use <code>leaves cache:write intro Welcome 60</code>, <code>leaves cache:read intro</code> or <code>leaves cache:delete intro</code> from the command line. Clear the table with <code>leaves cache:clear</code>. Use a separate key for each user when content differs.</p>
+    </article>
+    <article id="smtp">
+      <h1>Send mail with SMTP</h1>
+      <p>Leaves keeps outgoing messages in the application database. A worker submits them to your mail server. A successful submission means that the server accepted the message. The server can still fail to deliver it to the recipient.</p>
+      <h2>Check the queue first</h2>
+      <p>Build the gateway with <code>make gateway</code>. Put <code>leaves-gateway</code> on PATH. Build your application and configure its database. Use a separate database and a test mail server for a trial.</p>
+      <pre>./app-server mail:status
+./app-server mail:export</pre>
+      <p>The export writes every queued message to <code>tmp/mail</code>. Protect those files. Remove them after inspection. Use <a href="#services">app.mail</a> to queue a message or <a href="#mailboxes">enable mailbox receipts</a>.</p>
+      <h2>Configure the mail server</h2>
+      <p>Replace the sample addresses. Use a sender that the server permits. Store the password on one line in a private file outside the project. Give only the service account read access.</p>
+      <pre>export LEAVES_SMTP_GATEWAY="$(command -v leaves-gateway)"
+export LEAVES_SMTP_ADDR=smtp.example.invalid:587
+export LEAVES_SMTP_FROM=notices@example.invalid
+export LEAVES_SMTP_TLS=starttls
+export LEAVES_SMTP_USER=notices@example.invalid
+export LEAVES_SMTP_PASSWORD_FILE=/run/secrets/smtp-password
+"$LEAVES_SMTP_GATEWAY" smtp-check</pre>
+      <p>Use absolute paths. Leave <code>LEAVES_SENDMAIL</code> unset. The check reads the settings and password file without contacting the server. Omit both account settings for a relay that requires no authentication. Leaves supports AUTH PLAIN only over verified TLS.</p>
+      <p>The default <code>starttls</code> mode requires an encrypted upgrade. Use <code>implicit</code> for TLS from the first byte, typically on port 465. Leaves checks the server name and certificate. For a private certificate authority, set <code>LEAVES_SMTP_CA_FILE</code> to its PEM file. This replaces the system trust roots for SMTP.</p>
+      <p>Use one plain ASCII address with a domain such as <code>reader@example.invalid</code>. The SMTP adapter accepts queued messages up to 8 MiB before encoding. It adds the date, sender and message ID.</p>
+      <h2>Run the worker</h2>
+      <p>Run <code>./app-server mail:deliver</code> to deliver pending messages until the first error. To attempt up to 100 pending messages and continue after errors, run <code>./app-server mail:work</code>. Both commands return an error if a submission fails.</p>
+      <p>For regular delivery, add <code>--mail-seconds 60</code> to your <a href="#deployment">service command</a>. Add <code>--mailbox-seconds 5</code> for inbound messages. With <a href="#shards">shards</a>, set delivery options in each host profile. For manual commands, set <code>LEAVES_SHARD</code> and the matching delivery options.</p>
+      <h2>Resolve an uncertain delivery</h2>
+      <p>Run <code>./app-server mail:status</code> to see message IDs and states. The <a href="#monitoring">monitor</a> shows counts without addresses or message text.</p>
+      <table>
+        <tr><th>State</th><th>Action</th></tr>
+        <tr><td>pending</td><td>Check settings and temporary server errors. The next run can try again.</td></tr>
+        <tr><td>claimed</td><td>A worker started delivery. If it stopped, check the relay log before <a href="#services">releasing its claim</a>.</td></tr>
+        <tr><td>held</td><td>The final response is unknown. Check the relay log. Workers skip this message.</td></tr>
+        <tr><td>failed</td><td>The server refused the envelope or data permanently, or the queued message is invalid. Correct the cause first.</td></tr>
+      </table>
+      <p>Replace <code>ID</code> with the number from the status command. If the server accepted a held message, run <code>./app-server mail:confirm ID</code> to remove it. If the server did not accept a held or failed message, use <code>./app-server mail:retry ID</code> to return it to pending. Leave an uncertain message on hold. A retry can send a duplicate.</p>
     </article>
     <article id="mailboxes">
       <h1>Inbound mail</h1>
@@ -1514,6 +1549,12 @@ leaves db:migrate</pre>
         <li>Map a text field to <code>sender</code>, <code>recipient</code>, <code>subject</code> or <code>body</code>. Include at least one such field. Use <code>true</code> or <code>false</code> for a Boolean.</li>
       </ul>
       <p>For the journal, the registration command is <code>leaves g mailbox comments Comment post_id:route author:sender body:body</code>. Edit the handler to add record permissions or change validation. Rebuild after changes.</p>
+      <h2>Queue a receipt</h2>
+      <p>Journal and Board include a receipt handler. For a new mailbox, add <code>--receipt</code> at the end of the generator command. For an existing handler, call <code>app.reply_in</code> after saving the record.</p>
+      <pre>app.reply_in(tx, message, "Task saved", "We saved your task.")?</pre>
+      <p>Set <code>LEAVES_MAILBOX_RECEIPTS=1</code> on the receiving gateway or local receive command before accepting the message. Leave it unset to keep replies off. Changing this setting does not change mail already queued.</p>
+      <p>The worker saves the receipt and the record together. A rollback keeps neither. A duplicate does not create a second receipt. The reply goes to the verified envelope sender. The gateway ignores <code>Reply-To</code> and suppresses receipts for automated messages, lists, bounces and senders in the mailbox domain.</p>
+      <p>Run <code>./app-server mail:export</code> to inspect the receipt locally. A separate <a href="#smtp">outgoing worker</a> submits it. SMTP receipts use an empty envelope return address to prevent bounce loops. Check that your relay accepts it.</p>
       <h2>Connect a trusted relay</h2>
       <p>The HTTPS endpoint is off by default. Use a relay that verifies the sender and supplies the actual envelope addresses. Every approved sender can write to all registered addresses unless your handler restricts access.</p>
       <p>Follow <a href="#deployment">HTTPS deployment</a>. Run the migration before startup. Set the recipient domain and a comma-separated list of exact sender addresses. Use a separate private key file. Keep it outside the project.</p>
@@ -1600,7 +1641,7 @@ curl http://127.0.0.1:3200/imports/projects \
       <h1>HTTPS deployment</h1>
       <p>Use this procedure on one isolated host. Test with disposable data first. Blood is <a href="https://blood-lang.org/">pre-alpha</a>. The optional Go gateway handles TLS and sign-in. Use a SQLite build or a <a href="#postgresql">libpq build</a>. The application runs in Blood. This release has no independent audit.</p>
       <h2>Build both executables</h2>
-      <p>In the framework source, use Blood 0.0.26 and Go 1.26.12. The release test also needs Python 3, a native C compiler and Go race detector support.</p>
+      <p>In the framework source, use Blood 0.0.26 and Go 1.26.12. The release test also needs Python 3, OpenSSL 3, a native C compiler and Go race detector support.</p>
       <pre>make leaves gateway
 export PATH="$PWD:$PATH"
 make test-production</pre>
@@ -1672,7 +1713,7 @@ curl -fsS http://127.0.0.1:9394/metrics</pre>
       </table>
       <h2>Check the queues</h2>
       <p>Check <code>leaves_queue_scrape_success</code> first. A value of 1 means the gateway received all counts. A value of 0 means the counts are unavailable. In that case the gateway omits the queue metrics. It keeps the HTTP and WebSocket metrics.</p>
-      <p>Read <code>leaves_jobs</code> by state. A <code>ready</code> job can run now. A <code>delayed</code> job waits for its start time or retry. A <code>failed</code> job has exhausted its retries. Check <code>leaves_job_schedules</code> for recurring schedules and <code>leaves_mail</code> for pending and claimed messages.</p>
+      <p>Read <code>leaves_jobs</code> by state. A <code>ready</code> job can run now. A <code>delayed</code> job waits for its start time or retry. A <code>failed</code> job has exhausted its retries. Check <code>leaves_job_schedules</code> for recurring schedules and <code>leaves_mail</code> for pending, claimed, held and failed messages.</p>
       <p>Gateways that share one database report the same queues. Use a single copy of those counts. If ready jobs accumulate, check the <a href="#jobs">worker</a>. If mail accumulates, check <a href="#services">mail delivery</a>.</p>
     </article>
     <article id="shared-sessions">
@@ -1890,6 +1931,7 @@ leaves build</pre>
       <p>Use <code>leaves about</code> to verify the environment. The local HTTP server has no TLS. Use disposable credentials only.</p>
       <h2>Test the framework</h2>
       <p>Run <code>make test</code> in the Leaves source directory. The Python integration test compiles a temporary project and runs it on a local port. Run <code>make test-postgres</code> as a non-root user with PostgreSQL 15 tools on PATH. It creates a temporary server with three databases and checks the blog and both examples.</p>
+      <p>Run <code>make test-production</code> to test HTTPS and <a href="#smtp">outgoing mail</a> with a local TLS server. The test uses disposable credentials and delivers no mail externally.</p>
       <p>Use <code>make test-clusters</code> to check separate servers, credentials, console commands and reconnects.</p>
       <p>Run <code>make test-shards</code> to check host selection, workers, mail, sessions and standby reads on both HTTPS examples. Install the tools for the replica and native tests first.</p>
       <p>Use <code>make test-replica</code> with <code>pg_basebackup</code> to check both examples with a temporary standby.</p>
@@ -1949,6 +1991,9 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.47.0</h2>
+      <p>Submit queued mail through <a href="#smtp">SMTP</a>. Journal and Board can queue a receipt when a mailbox saves a record. Both features require explicit configuration.</p>
+      <p>Stop workers and back up the database. Copy <code>app/delivery.blood</code>, <code>app/inbound.blood</code> and <code>app/monitoring.blood</code> from a new project. Update the launcher and rebuild the gateway and application together. Version 0.46 databases need no schema change. Existing pending messages stay in the queue. Check them before enabling delivery.</p>
       <h2>0.46.0</h2>
       <p>Open pages can <a href="#reconnect">recover missed broadcasts</a> from the last 256 messages. Journal and Board use this behavior for feeds and record pages. Update the gateway and merge <code>app/assets/javascripts/leaves.js</code> from a fresh application. Run <code>leaves assets:precompile</code> and rebuild the application. Version 0.45 databases need no new migrations.</p>
       <h2>0.45.0</h2>

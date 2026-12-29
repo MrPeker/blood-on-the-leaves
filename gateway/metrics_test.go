@@ -143,3 +143,34 @@ func TestUpstreamTimeoutAndInvalidQueueData(t *testing.T) {
 		t.Fatal("readiness ignored deadline")
 	}
 }
+
+func TestDeliveryCounters(t *testing.T) {
+	const counts = `{"ready":0,"delayed":0,"failed":0,"schedules":0,"mail_pending":3,"mail_claimed":1`
+	for _, test := range []struct {
+		extra string
+		valid bool
+	}{
+		{"", true},
+		{`,"mail_failed":1,"mail_held":2`, true},
+		{`,"mail_failed":1`, false},
+		{`,"mail_failed":-1,"mail_held":2`, false},
+		{`,"mail_failed":null,"mail_held":2`, false},
+	} {
+		expected := counts + test.extra + "}"
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, expected) }))
+		u, _ := url.Parse(server.URL)
+		gate := newGateway("test.invalid", "unused", u, &accounts{})
+		values, ok := gate.probe(t.Context(), true)
+		server.Close()
+		if ok != test.valid {
+			t.Fatal("unexpected scrape status", test)
+		}
+		body := newMetrics().render(values)
+		if strings.Contains(body, `leaves_mail{state="held"} 2`) != (test.valid && test.extra != "") {
+			t.Fatal("unexpected held count", test)
+		}
+		if !test.valid && strings.Contains(body, "leaves_mail{") {
+			t.Fatal("partial data published")
+		}
+	}
+}

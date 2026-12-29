@@ -394,6 +394,11 @@ def verify_relay(app, env, ctx, port, call, editor, reader, project):
     (task,) = rows
     assert task["project_id"] == project and not task["done"]
     assert psql(env, "SELECT state,attempts FROM leaves_inbound") == "delivered|1"
+    receipt = psql(env, "SELECT message FROM leaves_mail WHERE claimed=0")
+    assert receipt.count("Auto-Submitted: auto-replied") == 1
+    assert "In-Reply-To: <relay@example.invalid>" in receipt
+    assert f"We saved your task as #{task['id']}." in receipt
+    assert "Sensitive note" not in receipt
     assert (
         subprocess.check_output(
             ["./app-server", "mailbox:source", "1"], cwd=app, env=env
@@ -572,6 +577,7 @@ def verify_service(base, options):
         "LEAVES_MAILBOX_KEY_FILE": str(mailbox_key),
         "LEAVES_MAILBOX_DOMAIN": "inbox.example.invalid",
         "LEAVES_MAILBOX_SENDERS": "ada@example.invalid",
+        "LEAVES_MAILBOX_RECEIPTS": "1",
         "LEAVES_MONITOR_PORT": str(monitor_port),
         "LEAVES_ACCESS_LOG": "json",
     }
@@ -839,7 +845,9 @@ def verify_service(base, options):
         report = monitor(monitor_port, "/metrics")
         assert "leaves_queue_scrape_success 1\n" in report
         assert 'leaves_jobs{state="delayed"} 1\n' in report
-        assert 'leaves_mail{state="pending"} 1\n' in report
+        assert 'leaves_mail{state="pending"} 2\n' in report
+        assert 'leaves_mail{state="failed"} 0\n' in report
+        assert 'leaves_mail{state="held"} 0\n' in report
         assert 'route="/projects/{id}/notes"' in report
         assert 'route="/projects/{id}/tasks/{child_id}/notes/{nested_2}"' in report
     logs = log_path.read_text()

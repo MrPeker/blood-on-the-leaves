@@ -2,7 +2,7 @@
 
 Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite by default. You can generate a PostgreSQL application for development and testing.
 
-[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.46.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.46.0/leaves-0.46.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
+[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.47.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.47.0/leaves-0.47.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
 
 ## Run a blog
 
@@ -522,7 +522,7 @@ Run `./app-server sessions:revoke USER` to end an account’s database sessions.
 
 Read the [deployment instructions](https://leaves.mrpeker.com/docs#deployment) and the [recovery procedure](https://leaves.mrpeker.com/docs#recovery) before enabling production mode. The SQLite and libpq examples include `scripts/serve.py`. Copy it to custom apps. SQLite apps also need `scripts/database.py`.
 
-Run `make test-production` to build the examples, run the database checks, and test the gateway with a real Blood process over HTTPS. This requires Go with the race detector and a native compiler.
+Run `make test-production` to build the examples, run the database checks, and test the gateway with a real Blood process over HTTPS. This requires Go with the race detector, a native compiler and OpenSSL 3. The SMTP tests use a temporary local server.
 
 ## Receive mail
 
@@ -533,13 +533,23 @@ In a new application, generate the models and mailbox together.
 ```sh
 leaves g scaffold Project name:string
 leaves g scaffold Task title:string project:references done:boolean
-leaves g mailbox tasks Task project_id:route title:subject done:false
+leaves g mailbox tasks Task project_id:route title:subject done:false --receipt
 leaves db:migrate
 ```
 
 Edit `app/mailboxes/tasks.blood` to check record permissions or change the mapping. A local process can pipe a message to `leaves-gateway receive`. For HTTPS, first configure a trusted relay that verifies each sender. The relay endpoint is off by default.
 
 Use `./app-server mailbox:work` to process messages. Run `./app-server mailbox:status` to check delivery. The worker keeps completed messages and duplicate keys for 30 days. Protect the database and backups.
+
+Add `--receipt` to generate a call to `app.reply_in`. Set `LEAVES_MAILBOX_RECEIPTS=1` on the receiving gateway to enable it for new mail. The worker queues the reply to the verified sender in the same transaction as the new record. A duplicate or rejected message produces no reply. The gateway suppresses receipts for lists, automated messages, bounces and senders in the mailbox domain.
+
+## Deliver outgoing mail
+
+Use `app.mail(to, subject, body)` in a database handler. Run `./app-server mail:status` to list message IDs and states. Run `./app-server mail:export` to inspect the queue under `tmp/mail` without sending anything.
+
+Choose one adapter. Set `LEAVES_SENDMAIL` to an absolute executable path or configure [SMTP delivery](https://leaves.mrpeker.com/docs#smtp). SMTP requires verified TLS. Use `leaves-gateway smtp-check` to check settings locally. The check does not authenticate with a remote server.
+
+Run `./app-server mail:deliver` to submit pending messages until an error occurs. For periodic delivery, add `--mail-seconds 60` to the service command. Each `mail:work` run attempts up to 100 messages. Check the relay log before retrying. An uncertain SMTP delivery stays on hold. For a held message that the server accepted, run `./app-server mail:confirm ID`. Use `./app-server mail:retry ID` only for an undelivered held or failed message.
 
 ## Monitor the gateway
 
@@ -637,7 +647,9 @@ Leaves and the two examples use the [MIT + No Capture License, version 1.1](LICE
 
 ## Upgrading
 
-Install 0.46 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
+Install 0.47 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
+
+Version 0.47 adds SMTP delivery and optional mailbox receipts. Stop the workers. Update `app/delivery.blood`, `app/inbound.blood`, `app/monitoring.blood` and `scripts/serve.py`. Rebuild the application and gateway. No new migration is necessary from 0.46. Inspect pending mail before enabling the worker. See [Send mail with SMTP](https://leaves.mrpeker.com/docs#smtp).
 
 Version 0.46 adds bounded message recovery. Update the gateway and merge `app/assets/javascripts/leaves.js` from a fresh application. Run `leaves assets:precompile` and rebuild the application. Version 0.45 databases need no new migrations. Use the same gateway key and database session store on each gateway for one origin.
 
@@ -686,6 +698,6 @@ The design draws on the [Rails guides](https://guides.rubyonrails.org/). Leaves 
 | Models | Typed CRUD, optimistic locking, filters, association preloading, read-only association chains, many-to-many links with extra fields and ID lists, optional links with deletion rules, polymorphic references with one or many children, one-to-one and collection writes, optional child replacement, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination, decimal arithmetic, filtered decimal summaries, grouped counts, grouped statistics, total filters and constraints | Adding parent types without a schema change, filtering and reporting on different measures in one group query, cross-database associations, vertical partitioning and multiple replicas per primary |
 | Controllers and views | Singular, multi-level nested and shallow resource routes, host and subdomain rules, prefixes, action filters, named paths, polymorphic paths and URLs, standalone pages, HTML forms, JSON, PATCH, custom routes, local and shared HTTPS sessions, origin checks, one-time notices, English and Turkish pages, calendar dates, UTC timestamps with application and account time zones, exact decimals with configurable precision and scale, fixed-currency amounts, translation helpers and development page refresh | Mounted engines and code reload within a running process |
 | Operations | SQLite and PostgreSQL migrations, pooled PostgreSQL connections with verified TLS, host-based sharding across independent clusters and optional standby reads, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery, a service launcher, JSON access logs, health checks and local Prometheus metrics | Multi-node orchestration, distributed tracing, alerts and disaster recovery drills at scale |
-| Other Rails components | Shared layout, fingerprinted assets, automatic stylesheet updates, CSS and script references, binary attachments, inbound mailboxes, outgoing mail queue, sendmail adapter, cache, inline formatting, named and per-record WebSocket subscriptions, ordered JSON broadcasts, reconnects with bounded replay, transactional channel actions and reader/editor roles | Provider-specific mail adapters, automatic replies, visual editor, durable consumer acknowledgments and long-term event storage, account recovery, per-record permissions |
+| Other Rails components | Shared layout, fingerprinted assets, automatic stylesheet updates, CSS and script references, binary attachments, inbound mailboxes, outgoing mail queue, SMTP and sendmail delivery, optional mailbox receipts, cache, inline formatting, named and per-record WebSocket subscriptions, ordered JSON broadcasts, reconnects with bounded replay, transactional channel actions and reader/editor roles | Provider-specific mail APIs, multipart outgoing mail, visual editor, durable consumer acknowledgments and long-term event storage, account recovery, per-record permissions |
 
 This release is experimental. It has no independent security audit, load certification or high-availability guarantee. Only the tested compiler version is supported. The Blood project describes its runtime as pre-alpha. See the [upstream notes](https://github.com/anomalyco/blood/tree/v0.0.26) before using it.

@@ -14,10 +14,12 @@ priv struct QueueDepth {
     schedules: i64,
     mail_pending: i64,
     mail_claimed: i64,
+    mail_held: i64,
+    mail_failed: i64,
 }
 
 priv fn queue_metrics() -> http.Response needs { sql.Db } fails { sql.Error } {
-    let mail = "(SELECT count(*) FROM leaves_mail WHERE claimed=0) AS mail_pending, (SELECT count(*) FROM leaves_mail WHERE claimed<>0) AS mail_claimed"
+    let mail = "(SELECT count(*) FROM leaves_mail WHERE claimed=0) AS mail_pending, (SELECT count(*) FROM leaves_mail WHERE claimed=1) AS mail_claimed, (SELECT count(*) FROM leaves_mail WHERE claimed=2) AS mail_held, (SELECT count(*) FROM leaves_mail WHERE claimed=3) AS mail_failed"
     // A project without job handlers can still have queues from an older build.
     let query = if job_names().is_empty() && !has_table("leaves_jobs")? && !has_table("leaves_schedules")? {
         "SELECT 0 AS ready, 0 AS delayed, 0 AS failed, 0 AS schedules, $mail"

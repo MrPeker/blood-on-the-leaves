@@ -29,18 +29,20 @@ var mailDomain = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0
 var messageID = regexp.MustCompile(`^<[^<>\s@]+@[^<>\s@]+>$`)
 
 type mailPolicy struct {
-	domain  string
-	senders map[string]bool
-	key     string
+	domain   string
+	receipts bool
+	senders  map[string]bool
+	key      string
 }
 
 type inboundMail struct {
-	Sender    string `json:"sender"`
-	Recipient string `json:"recipient"`
-	Subject   string `json:"subject"`
-	Body      string `json:"body"`
-	Source    []byte `json:"source"`
-	Digest    string `json:"digest"`
+	Sender    string  `json:"sender"`
+	Recipient string  `json:"recipient"`
+	Subject   string  `json:"subject"`
+	Body      string  `json:"body"`
+	Source    []byte  `json:"source"`
+	Digest    string  `json:"digest"`
+	ReplyID   *string `json:"reply_id,omitempty"`
 }
 
 func newMailPolicy(domain, senders string) (*mailPolicy, error) {
@@ -121,11 +123,43 @@ func (p *mailPolicy) decode(from, to string, src io.Reader) ([]byte, error) {
 	} else {
 		io.WriteString(digest, "id\x00"+id)
 	}
-	payload, err := json.Marshal(inboundMail{Sender: from, Recipient: to, Subject: subject, Body: body, Source: raw, Digest: hex.EncodeToString(digest.Sum(nil))})
+	envelope := inboundMail{Sender: from, Recipient: to, Subject: subject, Body: body, Source: raw, Digest: hex.EncodeToString(digest.Sum(nil))}
+	if p.receipts && receiptAllowed(h, from, p.domain, id) {
+		envelope.ReplyID = &id
+	}
+	payload, err := json.Marshal(envelope)
 	if err != nil || len(payload) > 1<<20 {
 		return nil, largeMessage
 	}
 	return payload, nil
+}
+
+// Only use the authenticated envelope sender. Suppress receipts for
+// automation, lists, bounces and addresses routed back to this mailbox.
+func receiptAllowed(h textproto.MIMEHeader, from, domain, id string) bool {
+	if !validAddress(from) || (id != "" && (len(id) > 254 || !replyID.MatchString(id))) {
+		return false
+	}
+	local, senderDomain, _ := strings.Cut(strings.ToLower(from), "@")
+	if senderDomain == domain || local == "mailer-daemon" || local == "postmaster" {
+		return false
+	}
+	if v := h.Values("Auto-Submitted"); len(v) > 1 || (len(v) == 1 && !strings.EqualFold(v[0], "no")) {
+		return false
+	}
+	if v := h.Values("Return-Path"); len(v) > 1 || (len(v) == 1 && v[0] != "<"+from+">") {
+		return false
+	}
+	for key := range h {
+		if strings.HasPrefix(key, "List-") {
+			return false
+		}
+		switch key {
+		case "Precedence", "X-Auto-Response-Suppress", "X-Autoreply", "X-Autorespond", "Mailing-List":
+			return false
+		}
+	}
+	return true
 }
 
 // Extract the first plain text body. Preserve attachments only in the raw source.

@@ -20,7 +20,7 @@ pub fn process(mut tx: app.Transaction, @record: i64, message: app.InboundMail) 
     let input = app.resource_@table.Input {
 @fields    }
     if !app.resource_@table.valid(input) { fail .Usage }
-    let _ = app.resource_@table.create_in(mut tx, input)?
+@save
 }
 "###
 
@@ -51,7 +51,13 @@ priv fn add_mailbox(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fa
     let seen: Vec<str> = []
     let targeted = false
     let content = false
-    for spec in args[4..args.len()] {
+    let receipt = args[args.len()-1] == "--receipt"
+    let end = if receipt { args.len()-1 } else { args.len() }
+    if receipt && !std.sys.Fs.read_text("app/inbound.blood")?.contains("pub fn reply_in(") {
+        std.sys.Stdio.eprintln("Update app/inbound.blood and app/delivery.blood before generating receipts.")
+        return 1
+    }
+    for spec in args[4..end] {
         let pair = spec.split(":")
         if pair.len() != 2 || !identifier(pair[0]) || seen.contains(pair[0]) { fail std.Malformed { at: 0 } }
         let key = pair[0]
@@ -86,7 +92,14 @@ priv fn add_mailbox(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fa
         std.sys.Stdio.eprintln("Map every input field and include a message field.")
         return 1
     }
-    let handler = MAILBOX_HANDLER.replace("@name", name).replace("@table", table).replace("@fields", fields)
+    let create = "app.resource_$table.create_in(mut tx, input)?"
+    let save = if receipt {
+        let label = base.replace("_", " ")
+        "    let row = $create\n    app.reply_in(tx, message, \"Record saved\", \"We saved your $label as #$${row.id}.\")?"
+    } else {
+        "    let _ = $create"
+    }
+    let handler = MAILBOX_HANDLER.replace("@save", save).replace("@name", name).replace("@table", table).replace("@fields", fields)
         .replace("@record", if targeted { "record" } else { "_record" })
     let route = "    routes.push(MailRoute { name: \"$name\", targeted: $targeted })\n"
     let branch = "        \"$name\" => mailbox_$name.process(mut tx, record, message)?,\n"
@@ -110,6 +123,18 @@ pub struct InboundMail {
     pub body: str,
     pub source: str,
     pub digest: str,
+    pub reply_id: Option<str> = .None,
+}
+
+// Only a trusted, opted-in relay can mark a message as eligible for a reply.
+pub fn reply_in(tx: Transaction, message: InboundMail, subject: str, body: str) needs { sql.Db } fails { sql.Error } {
+    let .Some(id) = message.reply_id else { return }
+    let headers = "Auto-Submitted: auto-replied\r\nX-Auto-Response-Suppress: All\r\n"
+    if !id.is_empty() {
+        if id.len() > 254 || !id.starts_with("<") || !id.ends_with(">") || id.contains("\n") || id.contains("\r") || id.contains("\0") { fail .Usage }
+        headers.push("In-Reply-To: $id\r\n")
+    }
+    provide { sql.InTx(tx.id()) } { queue_letter(message.sender, subject, body, .Some(headers))? }
 }
 
 priv struct MailRoute { name: str, targeted: bool }

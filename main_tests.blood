@@ -334,10 +334,13 @@ test "mailbox generation checks model fields and preserves existing routes and h
         let config = std.sys.Fs.read_text("config/mailboxes.blood")?
         assert config.contains("mailbox_notes.process")
         assert std.sys.Fs.read_text("app/mailboxes/notes.blood")?.contains("resource_notes.create_in")
+        assert !std.sys.Fs.read_text("app/mailboxes/notes.blood")?.contains("reply_in")
         std.sys.write_text("app/mailboxes/notes.blood", "edited")?
         assert add_mailbox(args)? == 1
         assert std.sys.Fs.read_text("config/mailboxes.blood")? == config
         assert std.sys.Fs.read_text("app/mailboxes/notes.blood")? == "edited"
+        assert add_mailbox(["g", "mailbox", "desk", "Note", "title:subject", "done:false", "--receipt"])? == 0
+        assert std.sys.Fs.read_text("app/mailboxes/desk.blood")?.contains("app.reply_in(tx, message,")
     }
 }
 

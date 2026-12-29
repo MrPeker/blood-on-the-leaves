@@ -11,7 +11,19 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
+MAIL_KEYS = (
+    "LEAVES_SENDMAIL",
+    "LEAVES_SMTP_GATEWAY",
+    "LEAVES_SMTP_ADDR",
+    "LEAVES_SMTP_TLS",
+    "LEAVES_SMTP_CA_FILE",
+    "LEAVES_SMTP_FROM",
+    "LEAVES_SMTP_USER",
+    "LEAVES_SMTP_PASSWORD_FILE",
+)
+
 PROFILE_KEYS = (
+    *MAIL_KEYS,
     "LEAVES_ORIGIN",
     "LEAVES_LISTEN",
     "LEAVES_USERS",
@@ -21,6 +33,7 @@ PROFILE_KEYS = (
     "LEAVES_MAILBOX_KEY_FILE",
     "LEAVES_MAILBOX_DOMAIN",
     "LEAVES_MAILBOX_SENDERS",
+    "LEAVES_MAILBOX_RECEIPTS",
 )
 
 
@@ -133,6 +146,30 @@ def task_environment(env, host, prefixes):
     return {**settings, "LEAVES_SHARD": host}
 
 
+def delivery_settings(parser, profile):
+    settings = {k: v for k, v in profile.items() if k in MAIL_KEYS}
+    sendmail = "LEAVES_SENDMAIL" in settings
+    if sendmail and len(settings) != 1:
+        parser.error("Choose one delivery adapter per host")
+    key = "LEAVES_SENDMAIL" if sendmail else "LEAVES_SMTP_GATEWAY"
+    check_path(parser, settings, key)
+    if not os.access(settings[key], os.X_OK):
+        parser.error(f"Set {key} to an executable")
+    if not sendmail:
+        try:
+            check = subprocess.run(
+                [settings[key], "smtp-check"],
+                env=settings,
+                check=False,
+                timeout=10,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            parser.error("Cannot run the SMTP configuration check")
+        if check.returncode:
+            parser.error("Check the SMTP configuration")
+    return settings
+
+
 def stop(process):
     if process.poll() is None:
         process.terminate()
@@ -151,8 +188,13 @@ def main():
     )
     parser.add_argument("--worker-seconds", type=int)
     parser.add_argument("--mailbox-seconds", type=int)
+    parser.add_argument("--mail-seconds", type=int)
     args = parser.parse_args()
-    schedules = {"jobs": args.worker_seconds, "mailbox": args.mailbox_seconds}
+    schedules = {
+        "jobs": args.worker_seconds,
+        "mailbox": args.mailbox_seconds,
+        "mail": args.mail_seconds,
+    }
     if any(seconds is not None and seconds < 1 for seconds in schedules.values()):
         parser.error("Worker interval must be positive")
     os.umask(0o077)
@@ -168,6 +210,12 @@ def main():
         parser.error("Set PORT")
     targets = profiles(parser, adapter, args.gateways)
     prefixes = database_prefixes(parser, adapter, targets)
+    shared = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in PROFILE_KEYS
+        and not k.startswith(("LEAVES_MAILBOX_", "LEAVES_SMTP_"))
+    }
     if adapter == "sqlite":
         subprocess.run(
             [
@@ -177,12 +225,8 @@ def main():
                 os.environ["LEAVES_DATABASE"],
             ],
             check=True,
+            env=shared,
         )
-    shared = {
-        k: v
-        for k, v in os.environ.items()
-        if k not in PROFILE_KEYS and not k.startswith("LEAVES_MAILBOX_")
-    }
     app_env = {
         k: v
         for k, v in shared.items()
@@ -192,6 +236,9 @@ def main():
     for host, profile in targets.items():
         env = task_environment(app_env, host, prefixes)
         checks = ["db:verify"]
+        if args.mail_seconds:
+            delivery = delivery_settings(parser, profile)
+            checks.append("mail:status")
         if args.worker_seconds:
             checks.append("jobs:status")
         if args.mailbox_seconds or profile.get("LEAVES_MAILBOX_KEY_FILE"):
@@ -207,7 +254,8 @@ def main():
                 sys.exit(f"{host or 'default'} {command} failed. Stopping startup.")
         for name, seconds in schedules.items():
             if seconds is not None:
-                tasks[host, name] = (env, seconds)
+                worker_env = {**env, **delivery} if name == "mail" else env
+                tasks[host, name] = (worker_env, seconds)
     stopping = False
 
     def shutdown(*_):
@@ -255,8 +303,9 @@ def main():
             )
         }
         for profile in targets.values():
+            inbound = {k: v for k, v in profile.items() if k not in MAIL_KEYS}
             children.append(
-                subprocess.Popen([args.gateway], env={**gateway_env, **profile})
+                subprocess.Popen([args.gateway], env={**gateway_env, **inbound})
             )
         due = dict.fromkeys(tasks, time.monotonic())
         while not stopping:

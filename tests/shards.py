@@ -188,6 +188,7 @@ def gateways(base, name, options):
                 "LEAVES_MAILBOX_KEY_FILE": secret(base / f"{host}.mail"),
                 "LEAVES_MAILBOX_DOMAIN": "inbox.example.invalid",
                 "LEAVES_MAILBOX_SENDERS": "ada@example.invalid",
+                "LEAVES_MAILBOX_RECEIPTS": "1" if host == HOSTS[0] else "0",
             }
         )
     manifest = base / "gateways.json"
@@ -437,6 +438,8 @@ def verify_service(base, name, options, connections):
                 time.sleep(0.1)
             else:
                 raise AssertionError("Mailbox worker did not deliver the letter")
+            pending = task(app, {**env, "LEAVES_SHARD": HOSTS[i]}, "mail:status")
+            assert pending.splitlines()[1:] == (["1 pending"] if i == 0 else [])
         if not journal:
             task(
                 app,

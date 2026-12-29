@@ -2243,6 +2243,8 @@ def check_journal_metrics(app, options):
                 "schedules": 0,
                 "mail_pending": 0,
                 "mail_claimed": 0,
+                "mail_held": 0,
+                "mail_failed": 0,
             }
 
 
@@ -2620,7 +2622,7 @@ def verify_mailbox(app, options, prefix, channel):
     sender = "ada@example.invalid"
     raw = b"From: ada@example.invalid\r\nSubject: New task\r\n\r\nMail <text>\r\n"
 
-    def receive(local, *, ok=True, source=raw):
+    def receive(local, *, ok=True, source=raw, receipt=False):
         recipient = f"{local}@inbox.example.invalid"
         # Exercise the trusted input contract, including builds without the Go gateway.
         envelope = {
@@ -2631,16 +2633,23 @@ def verify_mailbox(app, options, prefix, channel):
             "source": base64.b64encode(source).decode(),
             "digest": hashlib.sha256(recipient.encode() + source).hexdigest(),
         }
+        if receipt:
+            envelope["reply_id"] = "<abc@example.invalid>"
         return command("receive", data=json.dumps(envelope).encode(), ok=ok)
+
+    def letters():
+        return subprocess.check_output(
+            ["./app-server", "mail:status"], cwd=app, env={**ENV, **options}
+        ).splitlines()[1:]
 
     for suffix in ("", "+0", "+01", "+-1", "+1+2", "+9223372036854775808"):
         receive(prefix + suffix, ok=False)
     receive("unregistered+1", ok=False)
-    assert receive(prefix + "+1") == b"Queued\n"
+    assert receive(prefix + "+1", receipt=True) == b"Queued\n"
     assert receive(prefix + "+1") == b"Duplicate\n"
     assert command("source", "1") == raw
     assert b"1 pending 0" in command("status")
-    assert receive(prefix + "+999999") == b"Queued\n"
+    assert receive(prefix + "+999999", receipt=True) == b"Queued\n"
     path = "/" + prefix
     with server(app, **options) as port:
         request(port, "POST", "/_leaves/inbound", 404, {}, **{"X-Leaves-Relay": "1"})
@@ -2656,9 +2665,19 @@ def verify_mailbox(app, options, prefix, channel):
     command("retry", "1", ok=False)
     status = command("status")
     assert b"1 delivered 1" in status and sender.encode() not in status
+    assert letters() == [b"1 pending"]
+    subprocess.run(
+        ["./app-server", "mail:export"], cwd=app, env={**ENV, **options}, check=True
+    )
+    receipt = (app / "tmp/mail/1.eml").read_bytes()
+    assert b"To: ada@example.invalid\r\n" in receipt
+    assert b"Auto-Submitted: auto-replied\r\n" in receipt
+    assert b"In-Reply-To: <abc@example.invalid>\r\n" in receipt
+    assert b"Mail <text>" not in receipt
     with server(app, **options) as port:
         rows = request(port, "GET", path, 200)
         (new,) = [row for row in rows if row not in before]
+        assert f"We saved your {prefix[:-1]} as #{new['id']}.".encode() in receipt
         if prefix == "tasks":
             assert (
                 new["title"] == "New task"
@@ -2687,7 +2706,11 @@ def verify_mailbox(app, options, prefix, channel):
     # Fail the delivery receipt after the insert, then recover the expired claim.
     db_path = app / "development.sqlite3"
     assert (
-        receive("tasks+1", source=b"Message-ID: <retry@example.invalid>\r\n" + raw)
+        receive(
+            "tasks+1",
+            source=b"Message-ID: <retry@example.invalid>\r\n" + raw,
+            receipt=True,
+        )
         == b"Queued\n"
     )
     with sqlite3.connect(db_path) as db:
@@ -2696,6 +2719,7 @@ def verify_mailbox(app, options, prefix, channel):
         )
     command("work", ok=False)
     assert command("work") == b""
+    assert letters() == [b"1 pending"]
     with sqlite3.connect(db_path) as db:
         assert db.execute(
             "SELECT count(*) FROM tasks WHERE title='New task'"
@@ -2721,6 +2745,7 @@ def verify_mailbox(app, options, prefix, channel):
     command("source", "1", ok=False)
     assert b"delivered" in command("work")
     assert f"{ident} delivered 3".encode() in command("status")
+    assert len(letters()) == 2
     with server(app, **options) as port:
         (new,) = [
             row
@@ -2992,6 +3017,9 @@ if __name__ == "__main__":
             build(Path(tmp))
             verify(Path(tmp))
             if "--production" in sys.argv:
+                from outgoing import verify_outgoing
+
+                verify_outgoing(Path(tmp) / "board")
                 subprocess.run(
                     ["go", "test", "-race", "-count=1", "./..."],
                     cwd=CLI.parent / "gateway",

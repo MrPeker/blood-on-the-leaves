@@ -132,8 +132,10 @@ func (m *gatewayMetrics) render(queues map[string]*int64) string {
 		}
 		gauge("job_schedules", *queues["schedules"])
 		fmt.Fprintln(&b, "# TYPE leaves_mail gauge")
-		for _, state := range []string{"pending", "claimed"} {
-			fmt.Fprintf(&b, "leaves_mail{state=%q} %d\n", state, *queues["mail_"+state])
+		for _, state := range []string{"pending", "claimed", "held", "failed"} {
+			if count := queues["mail_"+state]; count != nil {
+				fmt.Fprintf(&b, "leaves_mail{state=%q} %d\n", state, *count)
+			}
 		}
 	}
 	return b.String()
@@ -179,6 +181,17 @@ func (g *gateway) probe(ctx context.Context, queues bool) (map[string]*int64, bo
 		n := values[name]
 		if n == nil || *n < 0 {
 			return nil, false
+		}
+	}
+	// Older apps report only pending and claimed. Never present missing
+	// measurements as zeros during a rolling upgrade.
+	_, held := values["mail_held"]
+	_, failed := values["mail_failed"]
+	if held || failed {
+		for _, name := range []string{"mail_held", "mail_failed"} {
+			if n := values[name]; n == nil || *n < 0 {
+				return nil, false
+			}
 		}
 	}
 	return values, true

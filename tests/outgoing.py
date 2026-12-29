@@ -1,0 +1,388 @@
+"""Exercise delivery from generated apps over loopback TLS. Never use a real relay."""
+
+import base64
+import secrets
+import socket
+import sqlite3
+import ssl
+import subprocess
+import sys
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from email import policy
+from email.parser import BytesParser
+from http.client import HTTPConnection
+from pathlib import Path
+
+from integration import CLI, ENV
+
+GATEWAY = CLI.with_name("leaves-gateway")
+FROM = "leaves@example.invalid"
+TO = "ada@example.invalid"
+
+
+def port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return str(sock.getsockname()[1])
+
+
+def certificate(folder):
+    cert, key = folder / "cert.pem", folder / "key.pem"
+    subprocess.run(
+        [
+            "openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-noenc",
+            "-days",
+            "1",
+            "-subj",
+            "/CN=localhost",
+            "-addext",
+            "subjectAltName=IP:127.0.0.1",
+            "-keyout",
+            key,
+            "-out",
+            cert,
+        ],
+        env=ENV,
+        capture_output=True,
+        check=True,
+    )
+    return cert, key
+
+
+@contextmanager
+def relay(env, *, mode="starttls", result="ok", sender=FROM):
+    # This peer understands one SMTP transaction. It checks the order of
+    # STARTTLS, authentication, envelope and DATA on the actual TCP connection.
+    received = []
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(env["LEAVES_CERT"], env["LEAVES_KEY"])
+    password = Path(env["LEAVES_SMTP_PASSWORD_FILE"]).read_bytes().strip()
+
+    def accept():
+        with listener.accept()[0] as sock:
+            sock.settimeout(12)
+            conn = sock
+            reader = None
+
+            def reply(value):
+                conn.sendall(value + b"\r\n")
+
+            def expect(value):
+                assert reader.readline(1024) == value + b"\r\n", (
+                    "Unexpected SMTP command"
+                )
+
+            def greet():
+                reply(b"220 example.invalid ESMTP")
+                expect(b"EHLO example.invalid")
+
+            try:
+                if mode == "starttls":
+                    reader = conn.makefile("rb")
+                    greet()
+                    if result == "no-tls":
+                        reply(b"250 example.invalid")
+                        assert not reader.read(1)
+                        return
+                    reply(b"250-example.invalid\r\n250 STARTTLS")
+                    expect(b"STARTTLS")
+                    reply(b"220 ready")
+                    reader.close()
+                try:
+                    conn = tls.wrap_socket(sock, server_side=True)
+                except ssl.SSLError:
+                    if result == "untrusted":
+                        return
+                    raise
+                assert result != "untrusted"
+                reader = conn.makefile("rb")
+                if mode == "implicit":
+                    greet()
+                else:
+                    expect(b"EHLO example.invalid")
+                reply(b"250-example.invalid\r\n250 AUTH PLAIN")
+                expect(b"AUTH PLAIN " + base64.b64encode(b"\x00user\x00" + password))
+                if result == "bad-auth":
+                    reply(b"535 authentication failed")
+                    expect(b"*")
+                    reply(b"501 canceled")
+                    expect(b"QUIT")
+                    reply(b"221 bye")
+                    return
+                reply(b"235 ok")
+                expect(f"MAIL FROM:<{sender}>".encode())
+                reply(b"250 sender")
+                expect(f"RCPT TO:<{TO}>".encode())
+                if result == "refused":
+                    reply(b"550 recipient unavailable")
+                    return
+                reply(b"250 recipient")
+                expect(b"DATA")
+                reply(b"354 start")
+                data = bytearray()
+                while True:
+                    line = reader.readline(1001)
+                    assert line.endswith(b"\r\n") and len(line) <= 1000
+                    if line == b".\r\n":
+                        break
+                    data.extend(line.removeprefix(b"."))
+                received.append(
+                    BytesParser(policy=policy.default).parsebytes(bytes(data))
+                )
+                if result == "lost":
+                    return
+                if result == "later":
+                    reply(b"451 temporarily unavailable")
+                    return
+                reply(b"250 accepted")
+                if result != "lost-quit":
+                    expect(b"QUIT")
+                    reply(b"221 bye")
+            finally:
+                if reader:
+                    reader.close()
+                conn.close()
+
+    with socket.socket() as listener, ThreadPoolExecutor(1) as pool:
+        listener.bind(("127.0.0.1", 0))
+        listener.settimeout(15)
+        listener.listen()
+        settings = {
+            **env,
+            "LEAVES_SMTP_TLS": mode,
+            "LEAVES_SMTP_ADDR": f"127.0.0.1:{listener.getsockname()[1]}",
+        }
+        if result == "untrusted":
+            del settings["LEAVES_SMTP_CA_FILE"]
+        future = pool.submit(accept)
+        yield settings, received
+        future.result(timeout=20)
+
+
+def verify(app, folder):
+    password = secrets.token_hex(20)
+    secret = folder / "password"
+    secret.write_text(password + "\n")
+    secret.chmod(0o600)
+    cert, key = certificate(folder)
+    database = folder / "app.sqlite3"
+    gate = folder / "gateway.key"
+    gate.write_text(secrets.token_hex(32))
+    gate.chmod(0o600)
+    users = folder / "users"
+    users.write_bytes(
+        subprocess.check_output(
+            [GATEWAY, "user", "ada", "editor"],
+            input=secrets.token_hex(18).encode() + b"\n",
+            env=ENV,
+        )
+    )
+    users.chmod(0o600)
+    listen = port()
+    backend = port()
+    while backend == listen:
+        backend = port()
+    monitor = port()
+    while monitor in (listen, backend):
+        monitor = port()
+    config = {
+        "LEAVES_MONITOR_PORT": monitor,
+        **ENV,
+        "LEAVES_DATABASE": str(database),
+        "LEAVES_GATE_FILE": str(gate),
+        "LEAVES_ENV": "production",
+        "LEAVES_USERS": str(users),
+        "LEAVES_CERT": str(cert),
+        "LEAVES_KEY": str(key),
+        "LEAVES_LISTEN": "127.0.0.1:" + listen,
+        "LEAVES_ORIGIN": "https://127.0.0.1:" + listen,
+        "PORT": backend,
+        "LEAVES_SMTP_GATEWAY": str(GATEWAY),
+        "LEAVES_SMTP_FROM": FROM,
+        "LEAVES_SMTP_USER": "user",
+        "LEAVES_SMTP_PASSWORD_FILE": str(secret),
+        "LEAVES_SMTP_CA_FILE": str(cert),
+    }
+
+    def run(*args, env=config, ok=True, data=None, executable="./app-server"):
+        proc = subprocess.run(
+            [executable, *args],
+            cwd=app,
+            env=env,
+            input=data,
+            capture_output=True,
+            timeout=35,
+            check=False,
+        )
+        for value in (password, TO, "Private body"):
+            assert value.encode() not in proc.stderr + proc.stdout
+        assert (proc.returncode == 0) == ok, (args[0], proc.stderr)
+        return proc.stdout
+
+    def status(*lines):
+        assert run("mail:status").decode().splitlines() == ["ID State", *lines]
+
+    run("db:migrate")
+    run("mail:queue", TO, "Çay", "Private body\n.\nİstanbul")
+    status("1 pending")
+    run("mail:deliver", env={**config, "LEAVES_SENDMAIL": "/usr/bin/false"}, ok=False)
+    run("mail:retry", "1", ok=False)
+    run("mail:confirm", "1", ok=False)
+    check = {**config, "LEAVES_SMTP_ADDR": "127.0.0.1:587"}
+    secret.chmod(0o644)
+    run("smtp-check", env=check, executable=GATEWAY, ok=False)
+    secret.chmod(0o600)
+    run("smtp-check", env=check, executable=GATEWAY)
+    for result in ("no-tls", "untrusted", "bad-auth", "later", "refused"):
+        with relay(config, result=result) as (env, _):
+            run("mail:deliver", env=env, ok=False)
+        status("1 failed" if result == "refused" else "1 pending")
+    run("mail:confirm", "1", ok=False)
+    run("mail:retry", "1")
+    with relay(config, result="lost") as (env, letters):
+        run("mail:work", env=env, ok=False)
+    status("1 held")
+    run("mail:work")
+    status("1 held")
+    run("mail:retry", "1")
+    with (
+        relay(config, mode="implicit", result="lost-quit") as (env, letters),
+        ThreadPoolExecutor(2) as pool,
+    ):
+        list(pool.map(lambda _: run("mail:work", env=env), range(2)))
+    status()
+    (msg,) = letters
+    assert msg["Subject"] == "Çay" and msg["From"] == FROM and msg["To"] == TO
+    assert msg.get_content().splitlines() == ["Private body", ".", "İstanbul"]
+    run("mail:queue", TO, "Hello", "Review")
+    with relay(config, result="lost") as (env, letters):
+        run("mail:deliver", env=env, ok=False)
+    status("2 held")
+    run("mail:queue", TO, "Failed", "Private body")
+    with relay(config, result="refused") as (env, _):
+        run("mail:deliver", env=env, ok=False)
+    status("2 held", "3 failed")
+    print(
+        "SMTP TLS, refusal, queue recovery, concurrent workers and uncertain handoff passed"
+    )
+
+    # Drive the actual launcher's incoming and outgoing workers. A duplicate,
+    # a machine reply and a missing parent must not produce extra receipts.
+    with sqlite3.connect(database) as db:
+        db.execute("INSERT INTO projects(name) VALUES ('Sample')")
+    for i, extra, parent, expected in [
+        (1, "", 1, b"Queued"),
+        (1, "", 1, b"Duplicate"),
+        (2, "Auto-Submitted: auto-replied\r\n", 1, b"Queued"),
+        (3, "", 999, b"Queued"),
+    ]:
+        raw = (
+            f"From: {TO}\r\nReply-To: other@example.invalid\r\nSubject: Title {i}\r\n"
+            f"Message-ID: <{i}@example.invalid>\r\n{extra}\r\nPrivate body\r\n"
+        ).encode()
+        result = run(
+            "receive",
+            data=raw,
+            executable=GATEWAY,
+            env={
+                **config,
+                "LEAVES_MAILBOX_SENDERS": TO,
+                "LEAVES_MAILBOX_DOMAIN": "inbox.example.invalid",
+                "LEAVES_MAILBOX_RECEIPTS": "1",
+                "LEAVES_ENVELOPE_FROM": TO,
+                "LEAVES_ENVELOPE_TO": f"tasks+{parent}@inbox.example.invalid",
+            },
+        )
+        assert result.strip() == expected
+    cmd = [
+        sys.executable,
+        "scripts/serve.py",
+        "--gateway",
+        GATEWAY,
+        "--mail-seconds",
+        "1",
+        "--mailbox-seconds",
+        "1",
+    ]
+    bad = subprocess.run(
+        cmd,
+        check=False,
+        cwd=app,
+        env={**check, "LEAVES_SMTP_TLS": "none"},
+        capture_output=True,
+        timeout=10,
+    )
+    assert bad.returncode and b"SMTP" in bad.stderr
+    with relay(config, sender="") as (env, letters):
+        service = subprocess.Popen(cmd, cwd=app, env=env, stderr=subprocess.PIPE)
+        try:
+            for _ in range(200):
+                if service.poll() is not None:
+                    raise AssertionError("launcher exited before delivery")
+                if letters and run("mail:status").splitlines()[1:] == [
+                    b"2 held",
+                    b"3 failed",
+                ]:
+                    break
+                time.sleep(0.1)
+            else:
+                raise AssertionError("worker did not clear the pending queue")
+            client = HTTPConnection("127.0.0.1", int(monitor), timeout=4)
+            try:
+                client.request("GET", "/metrics")
+                response = client.getresponse()
+                assert response.status == 200
+                report = response.read().decode()
+                for state, n in {
+                    "pending": 0,
+                    "claimed": 0,
+                    "held": 1,
+                    "failed": 1,
+                }.items():
+                    assert f'leaves_mail{{state="{state}"}} {n}\n' in report
+                assert TO not in report and password not in report
+            finally:
+                client.close()
+        finally:
+            service.terminate()
+            _, logs = service.communicate(timeout=45)
+            for value in (password, TO, "Private body"):
+                assert value.encode() not in logs
+            assert not service.returncode, logs
+    (receipt,) = letters
+    assert receipt["Auto-Submitted"] == "auto-replied"
+    assert receipt["To"] == TO and receipt["In-Reply-To"] == "<1@example.invalid>"
+    assert receipt.get_content().strip() == "We saved your task as #1."
+    with sqlite3.connect(database) as db:
+        assert db.execute("SELECT title FROM tasks ORDER BY id").fetchall() == [
+            ("Title 1",),
+            ("Title 2",),
+        ]
+        assert db.execute(
+            "SELECT state FROM leaves_inbound ORDER BY id"
+        ).fetchall() == [("delivered",), ("delivered",), ("rejected",)]
+    status("2 held", "3 failed")
+    run("mail:confirm", "2")
+    run("mail:confirm", "2", ok=False)
+    run("mail:retry", "3")
+    status("3 pending")
+    print(
+        "Local ingress, deduplication, transaction, reply suppression and scheduled SMTP delivery passed"
+    )
+
+
+def verify_outgoing(app):
+    with tempfile.TemporaryDirectory() as folder:
+        verify(app, Path(folder))
+
+
+if __name__ == "__main__":
+    verify_outgoing(Path(sys.argv[1]))

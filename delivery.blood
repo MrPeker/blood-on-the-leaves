@@ -31,35 +31,89 @@ pub fn cache_delete(key: str) needs { sql.Db } fails { sql.Error } {
 }
 
 pub fn mail(to: str, subject: str, body: str) needs { sql.Db } fails { sql.Error } {
+    queue_letter(to, subject, body, .None)?
+}
+
+priv fn queue_letter(to: str, subject: str, body: str, extra: Option<str>) needs { sql.Db } fails { sql.Error } {
     if to.split("@").len() != 2 || to.starts_with("@") || to.ends_with("@") || subject.trim().is_empty() { fail .Usage }
     for i in 0..to.len() {
         let c = to.byte(i)
         if c >= 128 { fail .Usage }
         if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || ".@_+-".contains(to[i..i+1])) { fail .Usage }
     }
-    if subject.contains("\n") || subject.contains("\r") || to.len() > 254 || subject.len() > 45 { fail .Usage }
+    if subject.contains("\0") || subject.contains("\n") || subject.contains("\r") || to.len() > 254 || subject.len() > 45 { fail .Usage }
+    let headers = extra ?? ""
     let title = std.enc.base64_str(subject, .Standard)
-    let message = "To: $to\r\nSubject: =?UTF-8?B?$title?=\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n$body\r\n"
+    let message = "To: $to\r\nSubject: =?UTF-8?B?$title?=\r\n${headers}MIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n$body\r\n"
     let _ = sql.exec("INSERT INTO leaves_mail(message) VALUES (?)", [sql.text(message)])?
 }
 
 @derive(sql.Row)
 priv struct Letter { id: i64, message: str }
 
-priv fn send(program: str, message: str) -> bool needs { std.sys.Process } fails { std.sys.IoError } {
+@derive(Copy, sql.Row)
+priv struct LetterState { id: i64, claimed: i64 }
+
+priv fn letter_label(state: i64) -> str fails { sql.Error } {
+    match state {
+        0 => "pending",
+        1 => "claimed",
+        2 => "held",
+        3 => "failed",
+        _ => fail .Usage,
+    }
+}
+
+priv fn send(program: str, message: str, smtp: bool) -> u8 needs { std.sys.Process } fails { std.sys.IoError } {
     let cmd = std.sys.command(program)
-    cmd.args = ["-i", "-t"]
+    cmd.args = if smtp { ["smtp"] } else { ["-i", "-t"] }
     let child = std.sys.spawn_io(cmd, .{
         stdin: .Pipe, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true,
-    })?
+    }) ?? return 1
     let result = try child.write_all(message)
     child.close_stdin()
     let status = std.sys.IoChild.wait(move child)?
-    result?
-    match status {
-        .Code { code } => code == 0,
-        _ => false,
+    let code: u8 = match status {
+        .Code { code } => code,
+        _ => 2,
     }
+    // The SMTP adapter reports a definite rejection with code 1, even
+    // when it rejected the input before reading the entire message.
+    if smtp && code != 0 { return code }
+    result?
+    code
+}
+
+priv fn deliver_letters(worker: bool) needs { sql.Db, std.sys.Env, std.sys.Stdio, std.sys.Process } fails { sql.Error, std.Malformed } {
+    let gateway = std.sys.Env.var("LEAVES_SMTP_GATEWAY")
+    let sendmail = std.sys.Env.var("LEAVES_SENDMAIL")
+    let smtp = gateway.is_some()
+    if smtp == sendmail.is_some() { fail std.Malformed { at: 0 } }
+    let program = gateway ?? (sendmail ?? "")
+    if !program.starts_with("/") { fail std.Malformed { at: 0 } }
+    let last: i64 = 0
+    let count: u32 = 0
+    let errors = false
+    loop {
+        if worker && count >= 100 { break }
+        let .Some(row) = sql.query_opt<Letter>("SELECT id, message FROM leaves_mail WHERE claimed=0 AND id>? ORDER BY id LIMIT 1", [sql.int(last)])? else { break }
+        last = row.id
+        if sql.exec("UPDATE leaves_mail SET claimed=1 WHERE id=? AND claimed=0", [sql.int(row.id)])? != 1 { continue }
+        count += 1
+        let code = send(program, row.message, smtp) ?? (if smtp { 2 } else { 1 })
+        if code == 0 {
+            if sql.exec("DELETE FROM leaves_mail WHERE id=? AND claimed=1", [sql.int(row.id)])? != 1 { fail .Usage }
+            continue
+        }
+        // Never automatically retry an uncertain SMTP submission.
+        let state: i64 = if !smtp || code == 1 { 0 } else if code == 3 { 3 } else { 2 }
+        if sql.exec("UPDATE leaves_mail SET claimed=? WHERE id=? AND claimed=1", [sql.int(state),sql.int(row.id)])? != 1 { fail .Usage }
+        let label = letter_label(state)?
+        std.sys.Stdio.eprintln("Message ${row.id} $label. Check the delivery service.")
+        if !worker { fail .Usage }
+        errors = true
+    }
+    if errors { fail .Usage }
 }
 
 priv fn service_task(action: str) needs { sql.Db, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Fs } fails { std.sys.IoError, sql.Error, std.Malformed } {
@@ -86,19 +140,24 @@ priv fn service_task(action: str) needs { sql.Db, std.sys.Env, std.sys.Stdio, st
                 std.sys.Fs.write_atomic("tmp/mail/${row.id}.eml", row.message)?
             }
         },
-        "mail:deliver" => {
-            let program = std.sys.Env.var("LEAVES_SENDMAIL") ?? fail std.Malformed { at: 0 }
-            if !program.starts_with("/") { fail std.Malformed { at: 0 } }
-            loop {
-                let .Some(row) = sql.query_opt<Letter>("SELECT id, message FROM leaves_mail WHERE claimed=0 ORDER BY id LIMIT 1", [])? else { break }
-                if sql.exec("UPDATE leaves_mail SET claimed=1 WHERE id=? AND claimed=0", [sql.int(row.id)])? != 1 { continue }
-                if !(send(program, row.message) ?? false) {
-                    let _ = sql.exec("UPDATE leaves_mail SET claimed=0 WHERE id=?", [sql.int(row.id)])?
-                    fail .Usage
-                }
-                let _ = sql.exec("DELETE FROM leaves_mail WHERE id=?", [sql.int(row.id)])?
+        "mail:status" => {
+            std.sys.Stdio.write_out("ID State\n")?
+            for row in sql.query_as<LetterState>("SELECT id, claimed FROM leaves_mail ORDER BY id", [])? {
+                let state = letter_label(row.claimed)?
+                std.sys.Stdio.write_out("${row.id} $state\n")?
             }
         },
+        "mail:retry" | "mail:confirm" => {
+            let id = std.num.parse_i64(std.sys.Env.arg(1) ?? "") ?? fail sql.Error.Usage
+            if id <= 0 || std.sys.Env.arg(2).is_some() { fail .Usage }
+            let query = if action == "mail:retry" {
+                "UPDATE leaves_mail SET claimed=0 WHERE id=? AND claimed IN (2,3)"
+            } else {
+                "DELETE FROM leaves_mail WHERE id=? AND claimed=2"
+            }
+            if sql.exec(query, [sql.int(id)])? != 1 { fail .NotFound }
+        },
+        "mail:deliver" | "mail:work" => deliver_letters(action == "mail:work")?,
         _ => fail .Usage,
     }
 }

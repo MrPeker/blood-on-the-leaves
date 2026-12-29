@@ -1,6 +1,6 @@
 namespace leaves
 
-priv const USAGE: str = r#"Blood on the Leaves 0.46.0
+priv const USAGE: str = r#"Blood on the Leaves 0.47.0
   leaves new DIRECTORY [--database=postgresql|libpq]
   leaves generate scaffold Post title:string body:text published:boolean
   leaves generate scaffold Invoice amount:money:USD --lock
@@ -37,9 +37,10 @@ priv const USAGE: str = r#"Blood on the Leaves 0.46.0
   leaves generate RESOURCE FIELD:TYPE ...
   leaves server [-p PORT] [--reload | --no-reload]
   leaves dev [-p PORT] | routes | test | check | build | about
-  leaves generate mailbox comments Comment post_id:route author:sender body:body
+  leaves generate mailbox comments Comment post_id:route author:sender body:body [--receipt]
   leaves mailbox:work | mailbox:status | mailbox:retry ID | mailbox:source ID | mailbox:purge
-  leaves mail:queue TO SUBJECT BODY | mail:export | mail:deliver | cache:clear
+  leaves mail:queue TO SUBJECT BODY | mail:export | mail:deliver | mail:work
+  leaves mail:status | mail:retry ID | mail:confirm ID | cache:clear
   leaves cache:write KEY VALUE SECONDS | cache:read KEY | cache:delete KEY
   leaves dbconsole | assets:precompile | assets:clean | assets:clobber
   leaves db:replica:check (libpq)
@@ -165,7 +166,7 @@ priv fn execute(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
     }
     let action = args[0]
     if action == "--version" || action == "-v" {
-        std.sys.Stdio.write_out("Leaves 0.46.0\n")?
+        std.sys.Stdio.write_out("Leaves 0.47.0\n")?
         return 0
     }
     if action == "new" && (args.len() == 2 || args.len() == 3) {
@@ -230,7 +231,7 @@ priv fn execute(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
             return 1
         }
     }
-    let size: u64 = if action == "jobs:every" || action == "jobs:schedule" || action == "mail:queue" || action == "cache:write" { 4 } else if action == "jobs:enqueue" || targeted { 3 } else if action == "broadcast" || action == "sessions:revoke" || action == "jobs:cancel" || action == "cache:read" || action == "cache:delete" || action == "mailbox:retry" || action == "mailbox:source" { 2 } else { 1 }
+    let size: u64 = if action == "jobs:every" || action == "jobs:schedule" || action == "mail:queue" || action == "cache:write" { 4 } else if action == "jobs:enqueue" || targeted { 3 } else if action == "broadcast" || action == "sessions:revoke" || action == "jobs:cancel" || action == "cache:read" || action == "cache:delete" || action == "mail:retry" || action == "mail:confirm" || action == "mailbox:retry" || action == "mailbox:source" { 2 } else { 1 }
     if action != "publish" && args.len() != size {
         std.sys.Stdio.eprintln(USAGE)
         return 2
@@ -249,9 +250,9 @@ priv fn execute(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
         "jobs:enqueue" => ["run", "--", action.clone(), args[1].clone(), args[2].clone()],
         "publish" => if args.len() == 4 { ["run", "--", action.clone(), args[1].clone(), args[2].clone(), args[3].clone()] } else { ["run", "--", action.clone(), args[1].clone(), args[2].clone()] },
         "broadcast" => if targeted { ["run", "--", action.clone(), args[1].clone(), args[2].clone()] } else { ["run", "--", action.clone(), args[1].clone()] },
-        "mailbox:retry" | "mailbox:source" | "sessions:revoke" | "jobs:cancel" | "cache:read" | "cache:delete" => ["run", "--", action.clone(), args[1].clone()],
+        "mail:retry" | "mail:confirm" | "mailbox:retry" | "mailbox:source" | "sessions:revoke" | "jobs:cancel" | "cache:read" | "cache:delete" => ["run", "--", action.clone(), args[1].clone()],
         "jobs:every" | "cache:write" | "mail:queue" | "jobs:schedule" => ["run", "--", action.clone(), args[1].clone(), args[2].clone(), args[3].clone()],
-        "mailbox:work" | "mailbox:status" | "mailbox:purge" | "sessions:clear" | "dbconsole" | "mail:deliver" | "mail:export" | "cache:clear" | "jobs:retry" | "jobs:work" | "jobs:status" | "routes" | "about" | "db:replica:check" | "db:verify" | "db:migrate" | "db:migrate:status" | "db:rollback" | "db:seed" | "db:schema:dump" =>
+        "mailbox:work" | "mailbox:status" | "mailbox:purge" | "sessions:clear" | "dbconsole" | "mail:deliver" | "mail:work" | "mail:status" | "mail:export" | "cache:clear" | "jobs:retry" | "jobs:work" | "jobs:status" | "routes" | "about" | "db:replica:check" | "db:verify" | "db:migrate" | "db:migrate:status" | "db:rollback" | "db:seed" | "db:schema:dump" =>
             ["run", "--", action.clone()],
         _ => {
             std.sys.Stdio.eprintln(USAGE)

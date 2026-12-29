@@ -21,6 +21,13 @@ func configuredMail() *mailPolicy {
 	if err != nil {
 		log.Fatal("check LEAVES_MAILBOX_DOMAIN and LEAVES_MAILBOX_SENDERS")
 	}
+	switch os.Getenv("LEAVES_MAILBOX_RECEIPTS") {
+	case "", "0":
+	case "1":
+		policy.receipts = true
+	default:
+		log.Fatal("LEAVES_MAILBOX_RECEIPTS must be 0 or 1")
+	}
 	return policy
 }
 

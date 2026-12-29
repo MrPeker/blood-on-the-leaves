@@ -30,6 +30,7 @@ paths = [
     "cloudflare.config.ts",
     "tests/integration.py",
     "tests/reload.py",
+    "tests/outgoing.py",
     "tests/asset_pipeline.py",
     "tests/savepoints.in",
     "tests/through.in",

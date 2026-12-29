@@ -1,6 +1,6 @@
 # Field journal
 
-An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.46 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
+An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.47 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
 Run these commands from this directory. Seed a new database once.
 
@@ -283,6 +283,27 @@ Send the same input twice. The second command reports `Duplicate` while the firs
 
 The local command trusts the process that sets the envelope. In production, use a trusted relay that verifies the sender. Each approved sender can write to every registered address. See [Inbound mail](https://leaves.mrpeker.com/docs#mailboxes) for access rules, retries and retention.
 
+### Inspect a comment receipt
+
+Stop the server. Keep the envelope settings from the previous example. Use a test database with no outgoing worker.
+
+```sh
+LEAVES_MAILBOX_RECEIPTS=1 leaves-gateway receive <<'MAIL'
+From: ada@example.invalid
+Subject: Check the footbridge
+Message-ID: <journal-receipt-1@example.invalid>
+
+Check the east end of the bridge.
+MAIL
+./app-server mailbox:work
+./app-server mail:status
+./app-server mail:export
+```
+
+Open the corresponding file in `tmp/mail`. Check the sender’s address in `To` and the new comment number in the body. Repeat the commands with the same Message-ID. The second run must create no new comment or receipt.
+
+The handler in `app/mailboxes/comments.blood` queues the receipt in the transaction that creates the comment. By default the gateway leaves replies off. Set `LEAVES_MAILBOX_RECEIPTS=1` on a trusted receiving gateway to enable them for new messages. Configure [outgoing mail](https://leaves.mrpeker.com/docs#smtp) separately. Keep test mail out of the production queue.
+
 ## Styles and browser assets
 
 Edit `app/assets/stylesheets/journal.css` for the journal. The main stylesheet imports the shared defaults first. Replace `app/assets/images/favicon.svg` to change the browser tab icon.
@@ -503,7 +524,7 @@ The browser resumes the same subscription within the same session. The database 
 
 ### Upgrade the application
 
-Back up the database. Update the application, launcher and gateway together to 0.46. Keep existing migrations. Version 0.46 adds message recovery and uses the 0.45 schema. Rebuild assets before you restart. Version 0.45 adds the daily report and uses the 0.44 schema. Version 0.44 adds grouped queries and uses the 0.43 schema. Version 0.43 adds decimal calculations and uses the 0.42 schema. Version 0.42 adds two migrations for `readings`. Version 0.41 adds an account settings table during migration. Version 0.40 adds two migrations for `observations`. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
+Back up the database. Update the application, launcher and gateway together to 0.47. Keep existing migrations. Version 0.47 adds optional mail delivery and receipts. Review pending messages with `./app-server mail:status` before enabling delivery. Version 0.46 adds message recovery and uses the 0.45 schema. Rebuild assets before you restart. Version 0.45 adds the daily report and uses the 0.44 schema. Version 0.44 adds grouped queries and uses the 0.43 schema. Version 0.43 adds decimal calculations and uses the 0.42 schema. Version 0.42 adds two migrations for `readings`. Version 0.41 adds an account settings table during migration. Version 0.40 adds two migrations for `observations`. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
 
 Open `/read` over HTTPS. Run `./app-server broadcast JournalChannel` in the same database environment to refresh connected pages. Run `./app-server broadcast ReviewChannel` to notify subscribers to the editor-only channel. The feed does not subscribe to that channel.
 
