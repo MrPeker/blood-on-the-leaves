@@ -361,7 +361,7 @@ if custom.count(line) != 1 or custom.count("    fail .NotFound") != 1:
     raise SystemExit("Expected the generated custom route table and handler")
 review = Path(sys.argv[3]).read_text()
 Path("app/controllers/review.blood").write_text(
-    review.replace("@parent", parent).replace("@child", name).replace("@field", main_field)
+    review.replace("@parent", parent).replace("@child", name).replace("@field", main_field).replace("@owner", key)
 )
 routes = f"""
         Endpoint {{ method: .Post, path: "/imports/{parent}", id: CUSTOM_BASE + 1 }},

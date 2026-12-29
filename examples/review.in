@@ -4,6 +4,7 @@ namespace app
 priv struct ReviewLink {
     title: str,
     path: str,
+    count: i64,
     create: Option<str> = .None,
 }
 
@@ -11,11 +12,25 @@ priv fn review_index(req: http.Request, desk: bool) -> http.Response needs { sql
     let locale = locale_for(req)
     let offset = page_number(query(req)?, "offset", 0)?
     let parents = resource_@parent.scope().order("id", true)?.page(21, offset)?.load()?
+    let ids: Vec<i64> = []
+    for row in parents {
+        if ids.len() == 20 { break }
+        ids.push(row.id)
+    }
+    let totals = Map.new<i64, i64>()
+    if !ids.is_empty() {
+        let groups = resource_@child.scope().with_ids("@owner", ids)?.group(["@owner"])?.count()?
+        for entry in groups {
+            let .Some(text) = entry.key[0] else { fail .Decode }
+            let id = std.num.parse_i64(text) ?? fail sql.Error.Decode
+            totals.insert(id, entry.count)
+        }
+    }
     let rows: Vec<ReviewLink> = []
     for row in parents {
         if rows.len() == 20 { break }
         let links = if desk { route_desk_@child(row.id) } else { route_review_@child(row.id) }
-        let item = ReviewLink { title: row.@field.clone(), path: links.base.clone() }
+        let item = ReviewLink { title: row.@field.clone(), path: links.base.clone(), count: totals.get(row.id) ?? 0 }
         if links.allows(.New) && links.allows(.Create) { item.create = .Some(links.new_path()) }
         rows.push(move item)
     }
@@ -25,6 +40,7 @@ priv fn review_index(req: http.Request, desk: bool) -> http.Response needs { sql
     if rows.is_empty() { body.push("<p>${locale.text("review.empty")}</p>") }
     for item in rows {
         body.push("<article><a href='${item.path}'>${html.escape_text(item.title)}</a>")
+        body.push("<small>${locale.text("review.count", [("count", "${item.count}")])}</small>")
         if item.create is .Some(path) { body.push("<a href='$path'>${locale.text("review.add")}</a>") }
         body.push("</article>")
     }

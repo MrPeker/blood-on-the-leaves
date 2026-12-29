@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.43.0/leaves-0.43.0.zip">Leaves 0.43.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.43.0.zip
-cd leaves-0.43.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.44.0/leaves-0.44.0.zip">Leaves 0.44.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.44.0.zip
+cd leaves-0.44.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -82,7 +82,7 @@ let matches = app.resource_posts.where(
       <p>Use <code>count()</code>, <code>all(limit, offset)</code>, <code>update(id, input)</code>, <code>patch(id, changes)</code> and <code>destroy(id)</code> for other operations. Queries bind values as parameters.</p>
       <h2>Search and sort</h2>
       <pre>curl 'http://127.0.0.1:3000/posts?q=rain&amp;sort=title&amp;direction=desc&amp;limit=10'</pre>
-      <p>For models with decimal fields, use <a href="#calculations"><code>stats</code></a> to summarize the selected page.</p>
+      <p>For models with decimal fields, use <a href="#calculations"><code>stats</code></a> to summarize the selected page. Use <a href="#groups"><code>group</code></a> to count records by field.</p>
       <p>The search field on the collection page uses the same query. A search tests each declared field for a literal substring. SQLite folds ASCII case. Percent signs and underscores match themselves. Sort by a field name or <code>id</code>. Use <code>asc</code> or <code>desc</code>. Invalid sort fields and directions return 400.</p>
       <pre>let rows = app.resource_posts.search("rain", "title", true, 10, 0)?
 let found = app.resource_posts.exists(1)?</pre>
@@ -139,7 +139,7 @@ for post in posts {
       <h1>Optional references</h1>
       <p>An idea can exist before it belongs to a project. An optional reference stores a database NULL until you assign a project. A foreign key checks every assigned ID.</p>
       <h2>Create an unassigned idea</h2>
-      <p>Use Leaves 0.43 in a new directory. Generate the parent first. This example keeps the idea when a project is deleted.</p>
+      <p>Use Leaves 0.44 in a new directory. Generate the parent first. This example keeps the idea when a project is deleted.</p>
       <pre>leaves new planning
 cd planning
 leaves g scaffold Project name:string
@@ -315,7 +315,7 @@ assert first.len() == topics.len()</pre>
       <p>Use <code>posts_for_topic(id)</code> or <code>preload_posts_for_topic(rows)</code> for the reverse direction. Results use ascending target IDs. The map omits owners with no links.</p>
       <p>Call <code>app.resource_taggings.replace_topics_for_post(1, [1, 2])?</code> to set both links. Inside an existing transaction, use <code>replace_topics_for_post_in(mut tx, 1, [1, 2])?</code>. The writer preserves unchanged links. It runs model callbacks for created and deleted links.</p>
       <h2>Store a value on a link</h2>
-      <p>One topic can be the main subject of a post and a related subject of another post. Store that context on each tagging. Stop the server in the notes project. Back up the database. Run these commands with Leaves 0.43.</p>
+      <p>One topic can be the main subject of a post and a related subject of another post. Store that context on each tagging. Stop the server in the notes project. Back up the database. Run these commands with Leaves 0.44.</p>
       <pre>leaves g join_fields Tagging post:references topic:references context:string:default=Related
 leaves db:migrate
 leaves db:verify
@@ -389,7 +389,7 @@ leaves db:migrate</pre>
       <h1>Nested writes</h1>
       <p>Save a post and its comments in one transaction. If any change fails, the database rolls back the entire request.</p>
       <h2>Enable a collection</h2>
-      <p>Start in a new directory with Leaves 0.43. Generate the parent first. The child needs a reference to the parent.</p>
+      <p>Start in a new directory with Leaves 0.44. Generate the parent first. The child needs a reference to the parent.</p>
       <pre>leaves new notebook
 cd notebook
 leaves g scaffold Post title:string body:text
@@ -474,7 +474,7 @@ curl http://127.0.0.1:3200/projects/1/brief</pre>
       <h1>Optimistic locking</h1>
       <p>Two people open the same invoice. The first person saves a change. The second person still sees the old invoice. Optimistic locking checks the version at save time. It keeps the first change and gives the second person a chance to review it.</p>
       <h2>Try two edits</h2>
-      <p>Use Leaves 0.43 in a new directory. Put <code>--lock</code> last.</p>
+      <p>Use Leaves 0.44 in a new directory. Put <code>--lock</code> last.</p>
       <pre>leaves new billing
 cd billing
 leaves g scaffold Invoice number:integer --lock
@@ -814,7 +814,7 @@ curl -i http://127.0.0.1:3000/posts/1/comments \
   -H 'Content-Type: application/json' \
   -d '{"body":"The shore is quiet"}'
 curl 'http://127.0.0.1:3000/posts/1/comments?q=shore&amp;limit=10'</pre>
-      <p>For models with decimal fields, use <a href="#calculations"><code>stats</code></a> to summarize the selected page.</p>
+      <p>For models with decimal fields, use <a href="#calculations"><code>stats</code></a> to summarize the selected page. Use <a href="#groups"><code>group</code></a> to count records by field.</p>
       <p>Open <a href="http://127.0.0.1:3000/posts/1/comments/new">the comment form</a>. The URL supplies the post ID. Do not send <code>post_id</code> in the body. The server rejects an explicit parent field with 422.</p>
       <table><tr><th>Path</th><th>Methods</th></tr>
       <tr><td>/posts/:post_id/comments</td><td>GET lists the post’s comments. POST creates one.</td></tr>
@@ -1085,7 +1085,7 @@ leaves server</pre>
       <h1>Dates and currency</h1>
       <p>A visit has a calendar date and a cost. An expense has a date and an amount. Change your browser language to change the display. The saved date, amount and currency stay the same.</p>
       <h2>Save an expense</h2>
-      <p>Start in a new directory with Leaves 0.43. Generate an expense form with a US dollar amount.</p>
+      <p>Start in a new directory with Leaves 0.44. Generate an expense form with a US dollar amount.</p>
       <pre>leaves new ledger
 cd ledger
 leaves g scaffold Expense spent_on:date amount:money:USD description:string
@@ -1175,7 +1175,7 @@ curl 'http://127.0.0.1:3000/readings?stats=elevation&amp;sort=elevation&amp;limi
       <p>An empty result has a count of zero and a sum of zero at the field scale. The other four values are <code>null</code>.</p>
       <h2>Choose the records</h2>
       <p>Use <code>stats</code> once on the collection of a model with decimal fields. An empty, unknown or nondecimal field returns HTTP 400. Omit <code>stats</code> to get the usual list.</p>
-      <p>The server applies the parent, search, sort, direction, limit and offset before it calculates the summary. The gateway defaults to 100 records. Check the page size before you use a sum as a total.</p>
+      <p>The server applies the parent, search, sort, direction, limit and offset before it calculates the summary. The gateway defaults to 100 records. Check the page size before you use a sum as a total. Use <a href="#groups">grouped queries</a> to page through complete groups.</p>
       <pre>curl 'http://127.0.0.1:3000/posts/1/readings?stats=elevation'
 curl 'http://127.0.0.1:3000/projects/1/estimates?stats=hours'</pre>
       <p>Run the first request in Journal and the second in Board. Add a second reading to see the mean and difference on the post. Add a second estimate to see the project total in hours and minutes.</p>
@@ -1197,11 +1197,71 @@ let rounded = third.round(2, .Ceiling)?</pre>
       <p>Use <code>.HalfEven</code>, <code>.HalfAwayFromZero</code> or <code>.HalfTowardZero</code> for the nearest value. Use <code>.Floor</code>, <code>.Ceiling</code>, <code>.TowardZero</code> or <code>.AwayFromZero</code> for a fixed direction.</p>
       <p>Parsing accepts up to 1,024 bytes and 1,000 decimal places. Products can have up to 2,000 decimal places. Round once at the required scale before you store a result.</p>
     </article>
+    <article id="groups">
+      <h1>Grouped queries</h1>
+      <p>Group readings by site to see where you took the most measurements. Use one key for a site or several keys for a combination of fields.</p>
+      <h2>Count records by site</h2>
+      <p>Start the survey server from <a href="#decimals">Exact decimals</a>. Run these commands once. The search selects the three new readings.</p>
+      <pre>curl -H 'Content-Type: application/json' \
+  -d '{"site":"Survey east","elevation":"12.5"}' \
+  http://127.0.0.1:3000/readings
+curl -H 'Content-Type: application/json' \
+  -d '{"site":"Survey east","elevation":"13"}' \
+  http://127.0.0.1:3000/readings
+curl -H 'Content-Type: application/json' \
+  -d '{"site":"Survey west","elevation":"25"}' \
+  http://127.0.0.1:3000/readings
+curl 'http://127.0.0.1:3000/readings?q=Survey&amp;group=site&amp;sort=_count&amp;direction=desc'</pre>
+      <pre>[
+  {"key":["Survey east"],"count":2},
+  {"key":["Survey west"],"count":1}
+]</pre>
+      <p>Each key is an array. Values appear in the order you specify. A missing reference becomes <code>null</code>. Other values use strings so large IDs keep all digits. Boolean keys are <code>"true"</code> and <code>"false"</code>.</p>
+      <h2>Filter the groups</h2>
+      <p>Use <code>min_count</code> and <code>max_count</code> for inclusive bounds. Add <code>stats</code> to calculate a summary for each remaining group.</p>
+      <pre>curl 'http://127.0.0.1:3000/readings?q=Survey&amp;group=site&amp;min_count=2&amp;stats=elevation'</pre>
+      <pre>[
+  {
+    "key": ["Survey east"],
+    "stats": {
+      "count": 2,
+      "sum": "25.500000",
+      "minimum": "12.500000",
+      "maximum": "13.000000",
+      "average": "12.750000",
+      "span": "0.500000"
+    }
+  }
+]</pre>
+      <p>Use a decimal, integer or money field for grouped statistics. Money values use minor units. An average rounds ties to even at the field scale. Integers and minor units have scale zero. See <a href="#calculations">Decimal calculations</a> for the rounding rules.</p>
+      <h2>Page through whole groups</h2>
+      <ol>
+        <li>The server applies the parent route and search term.</li>
+        <li>The database groups matching records, then applies the count limits.</li>
+        <li>The database sorts by the first key unless you specify a grouped column or <code>_count</code>. Other keys break ties in ascending order.</li>
+        <li>The server returns the requested groups. An empty page returns <code>[]</code>.</li>
+      </ol>
+      <p>Without <code>group</code>, a summary covers the selected records. With <code>group</code>, <code>limit</code> and <code>offset</code> refer to whole groups. The gateway defaults to 100 groups. Select up to 1,000 groups per page.</p>
+      <p>Counts run in the database. For exact statistics, one query selects every value in the requested groups. Leaves accumulates the values in memory. A single group can contain many records. Use a parent or filter to reduce the input.</p>
+      <h2>Use a model scope</h2>
+      <pre>let sites = app.resource_readings.scope().group(["site"])?
+let counts = sites.order("_count", true)?.page(10)?.count()?
+let data = app.resource_readings.scope().group(["site"])?
+let summaries = data.having_count(2, 20)?.stats("elevation")?</pre>
+      <p>Apply <code>filter</code> or <code>with_ids</code> before <code>group</code>. A scope can inherit sorting by a group key and a page limit. Each query consumes the scope.</p>
+      <h2>Try the examples</h2>
+      <p>Open <code>/review</code> on <code>localhost</code> in <a href="#examples">Journal or Board</a>. The index shows comment counts by post or task counts by project. Empty lists show zero. The index gets all counts for one page in one grouped query.</p>
+      <pre>curl 'http://localhost:3000/review/posts/1/comments?group=author'
+curl 'http://localhost:3000/tasks?group=project_id,done'
+curl 'http://localhost:3000/projects/1/estimates?group=activity&amp;stats=hours'</pre>
+      <p>Use the first request in Journal and the other two in Board. A parent route limits the results to that parent.</p>
+      <p>Separate column names with commas. Unknown columns, repeated keys, duplicate query options and invalid count ranges return HTTP 400. Use count bounds only with <code>group</code>.</p>
+    </article>
     <article id="time-zones">
       <h1>Time zones</h1>
       <p>Use <code>datetime</code> to record an instant, such as a deadline. Forms show the time in the application zone. JSON and the database use Coordinated Universal Time (UTC). Use <a href="#formats">date</a> for a calendar day that stays the same in every zone.</p>
       <h2>Set the application time zone</h2>
-      <p>Install the host time zone data for named zones. For example, use the <code>tzdata</code> package on Linux. Start in a new directory with Leaves 0.43.</p>
+      <p>Install the host time zone data for named zones. For example, use the <code>tzdata</code> package on Linux. Start in a new directory with Leaves 0.44.</p>
       <pre>leaves new agenda
 cd agenda
 leaves g scaffold Event starts_at:datetime title:string --lock
@@ -1815,6 +1875,8 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.44.0</h2>
+      <p>Use <a href="#groups">grouped queries</a> to count and summarize records by one or more fields. Both review indexes show a count for each list. Copy <code>app/groups.blood</code> from a new application. Merge the model and controller updates. Check clients for the new query parameters. Version 0.43 databases need no new migrations.</p>
       <h2>0.43.0</h2>
       <p>Use <a href="#calculations">decimal calculations</a> on individual values, filtered records and preloaded collections. Journal shows mean elevation and elevation difference. Board adds estimates in hours and minutes. Copy <code>app/decimal_math.blood</code> from a new project. Merge the generated model and controller changes for decimal fields. Version 0.42 databases need no new migrations.</p>
       <h2>0.42.0</h2>

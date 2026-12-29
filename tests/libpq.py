@@ -152,6 +152,16 @@ def verify_estimate_totals(env, call, reader, editor, project_id):
         "INSERT INTO estimates (project_id, activity, hours) "
         f"SELECT {project_id}, 'Review', '1.000' FROM generate_series(1, 100)",
     )
+    groups = stats + "&group=activity&sort=_count&direction=desc&limit=1"
+    call("GET", groups, 401)
+    (bulk,) = call("GET", groups, 200, reader)
+    assert bulk["key"] == ["Review"] and bulk["stats"]["sum"] == "100.000"
+    assert bulk["stats"]["count"] == 100
+    (next_page,) = call("GET", groups + "&offset=1", 200, reader)
+    assert next_page["key"] == ["Proofread"] and next_page["stats"]["sum"] == "0.125"
+    assert call("GET", path + "?group=activity&min_count=2", 200, reader) == [
+        {"key": ["Review"], "count": 100}
+    ]
     first = call("GET", stats, 200, reader)
     assert first["count"] == 100 and first["sum"] == "99.125"
     assert call("GET", stats + "&offset=100", 200, reader)["sum"] == "1.000"

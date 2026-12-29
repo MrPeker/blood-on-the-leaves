@@ -57,7 +57,7 @@ pub struct Scope {
     sort: str,
     size: i64,
     skip: i64,
-}
+@group_scope}
 
 pub fn scope() -> Scope {
     Scope { filters: [], params: [], sort: "id", size: -1, skip: 0 }
@@ -97,7 +97,7 @@ pub fn Scope.with_ids(move q: Scope, column: str, ids: Vec<i64>) -> Scope fails 
 
 pub fn Scope.order(move q: Scope, column: str, descending: bool = false) -> Scope fails { sql.Error } {
     check_column(column)?
-@query_order
+@group_order@query_order
     q
 }
 
@@ -115,24 +115,10 @@ pub fn Scope.load(move q: Scope) -> Vec<Record> needs { sql.Db } fails { sql.Err
     sql.query_as<Record>("SELECT id, @columns FROM \"@name\" $clause ORDER BY ${q.sort} LIMIT ? OFFSET ?", q.params)?
 }
 
-pub fn search(term: str, order: str = "id", descending: bool = false, limit: i64 = -1, offset: i64 = 0, owner: str = "", parent_id: i64 = 0) -> Vec<Record> needs { sql.Db } fails { sql.Error } {
+@matching@group_modelpub fn search(term: str, order: str = "id", descending: bool = false, limit: i64 = -1, offset: i64 = 0, owner: str = "", parent_id: i64 = 0) -> Vec<Record> needs { sql.Db } fails { sql.Error } {
     let allowed: Vec<str> = ["id", @keys]
     if !allowed.contains(order) || offset < 0 || limit < -1 { fail .Usage }
-    @search_order
-    let filter = if term.is_empty() { "" } else if sql.Db.dialect() is .Postgres { "@pg_search" } else { "@search" }
-    let args: Vec<sql.Val> = []
-    if !term.is_empty() { args.push(sql.text(term)) }
-    if !owner.is_empty() {
-        if parent_id <= 0 { fail .Usage }
-        @owner_check
-        filter = if term.is_empty() { "\"$owner\" = ?1" } else { "($filter) AND \"$owner\" = ?2" }
-        args.push(sql.int(parent_id))
-    }
-    if !filter.is_empty() { filter = "WHERE $filter" }
-    args.push(sql.int(bound(limit)))
-    args.push(sql.int(offset))
-    sql.query_as<Record>("SELECT id, @columns FROM \"@name\" $filter ORDER BY @search_sort LIMIT ? OFFSET ?", args)?
-}
+@owner_shortcut@load_matching}
 
 pub fn exists(id: i64) -> bool needs { sql.Db } fails { sql.Error } {
     sql.scalar<i64>("SELECT count(*) FROM \"@name\" WHERE id=?", [sql.int(id)])? != 0
@@ -361,6 +347,7 @@ priv struct Features {
     zoned: bool = false,
     personal: bool = false,
     calculations: bool = false,
+    grouping: bool = false,
     versioned: bool = false,
 }
 
@@ -390,6 +377,7 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
     let widgets: Vec<str> = []
     let decimal_fields = ""
     let decimal_members = ""
+    let group_fields: Vec<str> = ["(\"id\", \"id\")"]
     let formatted = false
     let timed = false
     let pairs = ""
@@ -546,6 +534,8 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
         let datetime = field.widget == "datetime"
         if datetime { timed = true }
         let money = field.widget.starts_with("money:")
+        let group_kind = if decimal { field.widget.clone() } else if money || field.widget == "integer" { "integer" } else { kind.clone() }
+        group_fields.push("(\"$key\", \"$group_kind\")")
         if date || datetime || money || decimal { formatted = true }
         if decimal {
             decimal_members.push("        \"$key\" => for row in rows { series.push(row.$member)? },\n")
@@ -635,6 +625,7 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
         members.push("    pub lock_version: i64,\n")
         columns.push("lock_version")
         keys.push("\"lock_version\"")
+        group_fields.push("(\"lock_version\", \"version\")")
     }
     let writes = ""
     for action in ["create", "update", "patch", "destroy"] {
@@ -642,7 +633,10 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
         writes.push(write_method(callbacks, action, versioned))
     }
     let owner_check = if guards.is_empty() { "check_column(owner)?" } else {
-        "let guards: Vec<str> = [${std.text.join(guards, ", ")}]\n        if !guards.contains(owner) { check_column(owner)? }\n        if term.is_empty() && order == \"id\" && !descending {\n            match owner {\n${collections}                _ => {},\n            }\n        }"
+        "let guards: Vec<str> = [${std.text.join(guards, ", ")}]\n        if !guards.contains(owner) { check_column(owner)? }"
+    }
+    let owner_shortcut = if guards.is_empty() { "" } else {
+        "    if parent_id > 0 && term.is_empty() && order == \"id\" && !descending {\n        match owner {\n${collections}            _ => {},\n        }\n    }\n"
     }
     let source = if copy_join { MODEL.replace("@derive(std.Json", "@derive(Copy, std.Json") } else { MODEL.clone() }
     let snapshot_copy = if copy_join { "" } else { ".clone()" }
@@ -657,13 +651,16 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
         .replace("@where_value", if decimals { "filter_value(field, value)?" } else { "value.clone()" })
         .replace("@filter_value", if decimals { "filter_value(column, value)?" } else { "value.clone()" })
         .replace("@query_order", if decimals { "    q.sort = sort_clause(column, descending)" } else { "    let direction = if descending { \"DESC\" } else { \"ASC\" }\n    q.sort = \"\\\"$$column\\\" $$direction, id\"" })
-        .replace("@search_order", if decimals { "let sorting = sort_clause(order, descending)" } else { "let direction = if descending { \"DESC\" } else { \"ASC\" }" })
-        .replace("@search_sort", if decimals { "$$sorting" } else { "\\\"$$order\\\" $$direction, id" })
+        .replace("@matching", GROUP_MATCH.replace("@check_owner", owner_check))
+        .replace("@owner_shortcut", owner_shortcut)
+        .replace("@load_matching", GROUP_SEARCH)
+        .replace("@group_model", if features.grouping { GROUP_MODEL.replace("@group_fields", std.text.join(group_fields, ", ")) } else { "" })
+        .replace("@group_order", if features.grouping { "    q.group_order = column.clone()\n    q.group_descending = descending\n" } else { "" })
+        .replace("@group_scope", if features.grouping { "    group_order: str = \"\",\n    group_descending: bool = false,\n" } else { "" })
         .replace("@prepare_patch", if decimals { "    let normalized = input.clone()\n" } else { "" })
         .replace("@patch_data", if decimals { "normalized" } else { "input" })
         .replace("@insert_columns", insert_columns)
         .replace("@draft_input", from_row.replace("row.", "draft."))
-        .replace("@owner_check", owner_check)
         .replace("@writes", writes)
         .replace("@visibility", if callbacks { "pub" } else { "priv" })
         .replace("@outcomes", if callbacks { "\n    AfterCommit { operation: app.Operation }, AfterRollback { operation: app.Operation }," } else { "" })
@@ -695,6 +692,7 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
             let new_form = if defaults.is_empty() { " return editor(0, app.query(req)?, \"\", links) " }
                 else { "\n        let pairs = app.query(req)?\n${defaults}        return editor(0, pairs, \"\", links)\n    " }
             transaction_code(version_controller(versioned), callbacks)
+                .replace("@group_request", if features.grouping { GROUP_REQUEST } else { "" })
                 .replace("@stats_request", if calculations { DECIMAL_REQUEST } else { "" })
                 .replace("@stats_response", if calculations { DECIMAL_RESPONSE } else { "" })
                 .replace("@zone_check", if features.personal { "    if app.zone_conflict(pairs, links) is .Some(answer) { return answer }\n" } else { "" })

@@ -1,0 +1,261 @@
+namespace leaves
+
+priv const GROUPS: str = r###"namespace app
+
+// One entry per field, in the same order as the requested group keys.
+// Text preserves large IDs. A missing reference stays null.
+@derive(std.Json)
+pub struct GroupCount {
+    pub key: Vec<Option<str>>,
+    pub count: i64,
+}
+
+@derive(std.Json)
+pub struct GroupStats {
+    pub key: Vec<Option<str>>,
+    pub stats: DecimalStats,
+}
+
+pub struct GroupQuery {
+    priv source: str,
+    priv fields: Vec<(str, str)>,
+    priv columns: Vec<str>,
+    priv params: Vec<sql.Val>,
+    priv sort: str = "",
+    priv descending: bool = false,
+    priv minimum: i64 = 1,
+    priv maximum: i64 = 9223372036854775807,
+    priv size: i64,
+    priv skip: i64,
+}
+
+priv fn grouping_kind(fields: [(str, str)], column: str) -> str fails { sql.Error } {
+    for pair in fields {
+        if pair.0 == column { return pair.1.clone() }
+    }
+    fail .Usage
+}
+
+// Generated models supply the table, field registry and prepared predicates.
+pub fn group_query(table: str, fields: Vec<(str, str)>, columns: [str], filters: Vec<str>, move params: Vec<sql.Val>, size: i64, skip: i64) -> GroupQuery fails { sql.Error } {
+    if columns.len == 0 || columns.len > fields.len() { fail .Usage }
+    let keys: Vec<str> = []
+    for column in columns {
+        let _ = grouping_kind(fields.view_of(), column)?
+        if keys.contains(column) { fail .Usage }
+        keys.push(column.clone())
+    }
+    let source = "FROM \"$table\""
+    if filters.len() > 0 { source.push(" WHERE ${std.text.join(filters, " AND ")}") }
+    GroupQuery { source, fields: fields.clone(), columns: move keys, params: move params, size, skip }
+}
+
+pub fn GroupQuery.having_count(move groups: GroupQuery, minimum: i64, maximum: i64 = 9223372036854775807) -> GroupQuery fails { sql.Error } {
+    if minimum < 0 || maximum < minimum { fail .Usage }
+    groups.minimum = minimum
+    groups.maximum = maximum
+    groups
+}
+
+pub fn GroupQuery.order(move groups: GroupQuery, column: str, descending: bool = false) -> GroupQuery fails { sql.Error } {
+    if column != "_count" && !groups.columns.contains(column) { fail .Usage }
+    groups.sort = column.clone()
+    groups.descending = descending
+    groups
+}
+
+pub fn GroupQuery.page(move groups: GroupQuery, size: i64, offset: i64 = 0) -> GroupQuery fails { sql.Error } {
+    if size < 0 || size > 1000 || offset < 0 { fail .Usage }
+    groups.size = size
+    groups.skip = offset
+    groups
+}
+
+priv fn grouped_order(groups: GroupQuery, column: str, descending: bool) -> str fails { sql.Error } {
+    let direction = if descending { "DESC" } else { "ASC" }
+    if column == "_count" { return "_count $direction" }
+    let key = "\"$column\""
+    let kind = grouping_kind(groups.fields.view_of(), column)?
+    if !kind.starts_with("decimal:") {
+        let nulls = if descending { "LAST" } else { "FIRST" }
+        return "$key $direction NULLS $nulls"
+    }
+    let reverse = if descending { "ASC" } else { "DESC" }
+    let negative = "substr($key,1,1) = '-'"
+    "CASE WHEN $negative THEN -length($key) ELSE length($key) END $direction, CASE WHEN $negative THEN $key END $reverse, $key $direction"
+}
+
+priv fn group_clauses(groups: GroupQuery) -> (str, str) fails { sql.Error } {
+    let keys: Vec<str> = []
+    let terms: Vec<str> = []
+    if !groups.sort.is_empty() {
+        terms.push(grouped_order(groups, groups.sort, groups.descending)?)
+    }
+    for column in groups.columns {
+        keys.push("\"$column\"")
+        if groups.sort != column { terms.push(grouped_order(groups, column, false)?) }
+    }
+    (std.text.join(keys, ", "), std.text.join(terms, ", "))
+}
+
+priv fn group_rows(move groups: GroupQuery, measure: Option<str>) -> sql.Rows needs { sql.Db } fails { sql.Error } {
+    let (keys, sort) = group_clauses(groups)?
+    let size = if groups.size < 0 { 9223372036854775807 } else { groups.size }
+    groups.params.push(sql.int(groups.minimum))
+    groups.params.push(sql.int(groups.maximum))
+    let query = ""
+    if measure is .Some(column) {
+        // Rank whole groups after the count filter. Carry all their values to the
+        // exact accumulator in one snapshot, without using a floating-point SUM.
+        let through = if size > 9223372036854775807 - groups.skip { 9223372036854775807 } else { size + groups.skip }
+        groups.params.push(sql.int(groups.skip))
+        groups.params.push(sql.int(through))
+        query.push("WITH _entries AS (SELECT $keys, \"$column\" AS _amount, COUNT(*) OVER (PARTITION BY $keys) AS _count ${groups.source}), ")
+        query.push("_ranked AS (SELECT $keys, _amount, DENSE_RANK() OVER (ORDER BY $sort) AS _position FROM _entries WHERE _count BETWEEN ? AND ?) ")
+        query.push("SELECT $keys, _amount, _position FROM _ranked WHERE _position > ? AND _position <= ? ORDER BY _position")
+    } else {
+        groups.params.push(sql.int(size))
+        groups.params.push(sql.int(groups.skip))
+        query.push("SELECT $keys, COUNT(*) AS _count ${groups.source} GROUP BY $keys HAVING COUNT(*) >= ? AND COUNT(*) <= ? ORDER BY $sort LIMIT ? OFFSET ?")
+    }
+    match sql.Db.run(.Auto, .Query, query, groups.params.view_of(), 0)? {
+        .Rows { rows } => move rows,
+        _ => fail sql.Error.Internal,
+    }
+}
+
+priv fn group_text(value: sql.Val, boolean: bool) -> str fails { sql.Error } {
+    match value {
+        .Text(text) => text.clone(),
+        .Int(n) => if boolean { if n == 0 { "false" } else { "true" } } else { "$n" },
+        .Bool(b) => if b { "true" } else { "false" },
+        .Real(n) => "$n",
+        _ => fail sql.Error.Decode,
+    }
+}
+
+priv fn group_key(row: sql.Record, kinds: [bool]) -> Vec<Option<str>> fails { sql.Error } {
+    let key: Vec<Option<str>> = []
+    for i in 0..kinds.len {
+        let value = row.vals[i]
+        if value is .Null { key.push(.None) }
+        else { key.push(.Some(group_text(value, kinds[i])?)) }
+    }
+    move key
+}
+
+priv fn group_booleans(groups: GroupQuery) -> Vec<bool> fails { sql.Error } {
+    let flags: Vec<bool> = []
+    for column in groups.columns { flags.push(grouping_kind(groups.fields.view_of(), column)? == "bool") }
+    move flags
+}
+
+pub fn GroupQuery.count(move groups: GroupQuery) -> Vec<GroupCount> needs { sql.Db } fails { sql.Error } {
+    let flags = group_booleans(groups)?
+    let rows = group_rows(move groups, .None)?
+    let result: Vec<GroupCount> = []
+    for row in rows.items {
+        let .Int(count) = row.vals[flags.len()] else { fail .Decode }
+        result.push(GroupCount { key: group_key(row, flags.view_of())?, count })
+    }
+    move result
+}
+
+pub fn GroupQuery.stats(move groups: GroupQuery, column: str) -> Vec<GroupStats> needs { sql.Db } fails { sql.Error } {
+    let kind = grouping_kind(groups.fields.view_of(), column)?
+    if !kind.starts_with("decimal:") && kind != "integer" { fail .Usage }
+    let format = if kind == "integer" { "decimal:19:0" } else { kind.clone() }
+    let flags = group_booleans(groups)?
+    let rows = group_rows(move groups, .Some(column.clone()))?
+    let result: Vec<GroupStats> = []
+    let series = DecimalSeries.new(format)?
+    let prior: i64 = 0
+    let key: Vec<Option<str>> = []
+    for row in rows.items {
+        let .Int(position) = row.vals[flags.len()+1] else { fail .Decode }
+        if position != prior {
+            if prior != 0 {
+                result.push(GroupStats { key: move key, stats: series.finish()? })
+                series = DecimalSeries.new(format)?
+            }
+            key = group_key(row, flags.view_of())?
+            prior = position
+        }
+        series.push(group_text(row.vals[flags.len()], false)?)?
+    }
+    if prior != 0 { result.push(GroupStats { key: move key, stats: series.finish()? }) }
+    move result
+}
+
+pub fn group_response(move groups: GroupQuery, query: [(str, str)], descending: bool) -> http.Response needs { sql.Db } fails { sql.Error } {
+    let seen: Vec<str> = []
+    let minimum: i64 = 0
+    let maximum: i64 = 9223372036854775807
+    let sort = groups.columns[0].clone()
+    let measure: Option<str> = .None
+    for pair in query {
+        match pair.0 {
+            "min_count" => minimum = std.num.parse_i64(pair.1) ?? fail sql.Error.Usage,
+            "max_count" => maximum = std.num.parse_i64(pair.1) ?? fail sql.Error.Usage,
+            "sort" => sort = pair.1.clone(),
+            "stats" => measure = .Some(pair.1.clone()),
+            "group" | "q" | "direction" | "limit" | "offset" => {},
+            _ => continue,
+        }
+        if seen.contains(pair.0) { fail .Usage }
+        seen.push(pair.0.clone())
+    }
+    let ordered = groups.having_count(minimum, maximum)?.order(sort, descending)?
+    if measure is .Some(field) { return http.Response.json(200, ordered.stats(field)?) }
+    http.Response.json(200, ordered.count()?)
+}
+"###
+
+priv const GROUP_MODEL: str = r###"pub fn Scope.group(move q: Scope, columns: [str]) -> app.GroupQuery fails { sql.Error } {
+    let result = app.group_query("@name", [@group_fields], columns, q.filters, move q.params, q.size, q.skip)?
+    if q.group_order.is_empty() { return result }
+    result.order(q.group_order, q.group_descending)?
+}
+
+"###
+
+priv const GROUP_MATCH: str = r###"priv fn matching(term: str, owner: str, parent_id: i64) -> Scope needs { sql.Db } fails { sql.Error } {
+    let q = app.resource_@name.scope()
+    if !term.is_empty() {
+        let expression = if sql.Db.dialect() is .Postgres { "@pg_search" } else { "@search" }
+        q.filters.push("($expression)")
+        q.params.push(sql.text(term))
+    }
+    if !owner.is_empty() {
+        if parent_id <= 0 { fail .Usage }
+        @check_owner
+        q.filters.push("\"$owner\" = ?")
+        q.params.push(sql.int(parent_id))
+    }
+    q
+}
+
+"###
+
+priv const GROUP_SEARCH: str = r###"    let q = matching(term, owner, parent_id)?.order(order, descending)?
+    q.size = limit
+    q.skip = offset
+    q.load()?
+"###
+
+priv const GROUP_REQUEST: str = r###"    if http.Form.get_cloned(query, "group") is .Some(raw) {
+        let q = matching(term, links.route.owner, links.parent_id)?
+        q.size = limit
+        q.skip = offset
+        let fields = raw.split(",")
+        let groups = q.group(fields.view_of()) catch {
+            sql.Error.Usage => fail app.reject(400),
+            _ => ?,
+        }
+        return app.group_response(move groups, query, direction == "desc") catch {
+            sql.Error.Usage => fail app.reject(400),
+            _ => ?,
+        }
+    }
+    if http.Form.get_cloned(query, "min_count").is_some() || http.Form.get_cloned(query, "max_count").is_some() { fail app.reject(400) }
+"###

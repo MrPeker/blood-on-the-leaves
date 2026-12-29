@@ -1,6 +1,6 @@
 # Project board
 
-An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.43 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
+An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.44 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
 Run these commands from this directory. Seed a new database once.
 
@@ -30,6 +30,15 @@ Use local test data only in development. The server listens on loopback. The def
 ## Review tasks on two hosts
 
 Open [the review index](http://localhost:3000/review). Choose a list, or open [the first list](http://localhost:3000/review/projects/1/tasks). Select a task. This route permits only the list and detail views.
+
+The index displays the number of tasks for each project. The JSON response includes a `count` for each list. An empty list has a count of zero.
+
+Use [grouped queries](https://leaves.mrpeker.com/docs#groups) to count tasks by completion status. The second request calculates a summary for each activity.
+
+```sh
+curl 'http://localhost:3000/review/projects/1/tasks?group=done&sort=_count&direction=desc'
+curl 'http://127.0.0.1:3000/projects/1/estimates?group=activity&stats=hours'
+```
 
 Open [the desk](http://desk.localhost:3000/review) or [the first list](http://desk.localhost:3000/review/projects/1/tasks) in a browser that resolves `*.localhost` to loopback. Select the same task. Edit it and save. Reload the review page to see the change.
 
@@ -474,7 +483,7 @@ The first notice appears on the board. The second appears only on the page for t
 
 A notice appears as plain text. It does not reload the page. New subscribers receive future messages only. The database retains up to 256 messages across all channels. Keep sensitive data out of messages and shell arguments. See [live updates](https://leaves.mrpeker.com/docs#access).
 
-Back up the database. Update the application, launcher and gateway together to 0.43. Keep existing migrations. Version 0.43 adds decimal calculations and uses the 0.42 schema. Version 0.42 adds two migrations for `estimates`. Version 0.41 adds an account settings table during migration. Version 0.40 adds two migrations for `milestones`. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
+Back up the database. Update the application, launcher and gateway together to 0.44. Keep existing migrations. Version 0.44 adds grouped queries and uses the 0.43 schema. Version 0.43 adds decimal calculations and uses the 0.42 schema. Version 0.42 adds two migrations for `estimates`. Version 0.41 adds an account settings table during migration. Version 0.40 adds two migrations for `milestones`. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
 
 Open `/board` over HTTPS. Run `./app-server broadcast BoardChannel` in the same database environment to refresh connected pages. Run `./app-server broadcast ReviewChannel` to notify subscribers to the editor-only channel. The board does not subscribe to that channel.
 

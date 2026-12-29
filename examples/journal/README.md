@@ -1,6 +1,6 @@
 # Field journal
 
-An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.43 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
+An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.44 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
 Run these commands from this directory. Seed a new database once.
 
@@ -29,6 +29,15 @@ Use local test data only in development. The server listens on loopback. The def
 ## Review comments on two hosts
 
 Open [the review index](http://localhost:3000/review). Choose a list, or open [the first list](http://localhost:3000/review/posts/1/comments). Select a comment. This route permits only the list and detail views.
+
+The index displays the number of comments for each post. The JSON response includes a `count` for each list. An empty list has a count of zero.
+
+Use [grouped queries](https://leaves.mrpeker.com/docs#groups) to count comments by author. The second request calculates a summary for each site.
+
+```sh
+curl 'http://localhost:3000/review/posts/1/comments?group=author&sort=_count&direction=desc'
+curl 'http://127.0.0.1:3000/posts/1/readings?group=site&stats=elevation'
+```
 
 Open [the desk](http://desk.localhost:3000/review) or [the first list](http://desk.localhost:3000/review/posts/1/comments) in a browser that resolves `*.localhost` to loopback. Select the same comment. Edit it and save. Reload the review page to see the change.
 
@@ -473,7 +482,7 @@ To send a notice to everyone on the feed, run this command with the same databas
 
 A notice appears as plain text. It does not reload the page. New subscribers receive future messages only. The database retains up to 256 messages across all channels. Keep sensitive data out of messages and shell arguments. See [live updates](https://leaves.mrpeker.com/docs#access).
 
-Back up the database. Update the application, launcher and gateway together to 0.43. Keep existing migrations. Version 0.43 adds decimal calculations and uses the 0.42 schema. Version 0.42 adds two migrations for `readings`. Version 0.41 adds an account settings table during migration. Version 0.40 adds two migrations for `observations`. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
+Back up the database. Update the application, launcher and gateway together to 0.44. Keep existing migrations. Version 0.44 adds grouped queries and uses the 0.43 schema. Version 0.43 adds decimal calculations and uses the 0.42 schema. Version 0.42 adds two migrations for `readings`. Version 0.41 adds an account settings table during migration. Version 0.40 adds two migrations for `observations`. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
 
 Open `/read` over HTTPS. Run `./app-server broadcast JournalChannel` in the same database environment to refresh connected pages. Run `./app-server broadcast ReviewChannel` to notify subscribers to the editor-only channel. The feed does not subscribe to that channel.
 

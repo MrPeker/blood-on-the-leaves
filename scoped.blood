@@ -81,7 +81,7 @@ priv fn index(req: http.Request, links: app.Links) -> http.Response needs { sql.
     let order = http.Form.get_cloned(query, "sort") ?? "id"
     let direction = http.Form.get_cloned(query, "direction") ?? "asc"
     if direction != "asc" && direction != "desc" { fail app.reject(400) }
-@stats_request    let rows = search(term, order, direction == "desc", limit, offset, links.route.owner, links.parent_id) catch {
+@group_request@stats_request    let rows = search(term, order, direction == "desc", limit, offset, links.route.owner, links.parent_id) catch {
         sql.Error.Usage => fail app.reject(400),
         _ => ?,
     }

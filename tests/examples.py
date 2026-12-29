@@ -411,6 +411,12 @@ def check_decimals(app, options):
             [separate]
         )
         assert stats() == expected_stats([seed])
+        assert (
+            request(port, "GET", f"{path}?group={label}&q=Other&stats={key}", 200) == []
+        )
+        assert request(
+            port, "GET", f"{other_path}?group={label}&q=Other&stats={key}", 200
+        ) == [{"key": ["Other"], "stats": expected_stats([separate])}]
         request(port, "DELETE", f"{other_path}/{separate['id']}?lock_version=0", 204)
         if not journal:
             request(port, "DELETE", other, 204)
@@ -480,6 +486,67 @@ def check_decimals(app, options):
         assert made[2][key] == made[-1][key]
         check_summary([seed, *made])
         assert stats("&q=Sample") == expected_stats(made)
+        grouped = f"{path}?group={label}"
+        for bad in [
+            "group=",
+            f"group={label},",
+            f"group={label},{label}",
+            "group=missing",
+            f"group={label}&group={key}",
+            f"group={label}&sort={key}",
+            f"group={label}&stats={label}",
+            f"group={label}&min_count=-1",
+            f"group={label}&min_count=2&max_count=1",
+            f"group={label}&max_count=bad",
+            "min_count=1",
+            "max_count=1",
+            f"group={label}&q=Sample&q=Other",
+            f"group={label}&sort=_count&sort={label}",
+            f"group={label}&limit=1001",
+        ]:
+            request(port, "GET", path + "?" + bad, 400)
+        counts = [
+            {"key": ["Sample"], "count": len(made)},
+            {"key": [seed[label]], "count": 1},
+        ]
+        assert (
+            request(port, "GET", grouped + "&sort=_count&direction=desc", 200) == counts
+        )
+        assert request(port, "GET", grouped + "&min_count=2&limit=1", 200) == counts[:1]
+        assert request(port, "GET", grouped + "&max_count=1", 200) == counts[1:]
+        assert request(port, "GET", grouped + "&min_count=12", 200) == []
+        assert request(
+            port, "GET", grouped + "&sort=_count&offset=1&limit=1&stats=" + key, 200
+        ) == [{"key": ["Sample"], "stats": expected_stats(made)}]
+        assert request(port, "GET", grouped + "&stats=" + key + "&limit=0", 200) == []
+        assert request(
+            port, "GET", grouped + "&stats=" + key + "&min_count=2&max_count=11", 200
+        ) == [{"key": ["Sample"], "stats": expected_stats(made)}]
+        assert request(
+            port, "GET", grouped + f",{key}&q=Sample&min_count=2&stats={key}", 200
+        ) == [
+            {
+                "key": ["Sample", made[2][key]],
+                "stats": expected_stats([made[2], made[-1]]),
+            }
+        ]
+        distinct = sorted({row[key] for row in made}, key=Decimal)
+        assert request(port, "GET", path + f"?group={key}&q=Sample", 200) == [
+            {"key": [value], "count": sum(row[key] == value for row in made)}
+            for value in distinct
+        ]
+        assert request(
+            port,
+            "GET",
+            path + f"?group={key}&q=Sample&direction=desc&stats={key}&offset=1&limit=3",
+            200,
+        ) == [
+            {
+                "key": [value],
+                "stats": expected_stats([row for row in made if row[key] == value]),
+            }
+            for value in distinct[::-1][1:4]
+        ]
         order = [3, 1, 9, 5, 4, 6, 2, 10, 7, 8, 0]
         for direction, positions in [
             ("asc", order),
@@ -534,6 +601,9 @@ def check_decimals(app, options):
         edited = request(port, "GET", path + "/" + str(row["id"]), 200)
         assert edited[key] == maximum and edited["lock_version"] == 1
         check_summary([seed, final, *made[1:], edited])
+        assert request(port, "GET", grouped + "&q=Sample&stats=" + key, 200) == [
+            {"key": ["Sample"], "stats": expected_stats([final, *made[1:]])}
+        ]
         for item in [final, *made[1:], edited]:
             request(
                 port,
@@ -806,6 +876,19 @@ def check_formats(app, options):
     with server(app, **options) as port:
         first = request(port, "GET", path + "/1", 200)
         assert first[money] == 123450
+        assert request(port, "GET", path + f"?group={date}&stats={money}", 200) == [
+            {
+                "key": [first[date]],
+                "stats": {
+                    "count": 1,
+                    "sum": "123450",
+                    "minimum": "123450",
+                    "maximum": "123450",
+                    "average": "123450",
+                    "span": "0",
+                },
+            }
+        ]
         assert first["lock_version"] == 0
         for lang, label, value in (
             ("en", english, unit + "1,234.50"),
@@ -1549,11 +1632,22 @@ def check_review_hosts(app, options):
         ]
         regular = request(port, "GET", path.removeprefix("/review"), 200)
         assert request(port, "GET", path, 200, Host=reader) == regular
+        assert next(x["count"] for x in lists if x["path"] == path) == len(regular)
+        group_key = "author" if journal else "done"
+        groups = request(port, "GET", path + "?group=" + group_key, 200, Host=reader)
+        assert sum(entry["count"] for entry in groups) == len(regular)
+        if not journal:
+            assert all(entry["key"][0] in ("true", "false") for entry in groups)
+        request(port, "GET", path + "?group=" + group_key, 404, **headers)
         request(port, "GET", path, 404, **headers)
         request(port, "POST", path, 404, data, Host=reader, **headers)
         request(port, "GET", path + "/new", 404, Host=reader, **headers)
         item = request(port, "POST", path, 201, data, Host=editor)
         member = path + "/" + str(item["id"])
+        updated = request(port, "GET", "/review", 200, Host=editor)
+        assert (
+            next(x["count"] for x in updated if x["path"] == path) == len(regular) + 1
+        )
         request(port, "PATCH", member, 404, data, Host=reader, **headers)
         request(port, "DELETE", member, 404, Host=reader, **headers)
         assert request(port, "GET", member, 200, Host=reader) == item
@@ -2054,6 +2148,9 @@ def check_optional_reference(app, options):
         record = f"{path}/{unassigned['id']}"
         member = owner_url + record
         assert unassigned[key] is None
+        assert request(
+            port, "GET", path + f"?group={key}&q=Water%20%3Cmap%3E", 200
+        ) == [{"key": [None], "count": 1}]
         assert request(port, "GET", scoped, 200) == []
         request(port, "GET", member, 404)
         request(port, "PATCH", member, 404, item)
