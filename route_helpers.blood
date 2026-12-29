@@ -1,0 +1,173 @@
+namespace leaves
+
+priv const ROUTE_HELPERS: str = r###"namespace app
+
+// Only generated scaffolds have routes. Model-only types can be referenced
+// without inventing a URL for them.
+pub struct RouteKey {
+    pub resource: str,
+    pub id: Option<i64> = .None,
+}
+
+pub trait Routable {
+    fn route_key(row: Self) -> RouteKey
+    fn matches_route(row: Self, links: Links) -> bool
+}
+
+pub struct Resource {
+    pub name: str,
+}
+
+impl Routable for Resource {
+    fn route_key(row: Resource) -> RouteKey { RouteKey { resource: row.name.clone() } }
+    fn matches_route(_row: Resource, _links: Links) -> bool { true }
+}
+
+pub fn route_key<T: Routable>(row: T) -> RouteKey { Routable.route_key(row) }
+
+pub struct RouteOptions {
+    pub parent: RouteKey = RouteKey { resource: "" },
+    pub prefix: str = "",
+    pub singular: Option<bool> = .None,
+    pub action: Option<Action> = .None,
+    pub query: Vec<(str, str)> = [],
+    pub anchor: str = "",
+}
+
+pub fn under<T: Routable>(parent: T) -> RouteOptions {
+    RouteOptions { parent: route_key(parent) }
+}
+
+priv fn registered_resource(name: str) -> bool {
+    let index: u32 = 0
+    for path in paths() {
+        if index >= RESOURCE_COUNT { break }
+        if path == "/$name" { return true }
+        index += 1
+    }
+    false
+}
+
+priv fn route_for(key: RouteKey, options: RouteOptions) -> Links fails { sql.Error } {
+    if !registered_resource(key.resource) { fail .NotFound }
+    let parent = options.parent
+    let id = parent.id ?? 0
+    if parent.resource.is_empty() {
+        if parent.id.is_some() { fail .Usage }
+    } else if id <= 0 || !registered_resource(parent.resource) { fail .Usage }
+    if options.prefix.is_empty() && parent.resource.is_empty() {
+        let route = standard(key.resource)
+        if options.singular is .Some(single) && single != !route.singular.is_empty() { fail .NotFound }
+        return route.links(0)
+    }
+    let picked: Option<Links> = .None
+    for route in mounts() {
+        if route.resource != key.resource || route.parent != parent.resource || route.prefix != options.prefix { continue }
+        if options.singular is .Some(single) && single != !route.singular.is_empty() { continue }
+        if picked.is_some() { fail .Usage }
+        picked = .Some(route.links(id))
+    }
+    picked ?? fail .NotFound
+}
+
+// Reuse the request's mount for redirects, including aliased and shallow
+// mounts. A caller cannot turn an unrelated record into a nested link.
+pub fn Links.path_for<T: Routable>(links: Links, row: T, action: Action) -> str fails { sql.Error } {
+    let key = route_key(row)
+    if links.route.resource != key.resource || !links.allows(action) { fail .NotFound }
+    if !links.route.parent.is_empty() && (links.parent_id <= 0 || !Routable.matches_route(row, links)) { fail .NotFound }
+    if key.id is .Some(id) && id <= 0 { fail .Usage }
+    if action == .New { return links.new_path() }
+    if action == .Index || action == .Create { return links.base.clone() }
+    let id = key.id ?? fail .Usage
+    if action == .Edit { return links.edit_path(id) }
+    if action == .Attachment {
+        if !links.route.shallow && (!links.route.parent.is_empty() || !links.route.prefix.is_empty()) { fail .NotFound }
+        return "${links.member(id)}/attachment"
+    }
+    links.member(id)
+}
+
+pub fn polymorphic_path<T: Routable>(row: T, options: RouteOptions = RouteOptions {}) -> str fails { sql.Error } {
+    let key = route_key(row)
+    let links = route_for(key, options)?
+    let action = options.action ?? (if key.id.is_some() { Action.Show } else if links.allows(.Index) { Action.Index } else { Action.Create })
+    let path = links.path_for(row, action)?
+    for i in 0..options.query.len() {
+        path.push(if i == 0 { "?" } else { "&" })
+        std.url.encode_component(mut path, options.query[i].0)
+        path.push("=")
+        std.url.encode_component(mut path, options.query[i].1)
+    }
+    if !options.anchor.is_empty() {
+        path.push("#")
+        std.url.encode_component(mut path, options.anchor)
+    }
+    path
+}
+
+pub fn polymorphic_url<T: Routable>(row: T, origin: str, options: RouteOptions = RouteOptions {}) -> str fails { sql.Error } {
+    let url = std.url.parse(origin) ?? fail .Usage
+    let base = url.origin()
+    if (url.scheme != "https" && url.scheme != "http") || (base != origin && "$base/" != origin)
+        || url.port == .Some(0) { fail .Usage }
+    "$base${polymorphic_path(row, options)?}"
+}
+
+pub fn new_polymorphic_path<T: Routable>(row: T, options: RouteOptions = RouteOptions {}) -> str fails { sql.Error } {
+    polymorphic_path(row, RouteOptions { action: .Some(.New), ..options.clone() })?
+}
+
+pub fn new_polymorphic_url<T: Routable>(row: T, origin: str, options: RouteOptions = RouteOptions {}) -> str fails { sql.Error } {
+    polymorphic_url(row, origin, RouteOptions { action: .Some(.New), ..options.clone() })?
+}
+
+pub fn edit_polymorphic_path<T: Routable>(row: T, options: RouteOptions = RouteOptions {}) -> str fails { sql.Error } {
+    polymorphic_path(row, RouteOptions { action: .Some(.Edit), ..options.clone() })?
+}
+
+pub fn edit_polymorphic_url<T: Routable>(row: T, origin: str, options: RouteOptions = RouteOptions {}) -> str fails { sql.Error } {
+    polymorphic_url(row, origin, RouteOptions { action: .Some(.Edit), ..options.clone() })?
+}
+"###
+
+priv const ROUTE_RECORD: str = r###"pub fn collection() -> app.Resource { app.Resource { name: "@name" } }
+
+impl app.Routable for Record {
+    fn route_key(row: Record) -> app.RouteKey {
+        app.RouteKey { resource: "@name", id: .Some(row.id) }
+    }
+
+    fn matches_route(@row: Record, links: app.Links) -> bool {
+        match links.route.owner {
+            "" => true,
+@owners            _ => false,
+        }
+    }
+}
+
+impl app.Routable for Input {
+    fn route_key(_row: Input) -> app.RouteKey { app.RouteKey { resource: "@name" } }
+
+    fn matches_route(@row: Input, links: app.Links) -> bool {
+        match links.route.owner {
+            "" => true,
+@owners            _ => false,
+        }
+    }
+}
+"###
+
+priv const ROUTE_PARENT: str = r###"
+impl app.Routable for Parent_@via {
+    fn route_key(parent: Parent_@via) -> app.RouteKey {
+        match parent {
+@keys        }
+    }
+
+    fn matches_route(parent: Parent_@via, links: app.Links) -> bool {
+        match parent {
+@checks        }
+    }
+}
+"###

@@ -18,17 +18,20 @@ priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
     let by_project = app.resource_tasks.preload_project_id(projects.view_of())?
     if projects.is_empty() { body.push("<p>Create a project to start.</p>") }
     for project in projects {
+        let parent = app.under(project)
         let open = ""
         let remaining: u64 = 0
         let closed = ""
         let tasks = by_project.remove(project.id) ?? []
         tasks.sort_by { a, b => if a.title == b.title { a.id.cmp(b.id) } else { a.title.cmp(b.title) } }
         for task in tasks {
+            let path = app.polymorphic_path(task, parent)?
             if recent == "${task.id}" {
-                let path = app.route_project_tasks(project.id).member(task.id)
                 shortcut = "<p><a href='$path'>Open recent task</a></p>"
             }
-            let card = "<a class='task' data-read='${app.route_project_tasks(project.id).member(task.id)}' href='${app.route_project_tasks(project.id).edit_path(task.id)}'>${html.escape_text(task.title)}</a><a href='${app.route_task_notes(task.id).base}'>Task notes</a>"
+            let edit = app.edit_polymorphic_path(task, parent)?
+            let list = app.polymorphic_path(app.resource_notes.collection(), app.under(task))?
+            let card = "<a class='task' data-read='$path' href='$edit'>${html.escape_text(task.title)}</a><a href='$list'>Task notes</a>"
             card.push(app.tasks_channel.control(task, false))
             if task.done {
                 closed.push(card)
@@ -37,18 +40,16 @@ priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
                 remaining += 1
             }
         }
-        body.push("<section><header><h2><a data-read='/projects/${project.id}' href='/projects/${project.id}/edit'>${html.escape_text(project.name)}</a></h2><a href='${app.route_project_tasks(project.id).new_path()}'>Add task to project #${project.id}</a></header>")
+        body.push("<section><header><h2><a data-read='${app.polymorphic_path(project)?}' href='${app.edit_polymorphic_path(project)?}'>${html.escape_text(project.name)}</a></h2><a href='${app.route_project_tasks(project.id).new_path()}'>Add task to project #${project.id}</a></header>")
         let items = notes.remove(project.id) ?? []
-        let paths = app.route_project_notes(project.id)
         for note in items {
-            body.push("<p><a href='${paths.member(note.id)}'>${html.escape_text(note.body)}</a></p>")
+            body.push("<p><a href='${app.polymorphic_path(note, parent)?}'>${html.escape_text(note.body)}</a></p>")
         }
-        body.push("<a href='${paths.new_path()}'>Add note</a> ")
-        let link = app.route_project_brief(project.id)
+        body.push("<a href='${app.new_polymorphic_path(app.resource_notes.collection(), parent)?}'>Add note</a> ")
         if briefs.remove(project.id) is .Some(brief) {
-            body.push("<p><a href='${link.base}'>${html.escape_text(brief.summary)}</a></p>")
+            body.push("<p><a href='${app.polymorphic_path(brief, parent)?}'>${html.escape_text(brief.summary)}</a></p>")
         } else {
-            body.push("<a href='${link.new_path()}'>Add brief</a>")
+            body.push("<a href='${app.new_polymorphic_path(app.resource_briefs.collection(), parent)?}'>Add brief</a>")
         }
         body.push("<div class='board'><div><h3>Open ($remaining)</h3>$open</div><div><h3>Done</h3>$closed</div></div></section>")
     }

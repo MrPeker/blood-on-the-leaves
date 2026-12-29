@@ -32,6 +32,7 @@ paths = [
     "tests/reload.py",
     "tests/asset_pipeline.py",
     "tests/savepoints.in",
+    "tests/route_helpers.in",
     "tests/examples.py",
     "tests/postgres.py",
     "tests/libpq.py",

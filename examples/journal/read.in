@@ -13,38 +13,37 @@ priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
     let labels = app.resource_labels.preload_via_subject_post_id(posts.view_of())?
     let replies = app.resource_comments.preload_post_id(posts.view_of())?
     let recent = app.cache_read("recent-comments")? ?? ""
-    let masthead = app.route_masthead()
     let heading = match app.resource_mastheads.singleton()? {
-        .Some(row) => "<a href='${masthead.base}'>${html.escape_text(row.title)}</a>",
-        .None => "<a href='${masthead.new_path()}'>Field journal</a>",
+        .Some(row) => "<a href='${app.polymorphic_path(row)?}'>${html.escape_text(row.title)}</a>",
+        .None => "<a href='${app.new_polymorphic_path(app.resource_mastheads.collection())?}'>Field journal</a>",
     }
     let header = "<header $streams><h1>$heading</h1><a class='button' href='/posts/new'>Write an entry</a></header>"
     let shortcut = ""
     let body = ""
     if posts.is_empty() { body.push("<p>No entries yet.</p>") }
     for post in posts {
-        body.push("<section><h2><a href='/posts/${post.id}'>${html.escape_text(post.title)}</a></h2>")
-        let link = app.route_post_location(post.id)
+        let parent = app.under(post)
+        body.push("<section><h2><a href='${app.polymorphic_path(post)?}'>${html.escape_text(post.title)}</a></h2>")
         if locations.remove(post.id) is .Some(location) {
-            body.push("<small><a href='${link.base}'>${html.escape_text(location.place)}</a></small>")
+            body.push("<small><a href='${app.polymorphic_path(location, parent)?}'>${html.escape_text(location.place)}</a></small>")
         } else {
-            body.push("<small><a href='${link.new_path()}'>Add location</a></small>")
+            body.push("<small><a href='${app.new_polymorphic_path(app.resource_locations.collection(), parent)?}'>Add location</a></small>")
         }
         body.push("<p>${app.rich_text(post.body)}</p>")
         let tags = labels.remove(post.id) ?? []
-        let paths = app.route_post_labels(post.id)
         for label in tags {
-            body.push("<a href='${paths.member(label.id)}'>${html.escape_text(label.name)}</a> ")
+            body.push("<a href='${app.polymorphic_path(label, parent)?}'>${html.escape_text(label.name)}</a> ")
         }
-        body.push("<a href='${paths.new_path()}'>Add label</a> ")
+        body.push("<a href='${app.new_polymorphic_path(app.resource_labels.collection(), parent)?}'>Add label</a> ")
         let comments = replies.remove(post.id) ?? []
         comments.sort_by { a, b => a.id.cmp(b.id) }
         for reply in comments {
             if recent == "${reply.id}" {
-                let path = app.route_post_comments(post.id).member(reply.id)
+                let path = app.polymorphic_path(reply, parent)?
                 shortcut = "<p><a href='$path'>Open recent comment</a></p>"
             }
-            body.push("<blockquote>${html.escape_text(reply.body)}<cite>${html.escape_text(reply.author)}</cite><a href='${app.route_comment_labels(reply.id).base}'>Labels</a></blockquote>")
+            let list = app.polymorphic_path(app.resource_labels.collection(), app.under(reply))?
+            body.push("<blockquote>${html.escape_text(reply.body)}<cite>${html.escape_text(reply.author)}</cite><a href='$list'>Labels</a></blockquote>")
         }
         body.push("<a href='${app.route_post_comments(post.id).new_path()}'>Comment on entry #${post.id}</a>")
         body.push("<form hidden method='post' data-channel='CommentsChannel' data-live-action='reply'><input type='hidden' name='post_id' value='${post.id}'><label>Quick reply<textarea name='body' required maxlength='2000'></textarea></label><button>Post reply</button><span role='status'></span></form></section>")

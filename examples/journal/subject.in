@@ -17,7 +17,33 @@ test "a label resolves its own subject when two subjects share an ID" {
                 let .Row_posts { row: entry } = resource_labels.parent_subject(label)? else { fail sql.Error.Constraint }
                 let .Row_comments { row: comment } = resource_labels.parent_subject(other)? else { fail sql.Error.Constraint }
                 assert entry.title == "May" && comment.author == "Ann"
+                let first = resource_labels.parent_subject(label)?
+                let second = resource_labels.parent_subject(other)?
+                assert polymorphic_path(first)? == "/posts/${post.id}"
+                assert polymorphic_path(second)? == "/comments/${reply.id}"
+                assert polymorphic_path(label, under(first))? == "/posts/${post.id}/labels/${label.id}"
+                assert polymorphic_path(other, under(second))? == "/comments/${reply.id}/labels/${other.id}"
+                assert (try polymorphic_path(label, under(second))).ok().is_none()
+                assert (try polymorphic_path(other, under(first))).ok().is_none()
+                let draft = resource_labels.Input { name: "Flower", subject_type: "Comment", subject_id: reply.id }
+                assert polymorphic_path(draft, under(second))? == "/comments/${reply.id}/labels"
+                assert (try polymorphic_path(draft, under(first))).ok().is_none()
             }
         })?
+    }
+}
+
+test "creation and record links share the singleton path" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory, Web("", "") } {
+        let _ = migrate()?
+        let target = resource_mastheads.collection()
+        assert new_polymorphic_path(target)? == "/masthead/new"
+        let create_path = polymorphic_path(target, action: .Some(.Create))?
+        let response = http.call(.Post, create_path, "Content-Type: application/json", r#"{"title":"Field journal"}"#)
+        assert response.status == 201
+        let .Some(masthead) = resource_mastheads.singleton()? else { fail sql.Error.NotFound }
+        let path = polymorphic_path(masthead)?
+        assert path == "/masthead" && path == create_path
+        assert http.call(.Get, path).status == 200
     }
 }

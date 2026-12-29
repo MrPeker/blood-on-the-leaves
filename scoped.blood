@@ -47,6 +47,11 @@ priv const SINGLE_ID: str = r###"    if !links.route.singular.is_empty() {
 priv const FORM_OWNER: str = r###"        if http.Form.get_cloned(pairs, links.route.owner).is_some() { fail app.reject(422) }
         pairs.push((links.route.owner.clone(), "${links.parent_id}"))"###
 
+priv const LEGACY_OWNED: str = r###"match links.route.owner {
+        "" => true,
+@owners        _ => false,
+    }"###
+
 priv const SCOPED_CONTROLLER: str = r###"namespace app.resource_@name
 
 priv fn read_form(pairs: [(str, str)]) -> Input fails { http.Answered } {
@@ -63,10 +68,7 @@ priv fn check_parent(links: app.Links)@parent_needs fails { sql.Error } {
 }
 
 priv fn owned(row: Record, links: app.Links) fails { sql.Error } {
-    let matches = match links.route.owner {
-        "" => true,
-@owners        _ => false,
-    }
+    let matches = @owned
     if !matches { fail .NotFound }
 }
 
@@ -140,7 +142,7 @@ priv fn remove(id: i64, links: app.Links) needs { sql.Db } fails { sql.Error } {
             return editor(id, pairs, "Check the unique values and related records.", links),
         _ => ?,
     }
-    app.redirect(if links.allows(.Show) { links.member(saved.id) } else { links.back() })
+    app.redirect(if links.allows(.Show) { @saved_path } else { links.back() })
 }
 
 pub fn handle(req: http.Request) -> http.Response needs { sql.Db } fails { sql.Error, http.Answered } {
@@ -180,7 +182,7 @@ pub fn handle(req: http.Request) -> http.Response needs { sql.Db } fails { sql.E
     if action == 5 { return http.Response.json(200, created) }
     let response = http.Response.json(201, created)
     if !links.allows(.Show) { return response }
-    response.with_header("Location", links.member(created.id))
+    response.with_header("Location", @created_path)
 }
 "###
 

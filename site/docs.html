@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.21.0/leaves-0.21.0.zip">Leaves 0.21.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.21.0.zip
-cd leaves-0.21.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.22.0/leaves-0.22.0.zip">Leaves 0.22.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.22.0.zip
+cd leaves-0.22.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -134,7 +134,7 @@ for post in posts {
       <h1>Nested writes</h1>
       <p>Save a post and its comments in one transaction. If any change fails, the database rolls back the entire request.</p>
       <h2>Enable a collection</h2>
-      <p>Start in a new directory with Leaves 0.21. Generate the parent first. The child needs a reference to the parent.</p>
+      <p>Start in a new directory with Leaves 0.22. Generate the parent first. The child needs a reference to the parent.</p>
       <pre>leaves new notebook
 cd notebook
 leaves g scaffold Post title:string body:text
@@ -405,7 +405,7 @@ leaves server</pre>
       <p>Open <a href="http://127.0.0.1:3000/masthead/new">the masthead form</a> and save a title. Read it at <code>/masthead</code>. Use <code>/masthead/edit</code> to change it. Call <code>app.route_masthead().base</code> for the path and <code>app.resource_mastheads.singleton()?</code> for the optional record.</p>
       <p>The scaffold adds a database constraint that permits at most one row. The unprefixed singular declaration replaces the default plural routes. A prefixed declaration adds an independent path. All users share the record. Use a parent reference for a separate value per parent.</p>
       <h2>Build paths in Blood</h2>
-      <p>The generator adds a named helper to <code>config/resources.blood</code>. Use it in a controller or view. The journal and board use these helpers.</p>
+      <p>The generator adds a named helper to <code>config/resources.blood</code>. Use it in a controller or view. Use <a href="#route-helpers">polymorphic helpers</a> to select the route from a record.</p>
       <pre>let links = app.route_post_comments(post.id)
 let list = links.base
 let form = links.new_path()
@@ -425,6 +425,44 @@ leaves routes</pre>
       <pre>leaves g routes Post Comment --prefix=/team --shallow</pre>
       <p>List comments at <code>/team/posts/1/comments</code>. Read and change individual records at <code>/comments/:id</code>. The individual routes use the original resource permissions. Restrict shallow routes only by collection actions.</p>
       <p>Generated routes support one parent level. Use <a href="#controllers">custom routes</a> for other URL patterns.</p>
+    </article>
+    <article id="route-helpers">
+      <h1>Polymorphic routes</h1>
+      <p>A polymorphic route helper selects a URL from the type of a record. Use one call for a link that can point to a post or a comment. The helper uses the same <a href="#routing">resource routes</a> as the server.</p>
+      <h2>Link to a record or a form</h2>
+      <p>Use the blog from <a href="#routing">Resource routes</a>. In a function that can return <code>sql.Error</code>, use a saved post and one of its comments.</p>
+      <pre>let list = app.polymorphic_path(app.resource_posts.collection())?
+let page = app.polymorphic_path(post)?
+let add = app.new_polymorphic_path(app.resource_comments.collection(), app.under(post))?
+let edit = app.edit_polymorphic_path(comment, app.under(post))?</pre>
+      <table><tr><th>Result</th><th>Post 1 and comment 2</th></tr>
+      <tr><td>list</td><td>/posts</td></tr>
+      <tr><td>page</td><td>/posts/1</td></tr>
+      <tr><td>add</td><td>/posts/1/comments/new</td></tr>
+      <tr><td>edit</td><td>/posts/1/comments/2/edit</td></tr></table>
+      <p>A saved <code>Record</code> selects the detail page. An unsaved <code>Input</code> or a model’s <code>collection()</code> selects the collection path. For a write, pass <code>action: .Some(.Create)</code> or <code>action: .Some(.Update)</code> to require that operation.</p>
+      <p>Use <code>app.under(post)</code> for a nested route. The helper checks the parent type and ID against a record or input. A collection has no owner to check. A singular child uses one path per parent. A shallow route uses the parent for the collection and the standard path for a saved record.</p>
+      <h2>Follow a label to its parent</h2>
+      <p>Generate the label routes in <a href="#routing">Resource routes</a>. The following code reads the associated record from the database. It works for both parent types, even when they have the same ID.</p>
+      <pre>let subject = app.resource_labels.parent_subject(label)?
+let owner_path = app.polymorphic_path(subject)?
+let label_path = app.polymorphic_path(label, app.under(subject))?</pre>
+      <p>Try this in the <a href="#examples">journal and board</a>. On a new sample database, open the first label or note. Follow the parent link. Open the second item and check its parent.</p>
+      <h2>Choose a route group</h2>
+      <p>After you register the <code>/review</code> and <code>/api/v1</code> groups, pass their exact prefixes. A route alias changes the named helper only.</p>
+      <pre>let item = app.polymorphic_path(comment, prefix: "/api/v1")?
+let review = app.polymorphic_path(comment,
+    parent: app.route_key(post), prefix: "/review")?</pre>
+      <p>Pass <code>singular: .Some(true)</code> or <code>singular: .Some(false)</code> if both forms exist under one parent and prefix. In a controller, use <code>links.path_for(row, .Show)?</code> to keep the route group of the request. Generated redirects and creation responses use this method.</p>
+      <h2>Build a full URL</h2>
+      <p>Pass a trusted HTTP or HTTPS origin from your application settings. Use its canonical form, with a lowercase host and no default port. Omit credentials, paths, queries and fragments. A final slash is optional. The helper never reads the request host.</p>
+      <pre>let url = app.polymorphic_url(app.resource_posts.collection(),
+    "https://journal.example", query: [("q", "lake &amp; hill")], anchor: "results")?</pre>
+      <p>The result is <code>https://journal.example/posts?q=lake%20%26%20hill#results</code>. Pass raw query pairs in order. The helper encodes each key, value and fragment. Escape the result with <code>html.escape_attr(url)</code> when you insert it into HTML.</p>
+      <p>Use <code>app.new_polymorphic_url</code> and <code>app.edit_polymorphic_url</code> for form URLs. Both take the target, origin and optional route settings.</p>
+      <h2>Handle failure</h2>
+      <p>Missing routes, disabled actions and parent mismatches return <code>sql.Error.NotFound</code>. Invalid origins, missing record IDs for edits and ambiguous groups return <code>sql.Error.Usage</code>. Handle these errors before sending a response.</p>
+      <p>The helper works with generated resources and one parent level. It does not load records or check access rights. Controllers must still check permissions and current ownership. Custom pages, file format suffixes and mounted engines need their own links.</p>
     </article>
     <article id="controllers">
       <h1>Controllers &amp; views</h1>
@@ -572,6 +610,7 @@ app.cache_delete("intro")?</pre>
     <article id="examples">
       <h1>Example projects</h1>
       <p>Install the CLI from <a href="#start">Getting started</a>. Each example has its own database. Load the seed data once.</p>
+      <p>Follow a label or note back to its parent. The examples use <a href="#route-helpers">polymorphic routes</a> to select the link from the associated record.</p>
       <p>With the <a href="#development">development server</a> running, change a color in <code>app/assets/stylesheets/journal.css</code> or <code>app/assets/stylesheets/board.css</code>. Check the open page after the build.</p>
       <h2>Field journal</h2>
       <p>Browse <a href="https://github.com/MrPeker/leaves-journal">the journal source</a>. The feed shows recent posts with their locations, labels and comments. Select <strong>Add label</strong> under a post or <strong>Labels</strong> below a comment.</p>
@@ -866,6 +905,9 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.22.0</h2>
+      <p>Use <a href="#route-helpers">polymorphic routes</a> for record links, collections, forms and full URLs. Generated redirects and JSON creation responses keep the selected route group. The journal and board use the same helpers for different parent types.</p>
+      <p>Back up the database. Generate a fresh project and port your changes. Update <code>app/route_helpers.blood</code>, models, controllers and tests together. Preserve your migrations. The upgrade from 0.21 requires no schema changes.</p>
       <h2>0.21.0</h2>
       <p>The <a href="#development">development server</a> rebuilds generated applications after source and asset changes. Both examples support page refresh and in-place stylesheet updates. Use <code>leaves server --no-reload</code> to build once.</p>
       <p>Back up your data. Generate a fresh application and port your changes. Preserve migrations. Update the generated server, tests and <code>app/development.blood</code> together. Build the app and gateway. The upgrade from 0.20 requires no schema changes.</p>

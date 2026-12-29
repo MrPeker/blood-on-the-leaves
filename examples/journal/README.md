@@ -1,6 +1,6 @@
 # Field journal
 
-An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.21 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
+An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.22 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
 Run these commands from this directory. Seed a new database once.
 
@@ -49,6 +49,16 @@ curl http://127.0.0.1:3000/comments/1/labels
 ```
 
 The two parent records have the same ID. Each list contains only its own labels. Send `labels_attributes` to add labels when saving either parent. Only requests to `/posts/:id` accept `_destroy` for this association. Delete or move the labels before deleting their parent.
+
+Open a label from each list. Follow the parent link at the bottom. Check that the first link opens the post and the second opens the comment.
+
+The [route helper](https://leaves.mrpeker.com/docs#route-helpers) in `app/views/labels.blood` chooses a path from the saved parent type. Use these calls inside a function with database access that can return `sql.Error`.
+
+```blood
+let subject = app.resource_labels.parent_subject(label)?
+let owner_path = app.polymorphic_path(subject)?
+let nested_path = app.polymorphic_path(label, app.under(subject))?
+```
 
 If you upgrade from 0.13, back up the database. Run `leaves db:migrate` to add the labels table and its two indexes. Keep the existing data. Skip `db:seed`.
 
@@ -182,7 +192,7 @@ To send a notice to everyone on the feed, run this command with the same databas
 
 A notice appears as plain text. It does not reload the page. New subscribers receive future messages only. The database retains up to 256 messages across all channels. Keep sensitive data out of messages and shell arguments. See [live updates](https://leaves.mrpeker.com/docs#access).
 
-Back up the database. Update the application and gateway together to 0.21. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
+Back up the database. Update the application and gateway together to 0.22. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
 
 Open `/read` over HTTPS. Run `./app-server broadcast JournalChannel` in the same database environment to refresh connected pages. Run `./app-server broadcast ReviewChannel` to notify subscribers to the editor-only channel. The feed does not subscribe to that channel.
 

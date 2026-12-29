@@ -2,7 +2,7 @@
 
 Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite by default. You can generate a PostgreSQL application for development and testing.
 
-[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.21.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.21.0/leaves-0.21.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
+[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.22.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.22.0/leaves-0.22.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
 
 ## Run a blog
 
@@ -94,6 +94,21 @@ leaves server
 Open [the label form for post 1](http://127.0.0.1:3000/posts/1/labels/new). Enter a label and save. The route supplies both `subject_type` and `subject_id`. A comment with the same ID has its own labels. Use `labels_attributes` to save labels with a post or comment.
 
 The database checks the parent type and requires an existing record. Delete or move the labels before deleting their parent. See [Models](https://leaves.mrpeker.com/docs#models) for typed lookups and batch loading.
+
+## Build a link from a record
+
+Use the saved label from the previous example. A label can belong to a post or a comment. These calls use its parent type and ID to select the registered route.
+
+```blood
+let subject = app.resource_labels.parent_subject(label)?
+let parent_path = app.polymorphic_path(subject)?
+let detail = app.polymorphic_path(label, app.under(subject))?
+let edit = app.edit_polymorphic_path(label, app.under(subject))?
+```
+
+Use `app.new_polymorphic_path(app.resource_labels.collection(), app.under(subject))?` for the creation form. Use `app.polymorphic_url(subject, "https://journal.example")?` for a full URL. Supply a trusted origin. The helper checks the registered action and parent. It does not check user permissions.
+
+See [Polymorphic routes](https://leaves.mrpeker.com/docs#route-helpers) for route prefixes, singular paths, query parameters and error handling.
 
 ## Give a single record its own URL
 
@@ -198,7 +213,7 @@ Run `leaves assets:precompile` to export the files and inspect `public/assets/.m
 - `make dist` rebuilds the downloadable source archive from the project. No local databases, executables or credentials are packaged.
 - Run `leaves test` and `leaves build` inside a generated application. The executable is named `app-server`.
 
-The CLI renders application files from the templates in models.blood, transactions.blood, nested.blood, routing.blood, scoped.blood, controllers.blood, views.blood, jobs.blood, channels.blood, records.blood, actions.blood, messages.blood, live.blood, services.blood, delivery.blood, dev_client.blood, libpq.blood and server.blood. The original 0.1 generator remains available to existing projects through `leaves generate RESOURCE FIELD:TYPE ...`. Back up existing data before migrating manually. New applications reject blank text fields.
+The CLI renders application files from the templates in models.blood, transactions.blood, nested.blood, routing.blood, route_helpers.blood, scoped.blood, controllers.blood, views.blood, jobs.blood, channels.blood, records.blood, actions.blood, messages.blood, live.blood, services.blood, delivery.blood, dev_client.blood, libpq.blood and server.blood. The original 0.1 generator remains available to existing projects through `leaves generate RESOURCE FIELD:TYPE ...`. Back up existing data before migrating manually. New applications reject blank text fields.
 
 ## Run behind HTTPS
 
@@ -277,9 +292,9 @@ Leaves and the two examples use the [MIT + No Capture License, version 1.1](LICE
 
 ## Upgrading
 
-Install 0.21 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged.
+Install 0.22 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update models, controllers and `app/route_helpers.blood` together to enable record links.
 
-Back up the database. Rehearse the upgrade on a copy. Move custom scripts to `app/assets/javascripts`. Run `leaves assets:precompile` and rebuild. This release adds no database tables to 0.20. Apply any pending migrations. Run `leaves db:verify` before starting the new server. Skip the seed script. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for earlier releases.
+Back up the database. Rehearse the upgrade on a copy. Move custom scripts to `app/assets/javascripts`. Run `leaves assets:precompile` and rebuild. This release adds no database tables to 0.21. Apply any pending migrations. Run `leaves db:verify` before starting the new server. Skip the seed script. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for earlier releases.
 
 ## Scope and limits
 
@@ -290,7 +305,7 @@ The design draws on the [Rails guides](https://guides.rubyonrails.org/). Leaves 
 | Area | Available now | Remaining work |
 | --- | --- | --- |
 | Models | Typed CRUD, filters, association preloading, polymorphic references with explicit parent types, one-to-one and collection writes, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination and constraints | Adding parent types without a schema change, automatic replacement of a single child, routing across databases and replicas |
-| Controllers and views | Singular, nested and shallow resource routes, prefixes, action filters, named paths, standalone pages, HTML forms, JSON, PATCH, custom routes, local and shared HTTPS sessions, origin checks, one-time notices and development page refresh | Polymorphic URL helpers, host constraints, full localization and code reload within a running process |
+| Controllers and views | Singular, nested and shallow resource routes, prefixes, action filters, named paths, polymorphic paths and URLs, standalone pages, HTML forms, JSON, PATCH, custom routes, local and shared HTTPS sessions, origin checks, one-time notices and development page refresh | Deeper nesting, mounted engines, host constraints, full localization and code reload within a running process |
 | Operations | SQLite and PostgreSQL migrations, pooled PostgreSQL connections with verified TLS, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery and a service launcher | Multi-node orchestration, monitoring, disaster recovery drills at scale |
 | Other Rails components | Shared layout, fingerprinted assets, automatic stylesheet updates, CSS and script references, binary attachments, outgoing mail queue, sendmail adapter, cache, inline formatting, named and per-record WebSocket subscriptions, ordered JSON broadcasts, transactional channel actions and reader/editor roles | Inbound mail, visual editor, durable event delivery and replay, account recovery, per-record permissions |
 

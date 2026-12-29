@@ -544,6 +544,24 @@ def check_reply_routes(port):
         created = request(port, "GET", location, 200)
         assert created["post_id"] == 1 and created["body"] == "A reply"
         child = f"{nested}/{created['id']}"
+        links = request(port, "GET", f"/reply-links/{created['id']}", 200)
+        assert links == [
+            location,
+            location,
+            "/review" + child,
+            nested,
+            "/review" + nested,
+            nested + "/new",
+            "/review" + child + "/edit",
+            "https://example.org:8443/review" + child,
+            "http://localhost:3000" + nested + "/new",
+            "https://example.org:8443/review" + child + "/edit",
+            "/posts?q=a%20%26%20b%2F%C3%A7%3F&q=%23&a%3Db=#top%20%231",
+            "/posts/1/attachment",
+        ]
+        assert request(port, "GET", links[2], 200) == created
+        assert request(port, "GET", links[4], 200) == [created]
+        assert request(port, "GET", links[10].split("#")[0], 200) == []
         request(port, "GET", child, 404)
         request(port, "GET", location + "/edit", 404)
         request(port, "DELETE", "/review" + child, 405)
@@ -557,6 +575,7 @@ def check_reply_routes(port):
         request(port, "PATCH", "/review" + child, 200, {"body": "Edited"})
         assert request(port, "GET", location, 200)["body"] == "Edited"
         request(port, "DELETE", location, 204)
+        request(port, "GET", f"/reply-links/{created['id']}", 404)
     finally:
         client.close()
 
@@ -818,6 +837,9 @@ pub fn receive(mut tx: app.Transaction, event: app.ChannelAction) -> str needs {
     (app / "app/savepoint_cases.blood").write_text(
         (CLI.parent / "tests/savepoints.in").read_text()
     )
+    (app / "app/link_cases.blood").write_text(
+        (CLI.parent / "tests/route_helpers.in").read_text()
+    )
     endpoints = (
         "batch",
         "cancel",
@@ -829,7 +851,11 @@ pub fn receive(mut tx: app.Transaction, event: app.ChannelAction) -> str needs {
         f'        Endpoint {{ method: .Post, path: "/{path}", id: CUSTOM_BASE + {i} }},\n'
         for i, path in enumerate(endpoints, 1)
     )
-    batch += """    if req.route_id >= CUSTOM_BASE + 3 {
+    additions += '        Endpoint { method: .Get, path: "/reply-links/{id}", id: CUSTOM_BASE + 6 },\n'
+    batch += """    if req.route_id == CUSTOM_BASE + 6 {
+        return reply_links(std.num.parse_i64(req.param(0) ?? "") ?? fail .NotFound)?
+    }
+    if req.route_id >= CUSTOM_BASE + 3 {
         test_savepoints(req.route_id)?
         return http.Response.no_content()
     }

@@ -17,6 +17,21 @@ test "a note resolves its own subject when two subjects share an ID" {
                 let .Row_projects { row: owner } = resource_notes.parent_subject(note)? else { fail sql.Error.Constraint }
                 let .Row_tasks { row: item } = resource_notes.parent_subject(other)? else { fail sql.Error.Constraint }
                 assert owner.name == "May" && item.title == "Print"
+                let first = resource_notes.parent_subject(note)?
+                let second = resource_notes.parent_subject(other)?
+                assert polymorphic_path(first)? == "/projects/${project.id}"
+                assert polymorphic_path(second)? == "/tasks/${task.id}"
+                assert polymorphic_path(note, under(first))? == "/projects/${project.id}/notes/${note.id}"
+                assert polymorphic_path(other, under(second))? == "/tasks/${task.id}/notes/${other.id}"
+                assert (try polymorphic_path(note, under(second))).ok().is_none()
+                assert (try polymorphic_path(other, under(first))).ok().is_none()
+                assert polymorphic_path(second, under(first))? == "/projects/${project.id}/tasks/${task.id}"
+                assert polymorphic_path(task, prefix: "/api/v1")? == "/api/v1/tasks/${task.id}"
+                assert (try edit_polymorphic_path(task, prefix: "/api/v1")).ok().is_none()
+                let brief = resource_briefs.create_in(mut tx, resource_briefs.Input { project_id: project.id, summary: "Plan" })?
+                assert polymorphic_path(brief, under(project))? == "/projects/${project.id}/brief"
+                assert polymorphic_path(brief, parent: route_key(project), prefix: "/api/v1")? == "/api/v1/projects/${project.id}/brief"
+                assert (try new_polymorphic_path(brief, parent: route_key(project), prefix: "/api/v1")).ok().is_none()
             }
         })?
     }

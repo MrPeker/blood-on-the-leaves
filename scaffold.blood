@@ -165,6 +165,7 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
         let record_streams = routing && std.sys.Fs.exists("app/channels.blood")? && std.sys.Fs.read_text("app/channels.blood")?.contains("pub fn record_attributes(")
         let code = render(name, fields, Features {
             nested: nested_writes, routing, callbacks, singles, singular_routes, singleton, record_streams,
+            routable: std.sys.Fs.exists("app/route_helpers.blood")?,
         })
         models.push(name.clone())
         models.sort()
@@ -190,6 +191,9 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
             pending.push(("app/controllers/${name}_controller.blood", code.controller.clone()))
             pending.push(("app/views/$name.blood", if modern { code.view.clone() } else { code.view.replace("app.rich_text(", "html.escape_text(") }))
             let test_code = if routing { MOUNT_TEST } else { RESOURCE_TEST }
+            if !std.sys.Fs.exists("app/development.blood")? {
+                test_code = test_code.replace("Web(\"\", \"\")", "Web(\"\")")
+            }
             pending.push(("test/${name}_tests.blood", test_code.replace("@name", name)))
         }
     }

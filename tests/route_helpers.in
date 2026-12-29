@@ -1,0 +1,43 @@
+namespace app
+
+// Resolve routes from the same saved rows that the HTTP client reads.
+priv fn reply_links(id: i64) -> http.Response needs { sql.Db } fails { sql.Error } {
+    let row = resource_replies.find(id)?
+    let post = resource_replies.parent_post_id(row)?
+    let draft = resource_replies.Input { post_id: post.id, body: "Pending" }
+    let nested = under(post)
+    let review = RouteOptions { prefix: "/review", parent: route_key(post) }
+    let origin = "https://example.org:8443"
+    let wrong = RouteKey { resource: "posts", id: .Some(post.id + 1) }
+    if (try polymorphic_path(row, parent: wrong.clone())).ok().is_some()
+        || (try polymorphic_path(draft, parent: wrong)).ok().is_some()
+        || (try polymorphic_path(row, prefix: "/missing")).ok().is_some()
+        || (try polymorphic_path(row, parent: route_key(post), prefix: "/review", action: .Some(.Destroy))).ok().is_some()
+        || (try edit_polymorphic_path(row, nested)).ok().is_some()
+        || (try edit_polymorphic_path(draft, review)).ok().is_some()
+        || (try polymorphic_path(row, under(resource_posts.collection()))).ok().is_some()
+        || (try polymorphic_path(Resource { name: "about" })).ok().is_some()
+        || (try polymorphic_path(Resource { name: "../posts" })).ok().is_some()
+        || (try polymorphic_path(row, parent: route_key(post), singular: .Some(true))).ok().is_some() {
+        fail .Constraint
+    }
+    for invalid in ["", "//example.org", "ftp://example.org", "https://example.org:0", "https://user@example.org",
+        "https://example.org/base", "https://example.org?x=1", "https://example.org#fragment", "https://example.org\n"] {
+        if (try polymorphic_url(row, invalid)).ok().is_some() { fail .Constraint }
+    }
+    let links: Vec<str> = [
+        polymorphic_path(row)?,
+        polymorphic_path(row, nested)?,
+        polymorphic_path(row, review)?,
+        polymorphic_path(draft, nested)?,
+        polymorphic_path(resource_replies.collection(), review)?,
+        new_polymorphic_path(draft, nested)?,
+        edit_polymorphic_path(row, review)?,
+        polymorphic_url(row, origin, review)?,
+        new_polymorphic_url(draft, "http://localhost:3000/", nested)?,
+        edit_polymorphic_url(row, origin, review)?,
+        polymorphic_path(resource_posts.collection(), query: [("q", "a & b/ç?"), ("q", "#"), ("a=b", "")], anchor: "top #1")?,
+        polymorphic_path(post, action: .Some(.Attachment))?,
+    ]
+    http.Response.json(200, links)
+}

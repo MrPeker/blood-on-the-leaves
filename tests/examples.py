@@ -511,9 +511,12 @@ def polymorphic(port, first, other, table, field, page_path):
     assert request(port, "GET", second, 200) == [b]
     rendered = page(port, page_path)
     assert a[field] in rendered and b[field] not in rendered
+    assert f"href='{path}/{a['id']}'" in rendered
+    assert f"href='{path}/new'" in rendered
     assert f"href='{second}'" in rendered
     assert f"href='{parent}'" in page(port, f"{path}/{a['id']}")
     assert f"href='{child}'" in page(port, f"{base}/{b['id']}")
+    assert f"href='{child}'" in page(port, f"{second}/{b['id']}")
     assert request(port, "GET", path + "?limit=1&offset=1", 200) == []
     form = page(port, base + "/new")
     assert "<select name='subject_type'" in form and f"value='{other}'" in form

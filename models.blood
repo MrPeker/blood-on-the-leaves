@@ -288,6 +288,7 @@ priv struct Code { schema: str, pg_schema: str, model: str, controller: str, vie
 
 @derive(Copy)
 priv struct Features {
+    routable: bool = false,
     record_streams: bool = false,
     nested: bool = false,
     routing: bool = false,
@@ -353,6 +354,8 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
             let names: Vec<str> = []
             let cases = ""
             let variants = ""
+            let route_keys = ""
+            let checks = ""
             let labels: Vec<str> = []
             for target in field.targets {
                 let base = snake(target)
@@ -368,7 +371,13 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
                 cases.push("        \"$target\" => .Row_$parent { row: app.resource_$parent.find(row.$member)? },\n")
                 variants.push("    Row_$parent { row: app.resource_$parent.Record },\n")
                 parents.push("        \"$guard\" => app.resource_$parent.exists(links.parent_id)?,\n")
-                owners.push("        \"$guard\" => owns_$guard(row, links.parent_id),\n")
+                if features.routable {
+                    route_keys.push("            .Row_$parent { row } => app.route_key(row),\n")
+                    checks.push("            .Row_$parent { row } => app.Routable.matches_route(row, links),\n")
+                    owners.push("            \"$guard\" => row.r#$tag == \"$target\" && row.$member == links.parent_id,\n")
+                } else {
+                    owners.push("        \"$guard\" => owns_$guard(row, links.parent_id),\n")
+                }
                 associations.push(POLY_TARGET.replace("@guard", guard).replace("@parent", parent).replace("@tag", tag).replace("@ref", key).replace("@target", target))
                 if nested_writes {
                     associations.push(CHILD_WRITER.replace("@policy", "allow_destroy: bool")
@@ -379,6 +388,9 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
             }
             definition.push(" CHECK ($key > 0 AND $tag IN (${std.text.join(names, ", ")}))")
             associations.push(POLY_PARENT.replace("@via", via).replace("@tag", tag).replace("@variants", variants).replace("@cases", cases).replace("@labels", std.text.join(labels, ", ")))
+            if features.routable {
+                associations.push(ROUTE_PARENT.replace("@via", via).replace("@keys", route_keys).replace("@checks", checks))
+            }
             validate.push("    if input.$member <= 0 || !valid_$tag(input.r#$tag) { return false }\n")
             check_patch.push("    if input.$member is .Set(value) && value <= 0 { return false }\n")
             check_patch.push("    if input.r#$tag is .Set(value) && !valid_$tag(value) { return false }\n")
@@ -387,6 +399,7 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
         if !field.parent.is_empty() {
             let parent = plural(field.parent)
             parents.push("        \"$key\" => app.resource_$parent.exists(links.parent_id)?,\n")
+            if features.routable { owners.push("    ") }
             owners.push("        \"$key\" => row.$member == links.parent_id,\n")
             if field.unique {
                 associations.push(SINGLE_ASSOCIATION.replace("@ref", key).replace("@parent", parent))
@@ -431,6 +444,10 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
         controls.push("    body.push(app.control(\"$key\", \"${field.widget}\", pairs))\n")
         pairs.push("        (\"$key\", std.text.show(row.$member)),\n")
     }
+    if features.routable {
+        associations.push(ROUTE_RECORD.replace("@owners", owners)
+            .replace("@row", if owners.is_empty() { "_row" } else { "row" }))
+    }
     let resolve = features.singular_routes && !lookups.is_empty()
     let writes = ""
     for action in ["create", "update", "patch", "destroy"] {
@@ -469,6 +486,9 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
         model: "${model.trim()}\n",
         controller: if routing {
             transaction_code(SCOPED_CONTROLLER, callbacks)
+                .replace("@owned", if features.routable { "app.Routable.matches_route(row, links)" } else { LEGACY_OWNED })
+                .replace("@saved_path", if features.routable { "links.path_for(saved, .Show)?" } else { "links.member(saved.id)" })
+                .replace("@created_path", if features.routable { "links.path_for(created, .Show)?" } else { "links.member(created.id)" })
                 .replace("@live_lookup", if features.record_streams { "        let live = if action == 3 && app.wants_html(req) { app.record_attributes(\"@name\", id)? } else { \"\" }\n" } else { "" })
                 .replace("@live_arg", if features.record_streams { ", live" } else { "" })
                 .replace("@form_owner", if guards.is_empty() { FORM_OWNER } else { POLY_FORM_OWNER })

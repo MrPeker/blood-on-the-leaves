@@ -92,11 +92,13 @@ if source.count(signature) != 1 or source.count(footer) != 1 or actions.count(sh
     raise SystemExit("Expected one generated detail view and action")
 main_field, child_field = ("title", "author") if name == "comments" else ("name", "title")
 link = """
-    let subject = match parent_subject(row)? {
-        .Row_@parent { row: owner } => "<a href='/@parent/${owner.id}'>${html.escape_text(owner.@main_field)}</a>",
-        .Row_@child { row: owner } => "<a href='/@child/${owner.id}'>${html.escape_text(owner.@child_field)}</a>",
+    let subject = parent_subject(row)?
+    let path_to_owner = app.polymorphic_path(subject)?
+    let label = match subject {
+        .Row_@parent { row: owner } => html.escape_text(owner.@main_field),
+        .Row_@child { row: owner } => html.escape_text(owner.@child_field),
     }
-    body.push(subject)"""
+    body.push("<a href='$path_to_owner'>$label</a>")"""
 link = link.replace("@main_field", main_field).replace("@child_field", child_field)
 view.write_text(source.replace(signature, signature + " needs { sql.Db } fails { sql.Error }")
                 .replace(footer, footer + link.replace("@parent", parent).replace("@child", name)))

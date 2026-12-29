@@ -1,6 +1,6 @@
 # Project board
 
-An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.21 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
+An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.22 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
 Run these commands from this directory. Seed a new database once.
 
@@ -50,6 +50,16 @@ curl http://127.0.0.1:3000/tasks/1/notes
 ```
 
 The two parent records have the same ID. Each list contains only its own notes. Send `notes_attributes` to add notes when saving either parent. Only requests to `/projects/:id` accept `_destroy` for this association. Delete or move the notes before deleting their parent.
+
+Open a note from each list. Follow the parent link at the bottom. Check that the first link opens the project and the second opens the task.
+
+The [route helper](https://leaves.mrpeker.com/docs#route-helpers) in `app/views/notes.blood` chooses a path from the saved parent type. Use these calls inside a function with database access that can return `sql.Error`.
+
+```blood
+let subject = app.resource_notes.parent_subject(note)?
+let owner_path = app.polymorphic_path(subject)?
+let nested_path = app.polymorphic_path(note, app.under(subject))?
+```
 
 If you upgrade from 0.13, back up the database. Run `leaves db:migrate` to add the notes table and its two indexes. Keep the existing data. Skip `db:seed`.
 
@@ -165,7 +175,7 @@ The first notice appears on the board. The second appears only on the page for t
 
 A notice appears as plain text. It does not reload the page. New subscribers receive future messages only. The database retains up to 256 messages across all channels. Keep sensitive data out of messages and shell arguments. See [live updates](https://leaves.mrpeker.com/docs#access).
 
-Back up the database. Update the application and gateway together to 0.21. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
+Back up the database. Update the application and gateway together to 0.22. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
 
 Open `/board` over HTTPS. Run `./app-server broadcast BoardChannel` in the same database environment to refresh connected pages. Run `./app-server broadcast ReviewChannel` to notify subscribers to the editor-only channel. The board does not subscribe to that channel.
 
