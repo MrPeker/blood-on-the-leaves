@@ -8,7 +8,7 @@ priv struct ImportResult {
 
 priv fn import_one(mut tx: Transaction, value: std.json.Value) -> i64 needs { sql.Db } fails { sql.Error, http.Answered } {
     let .Object { keys, .. } = value.clone() else { fail reject(422) }
-    let allowed: Vec<str> = [@fields, "@child_attributes", "@one_attributes", "@poly_attributes", "@optional_attributes"]
+    let allowed: Vec<str> = [@fields, "@child_attributes", "@one_attributes", "@poly_attributes", "@optional_attributes", "@single_attributes"]
     let seen: Vec<str> = []
     for i in 0..keys.len() {
         let key = keys.get(i)
@@ -40,10 +40,10 @@ priv fn import_rows(req: http.Request) -> http.Response needs { sql.Db } fails {
     for i in 0..items.len() {
         if items.get(i) is .Object { keys, values } {
             for j in 0..keys.len() {
-                if (keys.get(j) == "@child_attributes" || keys.get(j) == "@poly_attributes") && values.get(j) is .List { items: rows } {
+                if (keys.get(j) == "@child_attributes" || keys.get(j) == "@poly_attributes" || keys.get(j) == "@optional_attributes") && values.get(j) is .List { items: rows } {
                     count += rows.len()
                 }
-                if keys.get(j) == "@one_attributes" { count += 1 }
+                if keys.get(j) == "@one_attributes" || keys.get(j) == "@single_attributes" { count += 1 }
                 if count > 100 { fail reject(422) }
             }
         }

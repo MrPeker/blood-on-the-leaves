@@ -14,6 +14,7 @@ priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
     let body = ""
     let projects = app.resource_projects.scope().order("name")?.load()?
     let briefs = app.resource_briefs.preload_one_project_id(projects.view_of())?
+    let contacts = app.resource_contacts.preload_one_via_owner_project_id(projects.view_of())?
     let notes = app.resource_notes.preload_via_subject_project_id(projects.view_of())?
     let by_project = app.resource_tasks.preload_project_id(projects.view_of())?
     let ideas = app.resource_ideas.preload_project_id(projects.view_of())?
@@ -42,6 +43,11 @@ priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
             }
         }
         body.push("<section><header><h2><a data-read='${app.polymorphic_path(project)?}' href='${app.edit_polymorphic_path(project)?}'>${html.escape_text(project.name)}</a></h2><a href='${app.route_project_tasks(project.id).new_path()}'>Add task to project #${project.id}</a></header>")
+        if contacts.remove(project.id) is .Some(contact) {
+            body.push("<p><a href='${app.polymorphic_path(contact, parent)?}'>Contact · ${html.escape_text(contact.person)}</a></p>")
+        } else {
+            body.push("<p><a href='${app.new_polymorphic_path(app.resource_contacts.collection(), parent)?}'>Add contact</a></p>")
+        }
         let items = notes.remove(project.id) ?? []
         for note in items {
             body.push("<p><a href='${app.polymorphic_path(note, parent)?}'>${html.escape_text(note.body)}</a></p>")

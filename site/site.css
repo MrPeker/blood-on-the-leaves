@@ -59,6 +59,7 @@ article h2{border-top:var(--line);padding-top:.6em;margin: .74em 0 .45em}
 .manual h2{font-size:clamp(30px,3vw,50px)}
 article p,article pre{margin:1em 0}
 article pre{position:relative;padding:1em 3.2em 1em 1.25em;white-space:pre-wrap;letter-spacing:0}
+article pre .snippet{display:block;white-space:pre;overflow-x:auto}
 article .copy{position:absolute;top:.5em;right:.5em;padding:.65em}
 article a{color:var(--red)}
 article code{font-size:.91em;background:#f3f3f3;padding:.06em .2em}

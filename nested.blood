@@ -104,7 +104,9 @@ priv fn nested(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails {
             mode = ", replacement: .$replacement"
         }
         policy = "SinglePolicy { allow_destroy: $destroy, update_only: $update_only$mode }"
-        let prefill = PREFILL.replace("@parent", parent).replace("@child", child).replace("@ref", key).replace("@field", field)
+        let exclude = if via.is_empty() { "pair.0 != \"$key\"" } else { "pair.0 != \"$input_key\" && pair.0 != \"${via}_type\"" }
+        let prefill = PREFILL.replace("@parent", parent).replace("@child", child)
+            .replace("@ref", key).replace("@field", field).replace("@editable", exclude)
         config = config.replace("-> Vec<(str, str)> fails { sql.Error }", "-> Vec<(str, str)> needs { sql.Db } fails { sql.Error }")
             .replace("    return values", "${prefill}    return values")
     }
@@ -124,7 +126,7 @@ priv const PREFILL: str = r###"    if parent == "@parent" {
         if resource_@child.one_for_@ref(id)? is .Some(row) {
             values.push(("@field_attributes[id]", "${row.id}"))
             for pair in resource_@child.attributes(row) {
-                if pair.0 != "@ref" { values.push(("@field_attributes[${pair.0}]", pair.1.clone())) }
+                if @editable { values.push(("@field_attributes[${pair.0}]", pair.1.clone())) }
             }
         }
     }
@@ -242,21 +244,47 @@ pub fn child(item: std.json.Value, fields: Vec<str>, owner: str, parent: i64, al
 }
 "###
 
+// The lookup key can be a generated column. The writable field is always the foreign ID.
+priv fn child_writer(field: Field, writer: str, features: Features) -> str {
+    let single = field.unique && features.singles
+    let replacement = single && features.replacement
+    let current = if single { ", current" } else { "" }
+    let ownership = ""
+    if field.via.is_empty() {
+        let expected = if field.optional { ".Some(parent)" } else { "parent" }
+        ownership = "locked(@id)?.r#@ref != $expected"
+        if replacement { current.push(", \"\", \"\"") }
+    } else {
+        ownership = "!owns_$writer(locked(@id)?, parent)"
+        if !single { current.push(", 0") }
+        current.push(", \"${field.via}_type\", type_$writer()")
+    }
+    if replacement { current.push(", policy.replacement") }
+    CHILD_WRITER.replace("@policy", if single { "policy: app.SinglePolicy" } else { "allow_destroy: bool" })
+        .replace("@lookup", if single { SINGLE_LOOKUP } else { "" })
+        .replace("@current", current)
+        .replace("@replace_child", if replacement { REPLACE_CHILD } else { "" })
+        .replace("@skip", if single { "fail app.reject(422)" } else { "continue" })
+        .replace("@ownership", ownership.replace("@id", "edit.id"))
+        .replace("@previous_owner", ownership.replace("@id", "previous"))
+        .replace("@writer", writer).replace("@ref", field.key)
+}
+
 priv const SINGLE_LOOKUP: str = r###"    if group.items.len() != 1 { fail app.reject(422) }
     let current: i64 = 0
     let allow_destroy = policy.allow_destroy
     if policy.update_only {
-        if one_for_@ref(parent)? is .Some(row) { current = row.id }
+        if one_for_@writer(parent)? is .Some(row) { current = row.id }
     }
 "###
 
 priv const REPLACE_CHILD: str = r###"            let previous = edit.replace_id
             // A form for a missing child must not overwrite a concurrent insert.
             if previous == 0 && policy.replacement == .Automatic && !group.from_form {
-                if one_for_@ref(parent)? is .Some(row) { previous = row.id }
+                if one_for_@writer(parent)? is .Some(row) { previous = row.id }
             }
             if previous > 0 {
-                if locked(previous)?.r#@ref != @expected_parent { fail .NotFound }
+                if @previous_owner { fail .NotFound }
                 destroy_in(mut tx, previous)?
             }
 "###

@@ -39,7 +39,12 @@ case "$1" in
     leaves g routes Location Clipping --via=source
     leaves g nested Comment Clipping --via=source
     leaves g nested Location Clipping --via=source
-    leaves g channel JournalChannel Post Location Masthead Label Clipping
+    leaves g scaffold Credit byline:string owner:polymorphic:Post,Clipping:unique:optional:nullify
+    leaves g routes Post Credit --via=owner --singular
+    leaves g routes Clipping Credit --via=owner --singular
+    leaves g nested Post Credit --via=owner --update-only --allow-destroy
+    leaves g nested Clipping Credit --via=owner --replace=explicit --allow-destroy
+    leaves g channel JournalChannel Post Location Masthead Label Clipping Credit
     leaves g channel CommentsChannel Comment --record
     cp "$src/actions.in" app/channels/comments_channel.blood
     leaves g action CommentsChannel reply post_id body
@@ -72,7 +77,12 @@ case "$1" in
     leaves g routes Brief Idea --via=source
     leaves g nested Task Idea --via=source
     leaves g nested Brief Idea --via=source
-    leaves g channel BoardChannel Project Brief Note Idea
+    leaves g scaffold Contact person:string owner:polymorphic:Project,Idea:unique
+    leaves g routes Project Contact --via=owner --singular
+    leaves g routes Idea Contact --via=owner --singular
+    leaves g nested Project Contact --via=owner --update-only --allow-destroy
+    leaves g nested Idea Contact --via=owner --replace=explicit --allow-destroy
+    leaves g channel BoardChannel Project Brief Note Idea Contact
     leaves g channel TasksChannel Task --record
     cp "$src/actions.in" app/channels/tasks_channel.blood
     leaves g action TasksChannel move_task task_id done
@@ -93,7 +103,9 @@ parent, fields = ("posts", '"title", "body"') if name == "comments" else ("proje
 one = "location" if name == "comments" else "brief"
 poly = "labels" if name == "comments" else "notes"
 optional, key, label = ("clippings", "post_id", "Post") if name == "comments" else ("ideas", "project_id", "Project")
-template = Path(sys.argv[2]).read_text().replace("@one", one).replace("@poly", poly).replace("@optional", optional)
+single, person = ("credit", "byline") if name == "comments" else ("contact", "person")
+template = (Path(sys.argv[2]).read_text().replace("@one", one).replace("@poly", poly)
+            .replace("@optional", optional).replace("@single", single))
 controller = template.replace("@parent", parent).replace("@child", name).replace("@fields", fields)
 Path("app/controllers/imports.blood").write_text(controller)
 
@@ -146,7 +158,14 @@ link = """
             .Row_@second_table { row: item } => "@second · ${html.escape_text(item.@summary)}",
         }
         body.push("<a href='${app.polymorphic_path(origin)?}'>$title</a>")
+    }
+    if app.resource_@singles.one_for_via_owner_@base_id(row.id)? is .Some(entry) {
+        body.push("<a href='${app.polymorphic_path(entry, app.under(row))?}'>@caption · ${html.escape_text(entry.@person)}</a>")
+    } else {
+        body.push("<a href='${app.new_polymorphic_path(app.resource_@singles.collection(), app.under(row))?}'>Add @single</a>")
     }"""
+link = (link.replace("@single", single).replace("@person", person).replace("@base", optional[:-1])
+        .replace("@caption", single.title()))
 picker = """
         if links.route.supplies(field.0) || field.0 == "source_id" { continue }
         if field.0 == "@key" || field.0 == "source_type" {
@@ -177,6 +196,29 @@ view.write_text((source + "\n" + assignment + "\n" + sources).replace("@parent",
                 .replace("@first", first).replace("@second", second).replace("@text", text).replace("@summary", summary)
                 .replace("@key", key).replace("@label", label))
 handler.write_text(actions.replace(show, show + "?").replace(form, "    let pairs = source_pairs(app.form_data(req)?)?"))
+
+# A credit can outlive its owner. A contact always has one.
+view = Path(f"app/views/{single}s.blood")
+handler = Path(f"app/controllers/{single}s_controller.blood")
+source = view.read_text()
+actions = handler.read_text()
+if source.count(signature) != 1 or source.count(footer) != 1 or actions.count(show) != 1:
+    raise SystemExit("Expected a singular detail action")
+owner = """
+    let label = match origin {
+        .Row_@parent { row: item } => html.escape_text(item.@field),
+        .Row_@optional { row: item } => html.escape_text(item.@text),
+    }
+    body.push("<a href='${app.polymorphic_path(origin)?}'>$label</a>")"""
+owner = (owner.replace("@parent", parent).replace("@field", main_field)
+         .replace("@optional", optional).replace("@text", text))
+if single == "credit":
+    owner = "\n    if parent_owner(row)? is .Some(origin) {" + owner.replace("\n", "\n    ") + "\n    }"
+else:
+    owner = "\n    let origin = parent_owner(row)?" + owner
+view.write_text(source.replace(signature, signature + " needs { sql.Db } fails { sql.Error }")
+                .replace(footer, footer + owner))
+handler.write_text(actions.replace(show, show + "?"))
 
 for table in (name, second_table):
     path = Path(f"app/views/{table}.blood")

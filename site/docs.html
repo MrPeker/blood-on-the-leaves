@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.27.0/leaves-0.27.0.zip">Leaves 0.27.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.27.0.zip
-cd leaves-0.27.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.28.0/leaves-0.28.0.zip">Leaves 0.28.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.28.0.zip
+cd leaves-0.28.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -61,7 +61,7 @@ leaves server</pre>
       <tr><td>rich_text</td><td>Text with **bold**, inline code between backticks and line breaks. The detail page escapes HTML. JSON stores the original text.</td></tr>
       <tr><td>integer</td><td>Signed 64-bit integer</td></tr><tr><td>float</td><td>Double precision number</td></tr>
       <tr><td>boolean</td><td>JSON true or false</td></tr><tr><td>references</td><td>Foreign key to an existing model. Required by default.</td></tr>
-      <tr><td>polymorphic</td><td>Reference to one of two or more models. Use <a href="#sources">:optional</a> to allow no source. This field does not accept :unique.</td></tr></table>
+      <tr><td>polymorphic</td><td>Reference to one of two or more models. Use <a href="#sources">:optional</a> to allow no source. Use <a href="#one-owner">:unique</a> for one record per owner.</td></tr></table>
       <p>Use lowercase ASCII names starting with a letter. Digits and underscores can follow. The generator converts simple model names such as <code>BlogPost</code> to <code>blog_posts</code>. Use the exact path form for irregular names.</p>
       <pre>leaves generate people name:string
 leaves g model Tag name:string:unique</pre>
@@ -134,7 +134,7 @@ for post in posts {
       <h1>Optional references</h1>
       <p>An idea can exist before it belongs to a project. An optional reference stores a database NULL until you assign a project. A foreign key checks every assigned ID.</p>
       <h2>Create an unassigned idea</h2>
-      <p>Use Leaves 0.27 in a new directory. Generate the parent first. This example keeps the idea when a project is deleted.</p>
+      <p>Use Leaves 0.28 in a new directory. Generate the parent first. This example keeps the idea when a project is deleted.</p>
       <pre>leaves new planning
 cd planning
 leaves g scaffold Project name:string
@@ -151,7 +151,7 @@ leaves server</pre>
         <li>Append <code>:optional:nullify</code> to keep the ideas and clear their links when you delete a project.</li>
         <li>Append <code>:optional:unique</code> to allow only one idea per project. Several ideas can remain unassigned.</li>
       </ul>
-      <p>Use <code>:nullify</code> only with <code>:optional</code>. You can add <code>:unique</code> to either optional form. Only single-model references accept <code>:unique</code>. For several possible parent types, see <a href="#sources">Source links</a>.</p>
+      <p>Use <code>:nullify</code> only with <code>:optional</code>. You can add <code>:unique</code> to either optional form. For several possible parent types, see <a href="#sources">Source links</a> and <a href="#one-owner">One record per owner</a>.</p>
       <p>The database clears links in the same transaction as a parent deletion. This operation bypasses child model callbacks. Other required references can still prevent the deletion. In that case, the original links remain.</p>
       <h2>Change a link through JSON</h2>
       <p>Use the standalone URL to assign, move or clear a link. Replace both IDs with the IDs from your app.</p>
@@ -214,11 +214,62 @@ curl -X PATCH http://127.0.0.1:3000/ideas/1 \
       <p>In the journal, open a comment or location. Select <strong>Save clipping</strong>. On the board, open a task or brief. Select <strong>Save idea</strong>. The form copies the text and selects the same post or project. You can edit the copy without changing the source.</p>
       <p>Open the saved record from the full list. Select <strong>Edit</strong>. Choose a different <strong>Source</strong> or select <strong>Unassigned</strong>. This selection is independent of the post or project.</p>
     </article>
+    <article id="one-owner">
+      <h1>One record per owner</h1>
+      <p>A journal post can have one credit. A clipping can have a separate credit. The two owners can have the same numeric ID. Use <code>:unique</code> on a polymorphic reference to limit each owner to one credit.</p>
+      <h2>Generate the routes and forms</h2>
+      <p>Start in a new directory. Generate both owner models first.</p>
+      <pre>leaves new collection
+cd collection
+leaves g scaffold Post title:string
+leaves g scaffold Clipping body:text
+leaves g scaffold Credit byline:string owner:polymorphic:Post,Clipping:unique:optional:nullify
+leaves g routes Post Credit --via=owner --singular
+leaves g routes Clipping Credit --via=owner --singular
+leaves g nested Post Credit --via=owner --update-only --allow-destroy
+leaves g nested Clipping Credit --via=owner --replace=explicit --allow-destroy
+leaves db:migrate
+leaves db:verify
+leaves server</pre>
+      <p>The database checks each owner type separately. A second credit for one post fails, even if two requests arrive together. Several credits can have no owner.</p>
+      <h2>Try two owners with the same ID</h2>
+      <p>Use these commands on an empty database. Use the IDs from the responses if you already have records.</p>
+      <pre>curl http://127.0.0.1:3000/posts \
+  -H 'Content-Type: application/json' \
+  -d '{"title":"First frost","credit_attributes":{"byline":"Mira Tan"}}'
+curl http://127.0.0.1:3000/clippings \
+  -H 'Content-Type: application/json' -d '{"body":"At the shore"}'
+curl http://127.0.0.1:3000/clippings/1/credit \
+  -H 'Content-Type: application/json' -d '{"byline":"Cem Kaya"}'
+curl http://127.0.0.1:3000/posts/1/credit
+curl http://127.0.0.1:3000/clippings/1/credit</pre>
+      <p>The first GET returns Mira Tan. The second returns Cem Kaya. The singular path ends in <code>/credit</code>. The URL supplies the owner. Leave <code>owner_type</code> and <code>owner_id</code> out of the request.</p>
+      <p>A second JSON POST to either singular path returns 409. Send PATCH to edit the credit. DELETE removes the credit and keeps the owner. The path returns 404 until you add a new credit.</p>
+      <h2>Edit a credit with its owner</h2>
+      <p>Open <a href="http://127.0.0.1:3000/posts/1/edit">the post form</a>. Edit the byline and save. The post uses <code>--update-only</code>. You can also send an object without a credit ID to update the current credit.</p>
+      <pre>curl -X PATCH http://127.0.0.1:3000/posts/1 \
+  -H 'Content-Type: application/json' \
+  -d '{"credit_attributes":{"byline":"Deniz Kaya"}}'</pre>
+      <p>Open <a href="http://127.0.0.1:3000/clippings/1/edit">the clipping form</a>. Select <strong>Replace credit and delete the old record</strong> to assign a new credit ID. Replacement deletes the old credit and its attachment. A failed save restores both. See <a href="#nested">Nested writes</a> for the replacement options.</p>
+      <h2>Load credits for a page</h2>
+      <pre>let posts = app.resource_posts.scope().page(20)?.load()?
+let credits = app.resource_credits.preload_one_via_owner_post_id(posts.view_of())?
+for post in posts {
+    if credits.remove(post.id) is .Some(credit) {
+        let path = app.polymorphic_path(credit, app.under(post))?
+        body.push("&lt;a href='$path'&gt;${html.escape_text(credit.byline)}&lt;/a&gt;")
+    }
+}</pre>
+      <p>Use <code>one_for_via_owner_clipping_id(id)</code> for a single clipping. The result is <code>.None</code> if there is no credit.</p>
+      <h2>Choose the deletion rule</h2>
+      <p>Journal uses <code>:optional:nullify</code>. Deleting an owner keeps the credit and clears its owner fields. To reassign it, use the edit form under <code>/credits</code>.</p>
+      <p>Board uses <code>owner:polymorphic:Project,Idea:unique</code> for contacts. Each contact needs an owner. Remove the contact before deleting its project or idea. See <a href="#examples">Examples</a> for both projects.</p>
+    </article>
     <article id="nested">
       <h1>Nested writes</h1>
       <p>Save a post and its comments in one transaction. If any change fails, the database rolls back the entire request.</p>
       <h2>Enable a collection</h2>
-      <p>Start in a new directory with Leaves 0.27. Generate the parent first. The child needs a reference to the parent.</p>
+      <p>Start in a new directory with Leaves 0.28. Generate the parent first. The child needs a reference to the parent.</p>
       <pre>leaves new notebook
 cd notebook
 leaves g scaffold Post title:string body:text
@@ -369,6 +420,7 @@ leaves db:migrate:status
 leaves db:migrate
 leaves db:schema:dump</pre>
       <p>Run <code>leaves dbconsole</code> to inspect the current database with the sqlite3 command-line tool for SQLite or <a href="#postgresql">psql for PostgreSQL</a>. The dump writes the current SQLite definitions to <code>db/schema.sql</code>. Update model and view code yourself when a custom migration changes fields.</p>
+      <p>Run <code>leaves db:verify</code> after migration. For new <a href="#one-owner">one-to-one polymorphic references</a>, this checks each generated owner column for a unique index. A partial index or an index with additional key columns cannot enforce this rule.</p>
       <h2>Undo the last change</h2>
       <p>Stop the server and back up the database first. Rolling back a table creation drops its records. The next server start reapplies pending changes.</p>
       <pre>leaves db:rollback
@@ -496,7 +548,7 @@ curl -X PATCH http://127.0.0.1:3000/posts/1/location \
       <tr><td>/posts/:post_id/location</td><td>GET shows one record. POST creates it. PATCH or PUT updates it. DELETE removes it.</td></tr>
       <tr><td>/posts/:post_id/location/new</td><td>GET opens the creation form.</td></tr>
       <tr><td>/posts/:post_id/location/edit</td><td>GET opens the edit form.</td></tr></table>
-      <p>The generator requires a unique reference. The original <code>/locations</code> routes remain available. Use <code>app.route_post_location(post.id).base</code> to build the singular path. Use <code>.new_path()</code> for the creation form.</p>
+      <p>Use <code>--via</code> with <code>--singular</code> for a <a href="#one-owner">unique polymorphic reference</a>. The original <code>/locations</code> routes remain available. Use <code>app.route_post_location(post.id).base</code> to build the singular path. Use <code>.new_path()</code> for the creation form.</p>
       <p>A successful JSON creation returns 201. If the route permits show, the Location header contains the singular path. A missing parent or requested record returns 404. A second insert returns 409. The server rejects an explicit ID or parent field with 422.</p>
       <p>Use action filters and prefixes to limit a path. For example, the board exposes a read-only brief. This restriction applies only to the prefixed route.</p>
       <pre>leaves g routes Project Brief --singular --prefix=/api/v1 --only=show</pre>
@@ -800,16 +852,17 @@ leaves server -p 3200</pre>
       <p>Open <a href="http://127.0.0.1:3200/board">the board</a>. Select New project. Add a brief and tasks, then save. Editors can select the project name to edit the project and its brief. Readers can select a project or task to view its details. Select the brief to edit it separately. Try <code>/api/v1/projects/1/brief</code> for read-only access. Select Open recent task to view a task saved in the last hour. Select an existing task to change its status. The project URL identifies which tasks you can edit there. Try the read-only <a href="http://127.0.0.1:3200/api/v1/tasks">task list</a>. Use <strong>Add note</strong> for a project. Select <strong>Task notes</strong> for a task. The README shows how to close a project with a queued job.</p>
       <p>Use <a href="#mailboxes">inbound mail</a> to add a comment or task. Both examples include a handler. The HTTPS relay stays off until you configure it.</p>
       <p>Try <a href="#optional">optional references</a>. Save a clipping or idea before choosing a post or project. Assign it later from the edit form. Use <a href="#sources">source links</a> to save text from another record.</p>
+      <p>Open <strong>By Mira Tan</strong> in Journal or <strong>Contact · Mira Tan</strong> in Board. Then open the first clipping or idea. Each record has <a href="#one-owner">its own credit or contact</a>.</p>
       <h2>Import several records</h2>
-      <p>Each example accepts a JSON array of new records. Each item has its own <a href="#callbacks">savepoint</a>. The first command imports a post with a location, label and comment. The second imports a project with a note and rejects a second project with the same name.</p>
+      <p>Each example accepts a JSON array of new records. Each item has its own <a href="#callbacks">savepoint</a>. The first command imports a post with a credit, location, label and comment. The second imports a project with a note and rejects a second project with the same name.</p>
       <pre>curl http://127.0.0.1:3100/imports/posts \
   -H 'Content-Type: application/json' \
-  -d '[{"title":"Dawn","body":"Fog","location_attributes":{"place":"Reed pond"},"labels_attributes":[{"name":"Frost"}],"comments_attributes":[{"author":"Ana","body":"Two birds"}]}]'
+  -d '[{"title":"Dawn","body":"Fog","credit_attributes":{"byline":"Mira Tan"},"location_attributes":{"place":"Reed pond"},"labels_attributes":[{"name":"Frost"}],"comments_attributes":[{"author":"Ana","body":"Two birds"}]}]'
 
 curl http://127.0.0.1:3200/imports/projects \
   -H 'Content-Type: application/json' \
-  -d '[{"name":"Archive","brief_attributes":{"summary":"Store the drafts"},"notes_attributes":[{"body":"Use recycled paper"}],"tasks_attributes":[{"title":"Pack","done":false}]},{"name":"Archive"}]'</pre>
-      <p>Send 1 to 100 parents and up to 100 children in total. Omit record IDs and <code>_destroy</code>. An empty array or an oversized batch returns HTTP 422 before any writes. Use the editor role with the HTTPS gateway.</p>
+  -d '[{"name":"Archive","contact_attributes":{"person":"Deniz Kaya"},"brief_attributes":{"summary":"Store the drafts"},"notes_attributes":[{"body":"Use recycled paper"}],"tasks_attributes":[{"title":"Pack","done":false}]},{"name":"Archive"}]'</pre>
+      <p>Send 1 to 100 parents and up to 100 children in total. Include credits, contacts, clippings and ideas in this count. Omit record IDs and <code>_destroy</code>. An empty array or an oversized batch returns HTTP 422 before any writes. Use the editor role with the HTTPS gateway.</p>
       <p>After commit the server returns HTTP 200. Check each result in request order. Status 201 includes the new parent ID. Status 409 indicates a duplicate. Status 422 indicates invalid input. An invalid child cancels all writes for that parent. Check saved records before retrying after a connection or callback error.</p>
       <p>To rebuild both projects from the <a href="https://github.com/MrPeker/blood-on-the-leaves">framework source</a>, see <code>examples/build.sh</code>.</p>
     </article>
@@ -1123,6 +1176,9 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.28.0</h2>
+      <p>Use <a href="#one-owner">one record per owner</a> to give a post or clipping a credit. On the board, assign a contact to a project or idea. The import limit now includes clippings and ideas.</p>
+      <p>Back up your database and test on a copy. Generate a new application and port your changes. Keep existing migrations. Include the new database verification code. Rebuild the application and gateway. Run <code>leaves db:migrate</code> and <code>leaves db:verify</code>. Journal adds a credit table and an owner migration. Board adds a contact table. Existing owners start without a credit or contact. Skip the seed script.</p>
       <h2>0.27.0</h2>
       <p>Use <a href="#sources">optional polymorphic references</a> to give a record a choice of sources. Save a clipping from a comment or location. Save an idea from a task or brief.</p>
       <p>Back up the database and test on a copy. Generate a fresh application. Port custom changes and keep previous migrations. Update the database, live updates, controllers, views and nested form helpers together. Rebuild the application and gateway. Each example adds one migration for the source fields. Run <code>leaves db:migrate</code> and <code>leaves db:verify</code>. Skip the seed script on an existing database.</p>

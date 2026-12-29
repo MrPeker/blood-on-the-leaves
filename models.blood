@@ -224,10 +224,12 @@ priv fn parse_fields(specs: [str]) -> Vec<Field> fails { std.Malformed } {
     for spec in specs {
         let parts = spec.split(":")
         if parts.len() >= 3 && parts[1] == "polymorphic" {
+            let unique = false
             let optional = false
             let nullify = false
             for flag in parts[3..parts.len()] {
-                if flag == "optional" && !optional { optional = true }
+                if flag == "unique" && !unique { unique = true }
+                else if flag == "optional" && !optional { optional = true }
                 else if flag == "nullify" && !nullify { nullify = true }
                 else { fail std.Malformed { at: 0 } }
             }
@@ -254,7 +256,7 @@ priv fn parse_fields(specs: [str]) -> Vec<Field> fails { std.Malformed } {
                 targets.push(name.clone())
             }
             fields.push(Field { key: tag, kind: "str", storage: "TEXT", bind: "text", widget: "choice:${parts[2]}", parent: "", unique: false, optional, via: via.clone() })
-            fields.push(Field { key: id, kind: "i64", storage: "INTEGER", bind: "int", widget: "references", parent: "", unique: false, optional, nullify, via: via.clone(), targets })
+            fields.push(Field { key: id, kind: "i64", storage: "INTEGER", bind: "int", widget: "references", parent: "", unique, optional, nullify, via: via.clone(), targets })
             continue
         }
         if parts.len() < 2 { fail std.Malformed { at: 0 } }
@@ -385,7 +387,7 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
         }
         let definition = "[$key] ${field.storage}"
         if !field.optional { definition.push(" NOT NULL") }
-        if field.unique { definition.push(" UNIQUE") }
+        if field.unique && field.targets.is_empty() { definition.push(" UNIQUE") }
         if !field.targets.is_empty() {
             let via = field.via
             let tag = "${via}_type"
@@ -403,8 +405,9 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
                 names.push("'$target'")
                 labels.push(literal(target))
                 if !field.optional {
-                    schema.push("[$guard] INTEGER $expr REFERENCES [$parent](id)")
-                    pg_schema.push("\"$guard\" BIGINT $expr REFERENCES \"$parent\"(id)")
+                    let constraint = if field.unique { " UNIQUE" } else { "" }
+                    schema.push("[$guard] INTEGER $expr REFERENCES [$parent](id)$constraint")
+                    pg_schema.push("\"$guard\" BIGINT $expr REFERENCES \"$parent\"(id)$constraint")
                 }
                 guards.push(literal(guard))
                 collections.push("                \"$guard\" => return for_$guard(parent_id, limit, offset)?,\n")
@@ -427,13 +430,11 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
                 let group_key = if field.optional { "row.$member ?? fail sql.Error.Decode" } else { "row.$member" }
                 associations.push(POLY_TARGET.replace("@guard", guard).replace("@parent", parent)
                     .replace("@condition", condition.replace("@id", "parent")).replace("@group_key", group_key).replace("@target", target))
-                if nested_writes {
-                    associations.push(CHILD_WRITER.replace("@policy", "allow_destroy: bool")
-                        .replace("@replace_child", "")
-                        .replace("@lookup", "").replace("@current", ", 0, \"$tag\", type_$guard()")
-                        .replace("@skip", "continue").replace("@ownership", "!owns_$guard(locked(edit.id)?, parent)")
-                        .replace("@writer", guard).replace("@ref", key))
+                if field.unique {
+                    associations.push(SINGLE_ASSOCIATION.replace("@ref", guard).replace("@parent", parent))
+                    lookups.push("        \"$guard\" => one_for_$guard(links.parent_id)?,\n")
                 }
+                if nested_writes { associations.push(child_writer(field, guard, features)) }
             }
             definition.push(" CHECK ($key > 0 AND $tag IN (${std.text.join(names, ", ")}))")
             associations.push(POLY_PARENT.replace("@result", if field.optional { "Option<Parent_@via>" } else { "Parent_@via" })
@@ -464,19 +465,7 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
                 associations.push(SINGLE_ASSOCIATION.replace("@ref", key).replace("@parent", parent))
                 lookups.push("        \"$key\" => one_for_$key(links.parent_id)?,\n")
             }
-            if nested_writes {
-                let single = field.unique && singles
-                let replacement = single && features.replacement
-                let current = if replacement { ", current, \"\", \"\", policy.replacement" } else if single { ", current" } else { "" }
-                associations.push(CHILD_WRITER.replace("@policy", if single { "policy: app.SinglePolicy" } else { "allow_destroy: bool" })
-                    .replace("@lookup", if single { SINGLE_LOOKUP } else { "" })
-                    .replace("@current", current)
-                    .replace("@replace_child", if replacement { REPLACE_CHILD } else { "" })
-                    .replace("@skip", if single { "fail app.reject(422)" } else { "continue" })
-                    .replace("@ownership", "locked(edit.id)?.r#@ref != @expected_parent")
-                    .replace("@expected_parent", if field.optional { ".Some(parent)" } else { "parent" })
-                    .replace("@writer", key).replace("@ref", key))
-            }
+            if nested_writes { associations.push(child_writer(field, key, features)) }
             definition.push(" REFERENCES [$parent](id)")
             if field.nullify { definition.push(" ON DELETE SET NULL") }
             let group_key = if field.optional { "row.$member ?? fail sql.Error.Decode" } else { "row.$member" }

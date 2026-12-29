@@ -2,7 +2,7 @@
 
 Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite by default. You can generate a PostgreSQL application for development and testing.
 
-[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.27.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.27.0/leaves-0.27.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
+[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.28.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.28.0/leaves-0.28.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
 
 ## Run a blog
 
@@ -137,6 +137,24 @@ leaves db:verify
 Use `{"source_type":"Task","source_id":1}` to assign a task. Send both fields as null to clear the link. Omit both in PATCH to keep it. An incomplete PATCH returns 422.
 
 With `:optional`, a linked idea prevents deletion of its source. Adding `:nullify` clears both fields in the deletion transaction. The idea keeps its text. See [Source links](https://leaves.mrpeker.com/docs#sources) for forms, links and migration instructions.
+
+## Limit each owner to one record
+
+A post and a clipping can each have one credit. Generate both models before you add the credit.
+
+```sh
+leaves g scaffold Credit byline:string owner:polymorphic:Post,Clipping:unique:optional:nullify
+leaves g routes Post Credit --via=owner --singular
+leaves g routes Clipping Credit --via=owner --singular
+leaves g nested Post Credit --via=owner --update-only --allow-destroy
+leaves g nested Clipping Credit --via=owner --replace=explicit --allow-destroy
+leaves db:migrate
+leaves db:verify
+```
+
+The database checks the owner type and ID together. Use `/posts/1/credit` and `/clippings/1/credit` for different records. A second JSON POST to the same URL returns 409.
+
+Journal keeps a credit when you delete its owner. Board requires each contact to have a project or idea. These examples use [one record per owner](https://leaves.mrpeker.com/docs#one-owner) for singular paths, nested forms and imports.
 
 ## Build a link from a record
 
@@ -373,9 +391,9 @@ Leaves and the two examples use the [MIT + No Capture License, version 1.1](LICE
 
 ## Upgrading
 
-Install 0.27 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
+Install 0.28 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
 
-Back up the database. Rehearse the upgrade on a copy. Move custom scripts to `app/assets/javascripts`. Run `leaves assets:precompile` and rebuild. Run `leaves db:migrate`. Each example adds one migration for the source fields. Existing records start with no source. Rolling back that migration removes the source fields and their values. Existing references retain their original constraints. Run `leaves db:verify` before starting the new server. Skip the seed script. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for earlier releases.
+Back up the database. Rehearse the upgrade on a copy. Move custom scripts to `app/assets/javascripts`. Run `leaves assets:precompile` and rebuild. Run `leaves db:migrate`. Journal adds two migrations for credits. Board adds one for contacts. Existing owners start without a credit or contact. Include the updated database helpers for unique index checks. Existing references retain their original constraints. Run `leaves db:verify` before starting the new server. Skip the seed script. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for earlier releases.
 
 ## Scope and limits
 
@@ -385,7 +403,7 @@ The design draws on the [Rails guides](https://guides.rubyonrails.org/). Leaves 
 
 | Area | Available now | Remaining work |
 | --- | --- | --- |
-| Models | Typed CRUD, filters, association preloading, optional links with deletion rules, required and optional polymorphic references, one-to-one and collection writes, optional child replacement, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination and constraints | Adding parent types without a schema change, polymorphic one-to-one associations, routing across databases and replicas |
+| Models | Typed CRUD, filters, association preloading, optional links with deletion rules, polymorphic references with one or many children, one-to-one and collection writes, optional child replacement, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination and constraints | Adding parent types without a schema change, associations through join models, routing across databases and replicas |
 | Controllers and views | Singular, nested and shallow resource routes, prefixes, action filters, named paths, polymorphic paths and URLs, standalone pages, HTML forms, JSON, PATCH, custom routes, local and shared HTTPS sessions, origin checks, one-time notices and development page refresh | Deeper nesting, mounted engines, host constraints, full localization and code reload within a running process |
 | Operations | SQLite and PostgreSQL migrations, pooled PostgreSQL connections with verified TLS, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery, a service launcher, JSON access logs, health checks and local Prometheus metrics | Multi-node orchestration, distributed tracing, alerts and disaster recovery drills at scale |
 | Other Rails components | Shared layout, fingerprinted assets, automatic stylesheet updates, CSS and script references, binary attachments, inbound mailboxes, outgoing mail queue, sendmail adapter, cache, inline formatting, named and per-record WebSocket subscriptions, ordered JSON broadcasts, transactional channel actions and reader/editor roles | Provider-specific mail adapters, automatic replies, visual editor, durable event delivery and replay, account recovery, per-record permissions |

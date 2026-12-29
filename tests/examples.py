@@ -707,8 +707,57 @@ def check_sqlite(app):
                 f"EXPLAIN QUERY PLAN SELECT id FROM clippings WHERE via_source_{kind}_id = 1"
             ).fetchone()
             assert "INDEX leaves_link_" in plan[-1], plan
+        for tag, parent in [("Post", "posts"), ("Clipping", "clippings")]:
+            insert = f"INSERT INTO credits(byline,owner_type,owner_id) SELECT 'Test',?,id FROM {parent} WHERE id=1"
+            assert db.execute(insert, (tag,)).rowcount == 1
+            try:
+                db.execute(insert, (tag,))
+            except sqlite3.IntegrityError as exc:
+                assert "UNIQUE" in str(exc)
+            else:
+                raise AssertionError(
+                    "The database accepted a second credit for one owner"
+                )
     finally:
         db.close()
+    with tempfile.TemporaryDirectory() as folder:
+        copy = Path(folder) / "missing-index.sqlite3"
+        with (
+            sqlite3.connect(app / "development.sqlite3") as original,
+            sqlite3.connect(copy) as test,
+        ):
+            original.backup(test)
+            name, create = test.execute(
+                "SELECT name,sql FROM sqlite_master WHERE type='index' AND tbl_name='credits' AND sql LIKE '%via_owner_post_id%'"
+            ).fetchone()
+            assert name.startswith("leaves_link_")
+
+            def verify(ok):
+                result = subprocess.run(
+                    ["./app-server", "db:verify"],
+                    cwd=app,
+                    env={**ENV, "LEAVES_DATABASE": str(copy)},
+                    capture_output=True,
+                    check=False,
+                    timeout=15,
+                )
+                assert (result.returncode == 0) == ok, result.stderr
+
+            verify(True)
+            for definition in (
+                None,
+                create.replace("UNIQUE ", ""),
+                create + " WHERE byline='Test'",
+                create.replace('"via_owner_post_id"', '"via_owner_post_id", byline'),
+            ):
+                test.execute(f'DROP INDEX "{name}"')
+                if definition:
+                    test.execute(definition)
+                verify(False)
+                if definition:
+                    test.execute(f'DROP INDEX "{name}"')
+                test.execute(create)
+                verify(True)
 
 
 def check_import(app, options, parent, child, primary, values, detail, page_path):
@@ -724,6 +773,12 @@ def check_import(app, options, parent, child, primary, values, detail, page_path
         else ("brief_attributes", "summary", "/briefs")
     )
     poly, text = ("labels", "name") if parent == "posts" else ("notes", "body")
+    owned, field, optional = (
+        ("credit", "byline", "clippings_attributes")
+        if parent == "posts"
+        else ("contact", "person", "ideas_attributes")
+    )
+    owned_key = owned + "_attributes"
     poly_key = f"{poly}_attributes"
     extra = {text: "Imported text"}
     first = {
@@ -732,6 +787,7 @@ def check_import(app, options, parent, child, primary, values, detail, page_path
         primary: "Imported A",
         key: [detail],
         single: {column: "Imported detail"},
+        owned_key: {field: "Imported person"},
     }
     second = {**values, primary: "Imported B", key: [detail]}
     failed = {
@@ -739,6 +795,7 @@ def check_import(app, options, parent, child, primary, values, detail, page_path
         primary: "Incomplete",
         poly_key: [{text: "Not saved"}],
         single: {column: "Rolled back"},
+        owned_key: {field: "No person"},
         key: [detail, {}],
     }
     with server(app, **options) as port:
@@ -751,6 +808,7 @@ def check_import(app, options, parent, child, primary, values, detail, page_path
         for bad in [[], {}, [first] * 101, [first, {**second, key: [detail] * 100}]]:
             request(port, "POST", url, 422, bad)
         request(port, "POST", url, 422, [{**first, poly_key: [extra] * 99}])
+        request(port, "POST", url, 422, [{**first, optional: [{}] * 97}])
         invalid = [
             None,
             {},
@@ -763,6 +821,9 @@ def check_import(app, options, parent, child, primary, values, detail, page_path
             {**first, single: {"_replace": True, column: "Invalid replacement"}},
             {**first, single: []},
             {**first, single: {column: ""}},
+            {**first, owned_key: []},
+            {**first, owned_key: {field: "Injected", "owner_type": "Post"}},
+            {**first, owned_key: {field: "Injected", "owner_id": 1}},
             {**first, key: [{"_destroy": True}]},
             failed,
         ]
@@ -792,6 +853,9 @@ def check_import(app, options, parent, child, primary, values, detail, page_path
         )
         (attached,) = request(port, "GET", f"/{parent}/{ids[0]}/{poly}", 200)
         assert attached[text] == "Imported text" and attached["subject_id"] == ids[0]
+        assigned = request(port, "GET", f"/{parent}/{ids[0]}/{owned}", 200)
+        assert assigned[field] == "Imported person" and assigned["owner_id"] == ids[0]
+        assert request(port, "GET", f"/{owned}s?q=No%20person", 200) == []
         assert request(port, "GET", f"/{poly}?q=Not%20saved", 200) == []
         saved_children = request(port, "GET", f"/{child}", 200)
         assert len(saved_children) == len(children) + 2
@@ -948,6 +1012,115 @@ def check_optional_reference(app, options):
     print(f"{child} assignment, ownership, clearing, nullification and restart passed")
 
 
+def check_singular_owner(app, options):
+    journal = app.name == "journal"
+    if journal:
+        first, second, model, field = "Post", "Clipping", "credit", "byline"
+        listing, channel = "/read", "JournalChannel"
+        primary, secondary = {"title": "Lookup", "body": "Trip"}, {"body": "Clip"}
+    else:
+        first, second, model, field = "Project", "Idea", "contact", "person"
+        listing, channel = "/board", "BoardChannel"
+        primary, secondary = {"name": "Lookup"}, {"title": "Sketch"}
+    table = f"/{model}s"
+    one, two = (f"/{t.lower()}s" for t in (first, second))
+    for target in (first, second):
+        singular_paths(app, options, f"/{target.lower()}s/:{target.lower()}_id/{model}")
+    attr = model + "_attributes"
+    with server(app, **options) as port:
+        # Equal primary keys in two tables must resolve to different children.
+        for target, base, text in [(first, one, "Mira Tan"), (second, two, "Cem Kaya")]:
+            path = base + "/1"
+            url = f"{path}/{model}"
+            entry = request(port, "GET", url, 200)
+            assert entry["owner_id"] == 1 and entry["owner_type"] == target
+            assert entry[field] == text
+            assert f"href='{path}'" in page(port, url)
+            assert f"href='{url}'" in page(port, listing if target == first else path)
+            form = page(port, path + "/edit")
+            assert f"name='{attr}[id]' value='{entry['id']}'" in form
+            assert f"name='{attr}[{field}]'" in form and text in form
+            assert f"{attr}[owner_type]" not in form and f"{attr}[owner_id]" not in form
+            assert "name='owner_" not in page(port, url + "/edit")
+            request(port, "GET", url + "/1", 404)
+            request(port, "POST", url, 409, {field: "Duplicate"})
+            assert request(port, "GET", url, 200) == entry
+
+        a = request(port, "POST", one, 201, {**primary, attr: {field: "Lake <north>"}})
+        b = request(port, "POST", two, 201, secondary)
+        left, right = f"{one}/{a['id']}", f"{two}/{b['id']}"
+        lpath, rpath = f"{left}/{model}", f"{right}/{model}"
+        original = request(port, "GET", lpath, 200)
+        assert "Lake &lt;north&gt;" in page(port, listing)
+        request(port, "GET", rpath, 404)
+        assert f"href='{rpath}/new'" in page(port, right)
+        data = {field: "South"}
+        changed = request(port, "POST", rpath, 201, data, location=rpath)
+        assert changed["owner_type"] == second and changed["owner_id"] == b["id"]
+        direct = f"{table}/{changed['id']}"
+        assert request(port, "GET", direct, 200) == changed
+        revision = channel_revisions(port)
+        for key in ("owner_id", "owner_type"):
+            request(port, "PATCH", rpath, 422, {key: changed[key]})
+            request(port, "PATCH", right, 422, {attr: {**data, key: changed[key]}})
+            post_form(port, rpath, {"_method": "patch", **data, key: changed[key]}, 422)
+        request(port, "PATCH", right, 422, {attr: [data]})
+        for action in [data, {"_destroy": True}, {**data, "_replace": True}]:
+            request(port, "PATCH", right, 404, {attr: {"id": original["id"], **action}})
+        request(port, "PATCH", right, 409, {attr: {field: "No replacement flag"}})
+        request(port, "PATCH", direct, 409, {"owner_id": a["id"], "owner_type": first})
+        assert request(port, "GET", lpath, 200) == original
+        assert request(port, "GET", rpath, 200) == changed
+        assert channel_revisions(port) == revision
+        request(port, "PATCH", left, 200, {attr: {field: "New"}})
+        assert request(port, "GET", lpath, 200) == {**original, field: "New"}
+        assert channel_revisions(port)[channel] > revision[channel]
+        assert request(port, "PUT", rpath, 200, {field: "West"})["id"] == changed["id"]
+        replacement = {"id": changed["id"], "_replace": True, field: "East"}
+        request(port, "PATCH", right, 200, {attr: replacement})
+        after = request(port, "GET", rpath, 200)
+        assert after["id"] != changed["id"] and after[field] == "East"
+        request(port, "GET", direct, 404)
+        post_form(
+            port, rpath, {"_method": "patch", "_record_id": changed["id"], **data}, 409
+        )
+        request(port, "PATCH", right, 404, {attr: replacement})
+        assert request(port, "GET", rpath, 200) == after
+        post_form(
+            port,
+            rpath,
+            {"_method": "patch", "_record_id": after["id"], **data},
+            303,
+            rpath,
+        )
+        assert request(port, "GET", rpath, 200) == {**after, **data}
+        request(
+            port, "PATCH", left, 200, {attr: {"id": original["id"], "_destroy": True}}
+        )
+        request(port, "GET", lpath, 404)
+        request(port, "DELETE", left, 204)
+        if journal:
+            loose = [request(port, "POST", table, 201, data) for _ in range(2)]
+            request(port, "DELETE", right, 204)
+            for row in [after, *loose]:
+                url = f"{table}/{row['id']}"
+                assert request(port, "GET", url, 200) == {
+                    "id": row["id"],
+                    **data,
+                    "owner_type": None,
+                    "owner_id": None,
+                }
+                request(port, "DELETE", url, 204)
+        else:
+            request(port, "POST", table, 422, data)
+            request(port, "DELETE", right, 409)
+            request(port, "DELETE", rpath, 204)
+            request(port, "DELETE", right, 204)
+    print(
+        f"Singular {model} ownership, forms, uniqueness, replacement and deletion passed"
+    )
+
+
 def check_sources(app, options):
     if app.name == "journal":
         parent, child, text, owner = "posts", "clippings", "body", "post_id"
@@ -1056,9 +1229,15 @@ def check_sources(app, options):
         assert (result.returncode == 0) == ok, (action, result.stderr)
         return result.stdout
 
+    if app.name == "journal":
+        assert "add_owner_to_credits" in task("db:rollback")
+        assert "create_credits" in task("db:rollback")
+    else:
+        assert "create_contacts" in task("db:rollback")
     assert f"add_source_to_{child}" in task("db:rollback")
     task("db:verify", False)
-    assert "Applied 1" in task("db:migrate")
+    count = 3 if app.name == "journal" else 2
+    assert f"Applied {count} migration" in task("db:migrate")
     assert "Applied 0" in task("db:migrate")
     task("db:verify")
     with server(app, **options) as port:
@@ -1349,6 +1528,8 @@ def verify(base, databases=None):
     )
     check_optional_reference(base / "journal", journal_options)
     check_optional_reference(board, options)
+    check_singular_owner(base / "journal", journal_options)
+    check_singular_owner(board, options)
     check_sources(base / "journal", journal_options)
     check_sources(board, options)
     verify_mailbox(base / "journal", journal_options, "comments", "CommentsChannel")

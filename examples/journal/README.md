@@ -1,6 +1,6 @@
 # Field journal
 
-An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.27 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
+An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.28 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
 Run these commands from this directory. Seed a new database once.
 
@@ -25,6 +25,25 @@ Select **Open recent comment** to view a comment that someone recently saved. Th
 The [model callback](https://leaves.mrpeker.com/docs#callbacks) in `app/models/comments.blood` stores the ID after the transaction commits. A rejected edit keeps the previous link. Direct SQL and seed data skip the callback.
 
 Use local test data only in development. The server listens on loopback. The default configuration lets any local client change data.
+
+## Manage a credit for a post or a clipping
+
+Open [the journal](http://127.0.0.1:3000/read). Select **By Mira Tan** on the first post. Follow the owner link to return to the post.
+
+Open the [first clipping](http://127.0.0.1:3000/clippings/1). Select **Credit · Cem Kaya**. Both owners have ID 1. Each has its own credit.
+
+On a new post, select **Add credit**. Enter a name and save. Edit the post to change the name in the same form.
+
+```sh
+curl http://127.0.0.1:3000/posts/1/credit
+curl http://127.0.0.1:3000/clippings/1/credit
+curl -X PATCH http://127.0.0.1:3000/posts/1 \
+  -H 'Content-Type: application/json' -d '{"credit_attributes":{"byline":"Deniz Kaya"}}'
+```
+
+The request updates the existing credit. The clipping form also supports explicit replacement. Select **Replace credit and delete the old record** to create a new credit with a new ID. A stale form cannot change the replacement.
+
+Deleting a post or clipping keeps the credit. It clears both owner fields. You can assign the credit again from [all credits](http://127.0.0.1:3000/credits). See [One record per owner](https://leaves.mrpeker.com/docs#one-owner).
 
 ## Assign a clipping
 
@@ -260,7 +279,7 @@ To send a notice to everyone on the feed, run this command with the same databas
 
 A notice appears as plain text. It does not reload the page. New subscribers receive future messages only. The database retains up to 256 messages across all channels. Keep sensitive data out of messages and shell arguments. See [live updates](https://leaves.mrpeker.com/docs#access).
 
-Back up the database. Update the application and gateway together to 0.27. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
+Back up the database. Update the application and gateway together to 0.28. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
 
 Open `/read` over HTTPS. Run `./app-server broadcast JournalChannel` in the same database environment to refresh connected pages. Run `./app-server broadcast ReviewChannel` to notify subscribers to the editor-only channel. The feed does not subscribe to that channel.
 

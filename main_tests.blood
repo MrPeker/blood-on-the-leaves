@@ -292,7 +292,7 @@ test "polymorphic fields require distinct models and both parent keys" {
     assert (try parse_fields(["post:references", "post_id:polymorphic:Post,Comment"])).is_err()
     assert (try parse_fields(["post_id:polymorphic:Post,Comment", "post:references"])).is_err()
     let spec = "subject:polymorphic:BlogPost,Comment"
-    for flag in ["unique", "optional:unique", "nullify", "optional:optional", "optional:nullify:nullify", ""] {
+    for flag in ["unique:unique", "optional:unique:unique", "nullify", "unique:nullify", "optional:optional", "optional:nullify:nullify", ""] {
         assert (try parse_fields(["$spec:$flag"])).is_err()
     }
     for conflict in ["subject_type:string", "subject:references", "via_subject_blog_post_id:integer"] {
@@ -345,6 +345,16 @@ test "polymorphic fields require distinct models and both parent keys" {
         assert std.sys.Fs.read_text("app/models/links.blood")?.contains("-> Option<Parent_subject>")
         assert mount_resource(["g", "routes", "BlogPost", "Link", "--via=subject"])? == 0
         assert nested(["g", "nested", "Comment", "Link", "--via=subject"])? == 0
+        assert mount_resource(["g", "routes", "Comment", "Link", "--via=subject", "--singular"])? == 1
+        assert scaffold(["g", "scaffold", "Credit", "byline:string", "$optional:unique"])? == 0
+        assert mount_resource(["g", "routes", "Comment", "Credit", "--via=subject", "--singular"])? == 0
+        assert nested(["g", "nested", "Comment", "Credit", "--via=subject", "--update-only"])? == 0
+        let credit = std.sys.Fs.read_text("app/models/credits.blood")?
+        assert credit.contains("one_for_via_subject_comment_id(parent)?")
+        assert credit.contains("preload_one_via_subject_blog_post_id")
+        let config = std.sys.Fs.read_text("config/nested.blood")?
+        assert config.contains("pair.0 != \"subject_id\" && pair.0 != \"subject_type\"")
+        assert config.contains("credit_attributes[id]")
     }
 }
 

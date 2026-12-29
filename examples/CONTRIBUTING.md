@@ -22,6 +22,7 @@ The [framework repository](https://github.com/MrPeker/blood-on-the-leaves/tree/m
 - Test `publish` in a second process. Check that the correct page receives the notice once. Reconnect and verify that the old notice stays off the page.
 - Check the singular paths in `leaves routes`. Test creation, editing and deletion with the same URL. Check the read-only API separately.
 - For labels and notes, test both parent types with the same ID. Check the links from each detail page and reject a link under the wrong parent. See `subject.in` and the route declarations in `examples/build.sh`.
+- For credits and contacts, test two owner types with the same ID. Check each singular URL, the parent form, explicit replacement, and deletion. Confirm that a second insert fails.
 - To change a unique reference or its nested update policy, edit `examples/build.sh`. Check the parent form, JSON updates and imports.
 - Edit `examples/import.in` for the batch import handler. Both examples use this template.
 - To change how each example saves the recent record ID, edit the callback in `examples/build.sh`.

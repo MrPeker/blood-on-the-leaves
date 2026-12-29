@@ -107,7 +107,8 @@ priv fn mount_resource(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio }
     let segment = if singular { child.clone() } else { resource.clone() }
     if singular {
         if nested_route && !model.contains("pub fn one_for_$owner(") {
-            std.sys.Stdio.eprintln("A singular child needs ${first}:references:unique.")
+            if via.is_empty() { std.sys.Stdio.eprintln("A singular child needs ${first}:references:unique.") }
+            else { std.sys.Stdio.eprintln("Add :unique to the $via polymorphic reference for a singular route.") }
             return 1
         }
         if !nested_route && !model.contains("pub fn singleton()") {

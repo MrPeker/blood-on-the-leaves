@@ -10,6 +10,7 @@ priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
     let streams = app.live_attributes(["JournalChannel", "CommentsChannel"])?
     let posts = app.resource_posts.scope().order("id", true)?.page(20)?.load()?
     let locations = app.resource_locations.preload_one_post_id(posts.view_of())?
+    let credits = app.resource_credits.preload_one_via_owner_post_id(posts.view_of())?
     let labels = app.resource_labels.preload_via_subject_post_id(posts.view_of())?
     let replies = app.resource_comments.preload_post_id(posts.view_of())?
     let clippings = app.resource_clippings.preload_post_id(posts.view_of())?
@@ -25,6 +26,11 @@ priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
     for post in posts {
         let parent = app.under(post)
         body.push("<section><h2><a href='${app.polymorphic_path(post)?}'>${html.escape_text(post.title)}</a></h2>")
+        if credits.remove(post.id) is .Some(credit) {
+            body.push("<p><a href='${app.polymorphic_path(credit, parent)?}'>By ${html.escape_text(credit.byline)}</a></p>")
+        } else {
+            body.push("<p><a href='${app.new_polymorphic_path(app.resource_credits.collection(), parent)?}'>Add credit</a></p>")
+        }
         if locations.remove(post.id) is .Some(location) {
             body.push("<small><a href='${app.polymorphic_path(location, parent)?}'>${html.escape_text(location.place)}</a></small>")
         } else {

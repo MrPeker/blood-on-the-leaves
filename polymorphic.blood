@@ -29,7 +29,8 @@ priv fn link_migration(key: str, version: u64, name: str, field: Field) -> str {
         let expr = "GENERATED ALWAYS AS (CASE WHEN $tag = '$target' THEN $id END)"
         let reference = "REFERENCES \"$parent\"(id)"
         let index = "leaves_link_${version}_$i"
-        let create = "CREATE INDEX $index ON \"$name\" ($guard)"
+        let unique = if field.unique { "UNIQUE " } else { "" }
+        let create = "CREATE ${unique}INDEX $index ON \"$name\" ($guard)"
         up.push("$add $guard INTEGER $expr VIRTUAL $reference")
         pg_up.push("$add $guard BIGINT $expr STORED $reference")
         up.push(create.clone())

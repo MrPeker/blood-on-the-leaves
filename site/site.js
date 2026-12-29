@@ -16,11 +16,14 @@ function bindCopy(button, text) {
 }
 document.querySelectorAll("[data-copy]").forEach(button => bindCopy(button, button.dataset.copy));
 document.querySelectorAll("article pre").forEach(block => {
+  const lines = document.createElement("span");
+  lines.className = "snippet";
+  lines.append(...block.childNodes);
   const button = document.createElement("button");
   button.className = "copy";
   button.setAttribute("aria-label", "Copy code");
-  bindCopy(button, block.textContent);
-  block.append(button);
+  bindCopy(button, lines.textContent);
+  block.append(lines, button);
 });
 const tabs = document.querySelectorAll(".tabs button");
 tabs.forEach(tab => tab.addEventListener("click", () => {

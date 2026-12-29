@@ -390,6 +390,18 @@ def verify_service(base, options):
     task("server", ok=False)
     task("db:migrate")
     task("db:verify")
+    psql(env, "ALTER TABLE contacts DROP CONSTRAINT contacts_via_owner_project_id_key")
+    task("db:verify", ok=False)
+    psql(
+        env,
+        "CREATE UNIQUE INDEX partial_owner ON contacts(via_owner_project_id) WHERE person='Test'",
+    )
+    task("db:verify", ok=False)
+    psql(
+        env,
+        "DROP INDEX partial_owner; ALTER TABLE contacts ADD UNIQUE(via_owner_project_id)",
+    )
+    task("db:verify")
     task("db:seed", ok=False)
     task("db:rollback", ok=False)
     # A different process already owns the port. Do not start the gateway.
@@ -502,6 +514,26 @@ def verify_service(base, options):
         assert new_brief["id"] != brief["id"]
         assert new_brief == {**brief, **patch, "id": new_brief["id"]}
         brief = new_brief
+        contact_path = path + "/contact"
+        person = {"person": "Rana"}
+        call("POST", contact_path, 403, reader, person)
+        with ThreadPoolExecutor(2) as clients:
+            statuses = list(
+                clients.map(
+                    lambda _: call("POST", contact_path, (201, 409), editor, person),
+                    range(2),
+                )
+            )
+        assert sorted(statuses) == [201, 409]
+        contact = call("GET", contact_path, 200, reader)
+        assert contact == {
+            **person,
+            "owner_type": "Project",
+            "owner_id": saved["id"],
+            "id": contact["id"],
+        }
+        call("DELETE", contact_path, 403, reader)
+        call("PATCH", contact_path, 422, editor, {"owner_type": "Idea"})
         notes = path + "/notes"
         note = {"body": "Check binding"}
         call("POST", notes, 403, reader, note)
@@ -536,6 +568,11 @@ def verify_service(base, options):
             ("ideas (source_type,source_id,title)", "'Unknown',1", "23514"),
             ("ideas (source_type,source_id,title)", "'Task',99999", "23503"),
             ("ideas (source_type,source_id,title)", "'Brief',99999", "23503"),
+            (
+                "contacts (owner_type,owner_id,person)",
+                f"'Project',{saved['id']}",
+                "23505",
+            ),
         ]:
             check = subprocess.run(
                 [
@@ -674,6 +711,7 @@ def verify_service(base, options):
         restored = call("GET", channels, 200, login("editor"))
         assert private in restored
         assert call("GET", singular, 200, session) == {**brief, **patch}
+        assert call("GET", contact_path, 200, session) == contact
         assert (
             call("GET", f"/projects/{imported_id}", 200, session)["name"] == "Imported"
         )

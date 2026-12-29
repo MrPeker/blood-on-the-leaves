@@ -6,4 +6,6 @@ INSERT INTO tasks(title, project_id, done) SELECT 'Proofread the index', id, FAL
 INSERT INTO notes(subject_type, subject_id, body) SELECT 'Project', id, 'Check the margins' FROM projects WHERE name='Field guide';
 INSERT INTO notes(subject_type, subject_id, body) SELECT 'Task', id, 'Use blue ink' FROM tasks WHERE title='Draw the cover';
 INSERT INTO ideas(title) VALUES ('Plan a pocket edition');
+INSERT INTO contacts(person,owner_type,owner_id) SELECT 'Mira Tan','Project',id FROM projects WHERE name='Field guide';
+INSERT INTO contacts(person,owner_type,owner_id) SELECT 'Cem Kaya','Idea',id FROM ideas WHERE title='Plan a pocket edition';
 COMMIT;
