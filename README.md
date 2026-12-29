@@ -2,7 +2,7 @@
 
 Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite by default. You can generate a PostgreSQL application for development and testing.
 
-[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.9.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.9.0/leaves-0.9.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
+[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.10.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.10.0/leaves-0.10.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
 
 ## Run a blog
 
@@ -73,7 +73,9 @@ Generate a separate project with `leaves new ../blog-native --database=libpq`. I
 
 Follow the [connection instructions](https://leaves.mrpeker.com/docs#postgresql). In production, set `PGSSLMODE=verify-full` and supply a trusted root certificate and a private password file. Set the PostgreSQL environment separately for each app. Leave `LEAVES_DATABASE_URL` unset.
 
-The adapter uses one connection per process. It does not replay failed queries. Check the database before retrying a write after a lost connection. Test your workload before deployment. Blood remains pre-alpha.
+The web server runs up to four requests at a time by default. Set `LEAVES_DB_POOL` to change the limit. Use 1 through 32 within the Blood worker limit. Each request holds one connection through its transaction callbacks. The server clears session state before reuse. A full pool returns HTTP 503. Reserve one more database connection per job process.
+
+The adapter does not replay failed queries. Check the database before retrying a write after a lost connection. Test your workload before deployment. Blood remains pre-alpha.
 
 ## Try the example projects
 
@@ -115,7 +117,7 @@ See the [guides and HTTP reference](https://leaves.mrpeker.com/docs) for command
 - `make test` also uses Python 3 to generate a project, compile the server and test it over HTTP. The first run needs network access to fetch Blood packages.
 - Run `make test-postgres` with PostgreSQL 15 tools on PATH as a non-root user. It starts a temporary cluster on loopback and runs the HTTP suite and both examples.
 - Run `make test-examples` to generate, build and test both applications over HTTP.
-- Run `make test-libpq` with the PostgreSQL development files, OpenSSL 3 and the gateway build tools. It checks TLS, database operations, both examples, the production launcher and a database restore.
+- Run `make test-libpq` with the PostgreSQL development files, OpenSSL 3 and the gateway build tools. It checks TLS, concurrent requests, overload, session cleanup, both examples, the production launcher and a database restore.
 - `make dist` rebuilds the downloadable source archive from the project. No local databases, executables or credentials are packaged.
 - Run `leaves test` and `leaves build` inside a generated application. The executable is named `app-server`.
 
@@ -143,7 +145,7 @@ Leaves and the two examples use the [MIT + No Capture License, version 1.1](LICE
 
 ## Upgrading
 
-Install 0.9 in a new directory. The CLI does not rewrite earlier application templates. Back up the database and port custom changes. Rehearse migrations on a copy. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for queued jobs.
+Install 0.10 in a new directory. Update the generated server and its launcher together. The launcher waits for the server to bind its port. The CLI does not rewrite earlier application templates. Back up the database and port custom changes. Rehearse migrations on a copy. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for queued jobs.
 
 ## Scope and limits
 
@@ -153,9 +155,9 @@ The design draws on the [Rails guides](https://guides.rubyonrails.org/). Leaves 
 
 | Area | Available now | Remaining work |
 | --- | --- | --- |
-| Models | Typed CRUD, filters, association preloading, nested collection writes, save, destroy, commit and rollback callbacks, search, ordering, pagination and constraints | One-to-one and polymorphic associations, nested savepoint callbacks, multiple database connections per app |
+| Models | Typed CRUD, filters, association preloading, nested collection writes, save, destroy, commit and rollback callbacks, search, ordering, pagination and constraints | One-to-one and polymorphic associations, nested savepoint callbacks, routing across databases and replicas |
 | Controllers and views | Nested and shallow resource routes, prefixes, action filters, named paths, standalone pages, HTML forms, JSON, PATCH, custom routes, local sessions, origin checks, session notices | Polymorphic URL helpers, host constraints, full localization, hot reload |
-| Operations | SQLite and PostgreSQL migrations, native PostgreSQL connections with verified TLS, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery and a service launcher | Multi-node orchestration, monitoring, disaster recovery drills at scale |
+| Operations | SQLite and PostgreSQL migrations, pooled PostgreSQL connections with verified TLS, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery and a service launcher | Multi-node orchestration, monitoring, disaster recovery drills at scale |
 | Other Rails components | Shared layout, fingerprinted CSS, binary attachments, outgoing mail queue, sendmail adapter, cache, inline formatting, WebSocket revisions and reader/editor roles | General asset pipeline, inbound mail, visual editor, subscription channels, account recovery, per-record permissions |
 
 This release is experimental. It has no independent security audit, load certification or high-availability guarantee. Only the tested compiler version is supported. The Blood project describes its runtime as pre-alpha. See the [upstream notes](https://github.com/anomalyco/blood/tree/v0.0.26) before using it.

@@ -78,9 +78,11 @@ test "nested collections require a real reference and explicit deletion policy" 
         assert nested(["g", "nested", "BlogPost", "Note"])? == 1
         assert nested(["g", "nested", "BlogPost", "Missing"])? == 1
         assert std.sys.Fs.read_text("config/nested.blood")? == NESTED_CONFIG
+        assert !NESTED_CONFIG.contains("needs { sql.Db }")
         assert nested(["g", "nested", "BlogPost", "Reply"])? == 0
         assert nested(["g", "nested", "BlogPost", "Tag", "--allow-destroy"])? == 0
         let config = std.sys.Fs.read_text("config/nested.blood")?
+        assert config.split("needs { sql.Db } fails { sql.Error, http.Answered }").len() == 2
         assert config.contains("resource_replies.write_blog_post_id(id, group, false)")
         assert config.contains("resource_tags.write_blog_post_id(id, group, true)")
         assert nested(["g", "nested", "BlogPost", "Reply", "--allow-destroy"])? == 1

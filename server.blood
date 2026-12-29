@@ -35,18 +35,26 @@ priv const LOGIN: u32 = 2000000
 priv const LOGOUT: u32 = 2000001
 priv const CUSTOM_BASE: u32 = 3000000
 
+priv fn add_route(mut b: http.RouterBuilder, method: http.Method, path: str, id: u32) fails { http.RouteConflict } {
+    @register
+}
+
+priv fn register_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    add_route(mut b, .Get, "/", 0)?
+    add_route(mut b, .Get, CSS_PATH, 2)?
+    add_route(mut b, .Get, "/assets/leaves.js", 1)?
+    add_route(mut b, .Get, "/_leaves/revision", REVISION)?
+    add_route(mut b, .Post, "/session", LOGIN)?
+    add_route(mut b, .Delete, "/session", LOGOUT)?
+    custom_routes(mut b)?
+    for endpoint in endpoints() {
+        add_route(mut b, endpoint.method, endpoint.path, endpoint.id)?
+    }
+}
+
 priv layer Web(auth: str): http.App needs { sql.Db, std.sys.Random } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
-        b.add(.Get, "/", 0)?
-        b.add(.Get, CSS_PATH, 2)?
-        b.add(.Get, "/assets/leaves.js", 1)?
-        b.add(.Get, "/_leaves/revision", REVISION)?
-        b.add(.Post, "/session", LOGIN)?
-        b.add(.Delete, "/session", LOGOUT)?
-        custom_routes(mut b)?
-        for endpoint in endpoints() {
-            b.add(endpoint.method, endpoint.path, endpoint.id)?
-        }
+        register_routes(mut b)?
     }
 
     fn handle(mut req: http.Request) -> http.Response {
@@ -91,7 +99,7 @@ priv layer Web(auth: str): http.App needs { sql.Db, std.sys.Random } {
 pub fn error_status(err: sql.Error) -> u16 {
     match err {
         .NotFound => 404,
-        .Busy | .Timeout => 503,
+        .Busy | .Timeout | .Connection => 503,
         .UniqueViolation | .ForeignKeyViolation | .Constraint => 409,
         _ => 500,
     }
@@ -138,10 +146,9 @@ pub fn main() fails { std.sys.IoError, http.RouteConflict, sql.Error, std.Malfor
 @adapter    }
 }
 
-priv fn run(action: str, production: bool) needs {
-    sql.Db, http.App, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Fs,
-    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals,
-} fails { std.sys.IoError, http.RouteConflict, sql.Error, std.Malformed, std.Overflow } {
+priv fn prepare(action: str, production: bool) -> Option<u16> needs {
+    sql.Db, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Fs,
+} fails { std.sys.IoError, sql.Error, std.Malformed, std.Overflow } {
     let operational = action == "server" || action.starts_with("jobs:") || action.starts_with("mail:") || action.starts_with("cache:")
     if operational {
         if production {
@@ -159,25 +166,29 @@ priv fn run(action: str, production: bool) needs {
     }
     if action.starts_with("mail:") || action.starts_with("cache:") {
         service_task(action)?
-        return
+        return .None
     }
     if action.starts_with("jobs:") {
         jobs(action)?
-        return
+        return .None
     }
     if action != "server" {
         database_task(action)?
-        return
+        return .None
     }
     let port = std.num.parse_u16(std.sys.Env.arg(1) ?? std.sys.Env.var("PORT") ?? "3000")?
     if port == 0 { fail std.Malformed { at: 0 } }
-    let listener = http.listen(port)?
-    defer { std.sys.Net.close(move listener) ?? () }
-    let signals = std.sys.Signals.open([.Int, .Term])?
-    defer signals.close() ?? ()
-    std.sys.Stdio.eprintln("Listening on http://127.0.0.1:$port")
-    http.serve_on_signals(listener, signals, http.ServeOptions {}, { _ => .Continue })?
+    .Some(port)
 }
+
+priv fn announce(port: u16) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if std.sys.Env.var("LEAVES_READY_DIR") is .Some(dir) {
+        std.sys.Fs.write_atomic("$dir/listener", "$port")?
+    }
+    std.sys.Stdio.eprintln("Listening on http://127.0.0.1:$port")
+}
+
+@serve
 
 test "the index responds" {
     provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory, Web("") } {
@@ -375,7 +386,7 @@ pub fn index() -> http.Response {
 
 priv const SQLITE: str = r###"        let file = std.sys.Env.var("LEAVES_DATABASE") ?? "$env.sqlite3"
         if action == "about" {
-            std.sys.Stdio.write_out("Leaves 0.9.0\nEnvironment: $env\nDatabase: $file\n")?
+            std.sys.Stdio.write_out("Leaves 0.10.0\nEnvironment: $env\nDatabase: $file\n")?
             return
         }
         if production {
@@ -385,12 +396,12 @@ priv const SQLITE: str = r###"        let file = std.sys.Env.var("LEAVES_DATABAS
             }
         }
         provide { sql.sqlite.Open(file, .{}), Web(auth) } {
-            run(action, production)?
+            if prepare(action, production)? is .Some(port) { serve(port)? }
         }
 "###
 
 priv const POSTGRES: str = r###"        if action == "about" {
-            std.sys.Stdio.write_out("Leaves 0.9.0\nEnvironment: $env\nDatabase: PostgreSQL\n")?
+            std.sys.Stdio.write_out("Leaves 0.10.0\nEnvironment: $env\nDatabase: PostgreSQL\n")?
             return
         }
         if production {
@@ -421,7 +432,7 @@ priv const POSTGRES: str = r###"        if action == "about" {
         let pool = sql.pg.Pool.open_url(url)?
         defer pool.close()
         provide { sql.pg.Pooled(pool), Web(auth) } {
-            run(action, false)?
+            if prepare(action, false)? is .Some(port) { serve(port)? }
         }
 "###
 
@@ -442,4 +453,16 @@ priv const PG_TOOLS: str = r###"            if action == "dbconsole" {
             }
             std.sys.Fs.write_atomic("db/schema.sql", result.stdout)?
             return
+"###
+
+priv const LOCAL_SERVER: str = r###"priv fn serve(port: u16) needs {
+    http.App, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio,
+} fails { std.sys.IoError, http.RouteConflict } {
+    let listener = http.listen(port)?
+    defer { std.sys.Net.close(move listener) ?? () }
+    let signals = std.sys.Signals.open([.Int, .Term])?
+    defer signals.close() ?? ()
+    announce(port)?
+    http.serve_on_signals(listener, signals, http.ServeOptions {}, { _ => .Continue })?
+}
 "###

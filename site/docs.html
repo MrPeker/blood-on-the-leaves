@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.9.0/leaves-0.9.0.zip">Leaves 0.9.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.9.0.zip
-cd leaves-0.9.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.10.0/leaves-0.10.0.zip">Leaves 0.10.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.10.0.zip
+cd leaves-0.10.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -109,7 +109,7 @@ for post in posts {
       <h1>Nested writes</h1>
       <p>Save a post and its comments in one transaction. If any change fails, the database rolls back the entire request.</p>
       <h2>Enable a collection</h2>
-      <p>Start in a new directory with Leaves 0.9. Generate the parent first. The child needs a reference to the parent.</p>
+      <p>Start in a new directory with Leaves 0.10. Generate the parent first. The child needs a reference to the parent.</p>
       <pre>leaves new notebook
 cd notebook
 leaves g scaffold Post title:string body:text
@@ -237,8 +237,14 @@ export LEAVES_ENV=production
 ./app-server db:verify</pre>
       <p>Replace the sample values before running these commands. Run migrations with your migration account. Run verification and the <a href="#deployment">HTTPS service</a> with the runtime account. A custom app needs a copy of <code>scripts/serve.py</code> from the framework.</p>
       <p>Production requires <a href="https://www.postgresql.org/docs/15/libpq-ssl.html">verify-full</a>, one TCP host, a root certificate and a password file. Leave the connection URL unset. The launcher checks the schema before starting the web server and workers.</p>
-      <p>Each process uses one connection. A competing request can receive HTTP 503 while a transaction holds it. The adapter uses a five-second connection timeout, a five-second lock timeout and a 30-second statement timeout. It does not replay failed statements. Check the saved data before retrying a write after a connection failure.</p>
-      <p>The adapter binds values separately from SQL. It supports the generated field types, null values and binary attachments. Custom <code>sql.Val.Ext</code> parameters are unsupported. There is no connection pool. Test your workload before deployment.</p>
+      <p>The adapter uses a five-second connection timeout, a five-second lock timeout and a 30-second statement timeout. It does not replay failed statements. Check the saved data before retrying a write after a connection failure.</p>
+      <p>The adapter binds values separately from SQL. It supports the generated field types, null values and binary attachments. Custom <code>sql.Val.Ext</code> parameters are unsupported. Test your workload before deployment.</p>
+      <h2>Limit concurrent requests</h2>
+      <p>The native web server uses up to four workers by default. Each request reserves one database connection until its callbacks finish. The server opens extra connections on demand. It clears session settings and temporary tables before reuse. It closes connections that still have an open transaction or fail the reset.</p>
+      <pre>export LEAVES_DB_POOL=2
+python3 scripts/serve.py --worker-seconds 30</pre>
+      <p>Set the <a href="#deployment">gateway variables</a> first. Use a whole number from 1 through 32 within the Blood worker limit. An invalid setting stops startup. The example reserves capacity for two web requests. Allow one more connection for the job process. Add the capacity of all servers when you size the database.</p>
+      <p>When all workers are busy, another request can receive HTTP 503. Try a read again after the delay in <code>Retry-After</code> if present. Check saved records before repeating a write. Set the limit to 1 for code that requires serial request handling. SQLite and the development driver keep their existing request handling.</p>
       <h2>Use the Blood driver for development</h2>
       <p>Create an empty database and an account that can create tables, functions and triggers in its schema. Set <code>LEAVES_DATABASE_URL</code> through your local environment. Use a separate database for each app. The URL below assumes a local server and a user named <code>leaves</code>. If the server requires a password, supply a URL with percent-encoded credentials through your secret manager.</p>
       <pre>export LEAVES_DATABASE_URL='postgres://leaves@127.0.0.1:5432/blog?sslmode=disable'
@@ -326,8 +332,8 @@ leaves server</pre>
       <p>Edit <code>app/controllers/about_page.blood</code> to change <code>/about</code>. The layout accepts trusted HTML. Use <code>html.escape_text</code> for dynamic text and <code>html.escape_attr</code> for attribute values.</p>
       <p>See <a href="#routing">Resource routes</a> for generated parent paths and action filters.</p>
       <h2>Custom routes</h2>
-      <p>Edit <code>config/custom.blood</code>. The generator preserves this file. Follow the database health check at <code>/up</code>. Add a route in <code>custom_routes</code>. Give each method a distinct ID.</p>
-      <pre>b.add(.Get, "/post-count", CUSTOM_BASE + 1)?</pre>
+      <p>Edit <code>config/custom.blood</code>. The generator preserves this file. Follow the database health check at <code>/up</code>. Add a route in <code>custom_routes</code>. Give each method a distinct ID. Use <code>add_route</code> so the native server can run the handler on a worker.</p>
+      <pre>add_route(mut b, .Get, "/post-count", CUSTOM_BASE + 1)?</pre>
       <p>Before the final failure in <code>custom_action</code>, add the handler. Restart the server. Request <code>/post-count</code> to read the current count.</p>
       <pre>if req.route_id == CUSTOM_BASE + 1 {
     return http.Response.json(200, resource_posts.count()?)
@@ -448,7 +454,7 @@ export PORT=3000
 ./app-server db:migrate
 ./app-server db:verify
 python3 scripts/serve.py</pre>
-      <p>Use the exact browser origin without a trailing slash. Expose only the HTTPS port. Keep the Blood listener on loopback. A supervisor should restart the launcher after failure. It stops the other server if either process exits. For apps with jobs, add <code>--worker-seconds 30</code> to the launcher. It runs one worker at a time. Mail delivery needs a separate invocation.</p>
+      <p>Use the exact browser origin without a trailing slash. Expose only the HTTPS port. The launcher waits up to 30 seconds for the app to bind the configured local port. If the port is in use, the gateway stays off. Keep the Blood listener on loopback. A supervisor should restart the launcher after failure. It stops the other server if either process exits. For apps with jobs, add <code>--worker-seconds 30</code> to the launcher. It runs one worker at a time. Mail delivery needs a separate invocation.</p>
       <p>Production rejects local Basic authentication, automatic migrations, seeding and rollback. An existing database needs a <a href="#recovery">tested backup</a> before migration. A production collection returns at most 100 rows by default. Pass a limit up to 1000 to override it.</p>
     </article>
     <article id="access">
@@ -497,12 +503,13 @@ leaves build</pre>
       <tr><td>LEAVES_ENV</td><td>Use development or test locally. Production requires the <a href="#deployment">gateway configuration</a> and an explicit migration.</td></tr>
       <tr><td>LEAVES_DATABASE</td><td>Override the database path. The default is development.sqlite3 in the working directory.</td></tr>
       <tr><td>LEAVES_DATABASE_URL</td><td>Connection URL for the <a href="#postgresql">Blood PostgreSQL driver</a>. Change it when switching between development and test databases.</td></tr>
+      <tr><td>LEAVES_DB_POOL</td><td>Maximum simultaneous requests per native PostgreSQL web server. The default is 4 or the Blood worker limit, whichever is lower. See <a href="#postgresql">PostgreSQL</a>.</td></tr>
       <tr><td>PGHOST, PGUSER, PGDATABASE, PGSSLMODE</td><td>Use the <a href="#postgresql">native client settings</a> for libpq apps. Production also requires PGSSLROOTCERT and PGPASSFILE.</td></tr>
       <tr><td>LEAVES_BASIC_AUTH</td><td>Optional user and password separated by a colon. Set through the environment. The default is open access on loopback.</td></tr></table>
       <p>Use <code>leaves about</code> to verify the environment. The local HTTP server has no TLS. Use disposable credentials only.</p>
       <h2>Test the framework</h2>
       <p>Run <code>make test</code> in the Leaves source directory. The Python integration test compiles a temporary project and runs it on a local port. Run <code>make test-postgres</code> as a non-root user with PostgreSQL 15 tools on PATH. It creates a temporary server with three databases and checks the blog and both examples.</p>
-      <p>For the native adapter, run <code>make test-libpq</code>. Install libpq, the client headers, OpenSSL 3 and the gateway build tools first. The test uses a temporary certificate and checks a restore to an empty database.</p>
+      <p>For the native adapter, run <code>make test-libpq</code>. Install libpq, the client headers, OpenSSL 3 and the gateway build tools first. The test uses a temporary certificate. It checks concurrent requests, session cleanup, overload, startup failure and a restore to an empty database.</p>
     </article>
     <article id="api">
       <h1>API reference</h1>
@@ -555,6 +562,9 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.10.0</h2>
+      <p>New <a href="#postgresql">native PostgreSQL</a> apps run concurrent requests with a bounded connection pool. The <a href="#deployment">launcher</a> waits until the application has bound its port.</p>
+      <p>Generate a new application. Update the server and <code>scripts/serve.py</code> together. Keep your migration history. Move custom routes to <a href="#controllers"><code>add_route</code></a>. Check custom actions and callbacks for shared state before increasing the worker count. No database migration is required for the pool.</p>
       <h2>0.9.0</h2>
       <p>Use <a href="#postgresql">PostgreSQL with libpq</a> for native database authentication and TLS. This adapter supports the production launcher, workers, migrations and both examples.</p>
       <p>Existing apps keep their adapter. Generate a new app with <code>--database=libpq</code>. Port your custom code and preserve the migration files. Test against a restored copy of the database before switching. Moving from SQLite requires a separate data transfer.</p>

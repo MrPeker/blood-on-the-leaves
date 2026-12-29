@@ -545,8 +545,8 @@ def build_app(app, *flags):
     custom.write_text(
         custom.read_text()
         .replace(
-            '    b.add(.Get, "/up", CUSTOM_BASE)?',
-            '    b.add(.Get, "/up", CUSTOM_BASE)?\n    b.add(.Post, "/batch", CUSTOM_BASE + 1)?\n    b.add(.Post, "/cancel", CUSTOM_BASE + 2)?',
+            '    add_route(mut b, .Get, "/up", CUSTOM_BASE)?',
+            '    add_route(mut b, .Get, "/up", CUSTOM_BASE)?\n    add_route(mut b, .Post, "/batch", CUSTOM_BASE + 1)?\n    add_route(mut b, .Post, "/cancel", CUSTOM_BASE + 2)?',
         )
         .replace("    fail .NotFound", batch + "    fail .NotFound")
     )

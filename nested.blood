@@ -8,7 +8,7 @@ priv fn relations(parent: str) -> Vec<Relation> {
     return forms
 }
 
-pub fn write_children(mut tx: Transaction, parent: str, id: i64, groups: [Collection]) needs { sql.Db } fails { sql.Error, http.Answered } {
+pub fn write_children(mut tx: Transaction, parent: str, id: i64, groups: [Collection]) fails { http.Answered } {
     for group in groups {
         match "$parent.${group.name}" {
             _ => fail reject(422),
@@ -48,7 +48,12 @@ priv fn nested(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails {
     let tx_arg = if std.sys.Fs.exists("app/transactions.blood")? { "mut tx, " } else { "" }
     let rule = "            \"$label\" => resource_$child.write_$key(${tx_arg}id, group, $destroy)?,\n"
     let form = "    if parent == \"$parent\" { forms.push(Relation { name: \"${child}_attributes\", label: \"$child_base\", owner: \"$key\", fields: resource_$child.form_fields() }) }\n"
-    std.sys.Fs.write_atomic(path, config.replace(marker, "$rule$marker").replace(form_marker, "$form$form_marker"))?
+    let writer = "pub fn write_children(mut tx: Transaction, parent: str, id: i64, groups: [Collection])"
+    let updated = config
+        .replace("$writer fails { http.Answered }", "$writer needs { sql.Db } fails { sql.Error, http.Answered }")
+        .replace(marker, "$rule$marker")
+        .replace(form_marker, "$form$form_marker")
+    std.sys.Fs.write_atomic(path, updated)?
     std.sys.Stdio.eprintln("Registered $label in $path")
     0
 }

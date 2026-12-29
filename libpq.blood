@@ -22,14 +22,21 @@ priv const PQ_BRIDGE: str = r###"#include <stdbool.h>
 #error Install the PostgreSQL client headers
 #endif
 
-// One connection per application process. Do not let another request enter
-// a transaction between statements, even if the current statement failed.
+// Each request owns one slot until its callbacks finish. The pool lock only
+// protects ownership. Slow network operations never hold it.
+enum { MAX_CONNECTIONS = 32 };
+
 typedef struct {
     PGconn *conn;
-    pthread_mutex_t lock;
     uint64_t next, active;
-    bool production;
+    bool production, leased, used;
 } Database;
+
+typedef struct {
+    pthread_mutex_t lock;
+    uint64_t size;
+    Database slots[];
+} Pool;
 
 enum { OK, CONNECTION, BUSY, TIMEOUT, UNIQUE_KEY, FOREIGN_KEY, CONSTRAINT,
        SYNTAX, TRANSACTION, USAGE, INTERNAL };
@@ -58,23 +65,64 @@ static bool connect_db(Database *db) {
     return true;
 }
 
-Database *leaves_pq_open(bool production) {
-    Database *db = calloc(1, sizeof(*db));
-    if (!db) return NULL;
-    db->production = production;
-    if (pthread_mutex_init(&db->lock, NULL)) { free(db); return NULL; }
-    if (!connect_db(db)) {
-        pthread_mutex_destroy(&db->lock);
-        free(db);
+Pool *leaves_pq_open(bool production, uint64_t size) {
+    if (!PQisthreadsafe() || size < 1 || size > MAX_CONNECTIONS) return NULL;
+    Pool *pool = calloc(1, sizeof(*pool) + size * sizeof(Database));
+    if (!pool) return NULL;
+    if (pthread_mutex_init(&pool->lock, NULL)) { free(pool); return NULL; }
+    pool->size = size;
+    for (uint64_t i = 0; i < size; ++i) {
+        pool->slots[i].production = production;
+        // Distinct transaction ID sequences across slots.
+        pool->slots[i].next = i;
+    }
+    if (!connect_db(&pool->slots[0])) {
+        pthread_mutex_destroy(&pool->lock);
+        free(pool);
         return NULL;
     }
+    return pool;
+}
+
+void leaves_pq_close(Pool *pool) {
+    for (uint64_t i = 0; i < pool->size; ++i) {
+        if (pool->slots[i].conn) PQfinish(pool->slots[i].conn);
+    }
+    pthread_mutex_destroy(&pool->lock);
+    free(pool);
+}
+
+Database *leaves_pq_checkout(Pool *pool) {
+    Database *db = NULL;
+    pthread_mutex_lock(&pool->lock);
+    for (uint64_t i = 0; i < pool->size; ++i) {
+        if (pool->slots[i].leased) continue;
+        db = &pool->slots[i];
+        db->leased = true;
+        break;
+    }
+    pthread_mutex_unlock(&pool->lock);
     return db;
 }
 
-void leaves_pq_close(Database *db) {
-    if (db->conn) PQfinish(db->conn);
-    pthread_mutex_destroy(&db->lock);
-    free(db);
+void leaves_pq_release(Pool *pool, Database *db) {
+    if (db->conn && db->used) {
+        // Never pass an interrupted transaction or session state to the next user.
+        PGresult *reset = NULL;
+        if (!db->active && PQtransactionStatus(db->conn) == PQTRANS_IDLE) {
+            reset = PQexec(db->conn, "DISCARD ALL");
+        }
+        if (!reset || PQresultStatus(reset) != PGRES_COMMAND_OK) {
+            PQfinish(db->conn);
+            db->conn = NULL;
+        }
+        PQclear(reset);
+    }
+    db->active = 0;
+    db->used = false;
+    pthread_mutex_lock(&pool->lock);
+    db->leased = false;
+    pthread_mutex_unlock(&pool->lock);
 }
 
 static int result_code(PGresult *result) {
@@ -83,7 +131,7 @@ static int result_code(PGresult *result) {
     if (status == PGRES_COMMAND_OK || status == PGRES_TUPLES_OK ||
         status == PGRES_EMPTY_QUERY) return OK;
     const char *state = PQresultErrorField(result, PG_DIAG_SQLSTATE);
-    if (!state || !strncmp(state, "08", 2)) return CONNECTION;
+    if (!state || !strncmp(state, "08", 2) || !strncmp(state, "57P0", 4)) return CONNECTION;
     if (!strcmp(state, "23505")) return UNIQUE_KEY;
     if (!strcmp(state, "23503")) return FOREIGN_KEY;
     if (!strncmp(state, "23", 2)) return CONSTRAINT;
@@ -96,29 +144,28 @@ static int result_code(PGresult *result) {
 
 // Never retry a statement. Reconnect only before a new operation outside a transaction.
 static int ready(Database *db, uint64_t id) {
+    db->used = true;
     if (db->active != id) return id ? TRANSACTION : BUSY;
     if (db->conn && PQstatus(db->conn) == CONNECTION_OK) return OK;
     return !id && connect_db(db) ? OK : CONNECTION;
 }
 
 int leaves_pq_begin(Database *db, bool read_only, uint64_t *id) {
-    pthread_mutex_lock(&db->lock);
     int code = ready(db, 0);
     if (code == OK) {
         PGresult *result = PQexec(db->conn, read_only ? "BEGIN READ ONLY" : "BEGIN");
         code = result_code(result);
         if (code == OK) {
-            if (++db->next == 0) ++db->next;
+            db->next += MAX_CONNECTIONS;
+            if (!db->next) db->next += MAX_CONNECTIONS;
             *id = db->active = db->next;
         }
         PQclear(result);
     }
-    pthread_mutex_unlock(&db->lock);
     return code;
 }
 
 int leaves_pq_end(Database *db, uint64_t id, bool commit) {
-    pthread_mutex_lock(&db->lock);
     int code = id ? ready(db, id) : TRANSACTION;
     if (code == OK) {
         // COMMIT on a failed transaction can return a successful ROLLBACK tag.
@@ -134,7 +181,6 @@ int leaves_pq_end(Database *db, uint64_t id, bool commit) {
             db->conn = NULL;
         }
     }
-    pthread_mutex_unlock(&db->lock);
     return code;
 }
 
@@ -171,7 +217,6 @@ PGresult *leaves_pq_run(Database *db, uint64_t id, const unsigned char *query, s
         args = end + 1;
     }
     if (length || (script && count)) goto done;
-    pthread_mutex_lock(&db->lock);
     *code = ready(db, id);
     if (*code == OK) {
         result = script ? PQexec(db->conn, sql)
@@ -185,7 +230,6 @@ PGresult *leaves_pq_run(Database *db, uint64_t id, const unsigned char *query, s
         }
         if (*code != OK) { PQclear(result); result = NULL; }
     }
-    pthread_mutex_unlock(&db->lock);
 done:
     free(sql);
     free(values);
@@ -209,15 +253,21 @@ priv const PQ_LAYER: str = r###"namespace app
 
 @repr(transparent)
 @derive(Copy)
+priv struct ConnectionPool { priv raw: u64 }
+
+@repr(transparent)
+@derive(Copy)
 priv struct Connection { priv raw: u64 }
 
 @repr(transparent)
 @derive(Copy)
 priv struct Reply { priv raw: u64 }
 
-priv extern service Pq {
-    fn open(production: bool) -> Option<Connection> = "leaves_pq_open"
-    fn close(db: Connection) = "leaves_pq_close"
+priv shareable extern service Pq {
+    fn open(production: bool, size: u64) -> Option<ConnectionPool> = "leaves_pq_open"
+    fn close(pool: ConnectionPool) = "leaves_pq_close"
+    fn checkout(pool: ConnectionPool) -> Option<Connection> = "leaves_pq_checkout"
+    fn release(pool: ConnectionPool, db: Connection) = "leaves_pq_release"
     fn begin(db: Connection, read_only: bool, mut id: u64) -> i32 = "leaves_pq_begin"
     fn finish(db: Connection, id: u64, commit: bool) -> i32 = "leaves_pq_end"
     fn execute(db: Connection, id: u64, query: [u8], args: [u8], count: u64, script: bool, mut code: i32) -> Option<Reply> = "leaves_pq_run"
@@ -377,7 +427,7 @@ test "PostgreSQL placeholders preserve literals and comments" {
 "###
 
 priv const LIBPQ: str = r###"        if action == "about" {
-            std.sys.Stdio.write_out("Leaves 0.9.0\nEnvironment: $env\nDatabase: PostgreSQL (libpq)\n")?
+            std.sys.Stdio.write_out("Leaves 0.10.0\nEnvironment: $env\nDatabase: PostgreSQL (libpq)\n")?
             return
         }
         let host = std.sys.Env.var("PGHOST") ?? ""
@@ -406,11 +456,80 @@ priv const LIBPQ: str = r###"        if action == "about" {
             }
             cmd.env = .Some(move opts)
 @pg_tools        }
-        provide { Pq } {
-            let db = Pq.open(production) ?? fail sql.Error.Connection
-            defer Pq.close(db)
-            provide { NativePg(db), Web(auth) } {
-                run(action, production)?
+        provide { Pq, std.tasks.PoolTasks } {
+            let capacity = if action == "server" { pool_size()? } else { 1u64 }
+            let connections = Pq.open(production, capacity) ?? fail sql.Error.Connection
+            defer Pq.close(connections)
+            let db = Pq.checkout(connections) ?? fail sql.Error.Busy
+            let port = provide { NativePg(db) } {
+                defer Pq.release(connections, db)
+                prepare(action, production)?
+            }
+            if port is .Some(number) {
+                provide { DatabaseWorker(connections, auth) } {
+                    serve(number, capacity)?
+                }
             }
         }
+"###
+
+priv const PQ_SERVER: str = r###"priv fn pool_size() -> u64 needs { std.sys.Env, std.sys.Stdio, std.tasks.Tasks } fails { sql.Error } {
+    let limit = http.WorkerPool.max_workers()
+    if std.sys.Env.var("LEAVES_DB_POOL") is .Some(value) {
+        let size = std.num.parse_u64(value) ?? 0u64
+        if size == 0 || size > 32 || size > limit {
+            std.sys.Stdio.eprintln("LEAVES_DB_POOL must be between 1 and 32 and within the Blood worker limit.")
+            fail sql.Error.Usage
+        }
+        return size
+    }
+    if limit < 4 { limit } else { 4u64 }
+}
+
+priv layer DatabaseWorker(connections: ConnectionPool, auth: str): http.WorkerHandler needs { Pq, std.sys.Random } {
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if Pq.checkout(connections) is .Some(db) {
+            defer Pq.release(connections, db)
+            provide { NativePg(db), Web(auth) } {
+                return http.Outcome.Reply(http.App.handle(mut req))
+            }
+        }
+        http.Outcome.Reply(http.Response.status_json(503))
+    }
+}
+
+priv layer Reactor: http.Exchange needs { http.WorkerHandler } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        register_routes(mut b)?
+    }
+    fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
+        http.WorkerHandler.handle(meta, mut req, body)
+    }
+}
+
+priv fn serve(port: u16, capacity: u64) needs {
+    std.tasks.Tasks, http.WorkerHandler, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals,
+} fails { std.sys.IoError, http.RouteConflict, sql.Error } {
+    let signals = std.sys.Signals.open([.Int, .Term])?
+    defer signals.close() ?? ()
+    let pool = http.WorkerPool.new(http.WorkerConfig {
+        workers: capacity,
+        offload: http.OffloadOptions { max_in_flight: capacity, retry_after_secs: .Some(1u64) },
+    }) ?? fail sql.Error.Usage
+    defer pool.release()
+    provide { Reactor, http.SseHub.None, http.PipeLane.None, http.Ticker.None } {
+        scope {
+            let task = fork { pool.run() }
+            defer { pool.close(); std.tasks.Task.join_ok<()>(move task) }
+            provide { http.WorkerLane.FromPool(pool) } {
+                let (srv, handle) = http.BoundServer.bind(http.ServerConfig { port })?
+                defer handle.release()
+                announce(port) catch {
+                    err => { srv.close(); fail err },
+                }
+                srv.run_on_signals(signals)?
+            }
+        }
+    }
+}
 "###

@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from http.client import HTTPSConnection
 from pathlib import Path
@@ -56,16 +57,80 @@ def service(app, env, call):
         assert proc.wait(timeout=45) == 0
 
 
+def psql(env, statement):
+    return subprocess.check_output(
+        ["psql", "-XAtw", "-v", "ON_ERROR_STOP=1", "-c", statement],
+        env=env,
+        text=True,
+        timeout=10,
+    ).strip()
+
+
+@contextmanager
+def lock_table(env):
+    with subprocess.Popen(
+        ["psql", "-XAtqw", "-v", "ON_ERROR_STOP=1"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        env=env,
+        text=True,
+    ) as holder:
+        try:
+            holder.stdin.write(
+                "BEGIN; LOCK TABLE tasks IN ACCESS EXCLUSIVE MODE; SELECT 'locked';\n"
+            )
+            holder.stdin.flush()
+            assert holder.stdout.readline().strip() == "locked"
+            yield
+        finally:
+            holder.communicate("ROLLBACK;\n", timeout=5)
+            assert holder.returncode == 0
+
+
+def verify_concurrency(env, call, reader, editor, project):
+    def wait_blocked(count):
+        query = """SELECT count(*) FROM pg_stat_activity JOIN pg_stat_ssl USING(pid)
+            WHERE datname=current_database() AND application_name='leaves' AND ssl
+              AND state='active' AND wait_event_type='Lock'"""
+        for _ in range(35):
+            if psql(env, query) == str(count):
+                return
+            time.sleep(0.025)
+        raise AssertionError(f"Expected {count} concurrent database lock waits")
+
+    with ThreadPoolExecutor(max_workers=2) as clients:
+        with lock_table(env):
+            saving = clients.submit(call, "POST", "/projects", 201, editor, project)
+            wait_blocked(1)
+            assert call("GET", "/projects", 200, reader) == []
+            assert not saving.done()
+            listing = clients.submit(call, "GET", "/tasks", 200, reader)
+            wait_blocked(2)
+            call("GET", "/projects", 503, reader)
+            assert not saving.done() and not listing.done()
+        saved = saving.result()
+        listing.result()
+    assert call("GET", "/projects", 200, reader) == [saved]
+    assert len(call("GET", "/tasks", 200, reader)) == 1
+    return saved
+
+
 def verify_connection(app, options):
     def scalar(statement):
-        return subprocess.check_output(
-            ["psql", "-XAtw", "-v", "ON_ERROR_STOP=1", "-c", statement],
-            env={**ENV, **options},
-            text=True,
-            timeout=10,
-        ).strip()
+        return psql({**ENV, **options}, statement)
 
-    with server(app, **options) as port:
+    for bad in ["0", "33", "-1", "2.5", ""]:
+        result = subprocess.run(
+            ["./app-server", "server"],
+            cwd=app,
+            env={**ENV, **options, "LEAVES_DB_POOL": bad},
+            timeout=5,
+            capture_output=True,
+            check=False,
+        )
+        assert result.returncode and b"LEAVES_DB_POOL" in result.stderr
+
+    with server(app, LEAVES_DB_POOL="1", **options) as port:
         # This is the sole application connection in the temporary blog database.
         session = "datname=current_database() AND application_name='leaves'"
         assert (
@@ -82,6 +147,29 @@ def verify_connection(app, options):
         )
         request(port, "GET", "/up", 503)
         request(port, "GET", "/up", 200)
+        backend = f"SELECT pid FROM pg_stat_activity WHERE {session}"
+        pid = scalar(backend)
+        assert pid.isdigit()
+        # The trigger takes a session-level lock. A commit alone does not release it.
+        scalar("""
+        CREATE FUNCTION hold_session_lock() RETURNS trigger LANGUAGE plpgsql AS
+        $$ BEGIN PERFORM pg_advisory_lock(745801); RETURN NEW; END; $$;
+        CREATE TRIGGER hold_lock AFTER INSERT ON comments
+          FOR EACH ROW EXECUTE FUNCTION hold_session_lock()
+        """)
+        request(port, "POST", "/comments", 201, {"body": "Clean session"})
+        assert scalar(backend) == pid
+        assert (
+            scalar(
+                f"SELECT count(*) FROM pg_locks WHERE pid={pid} AND locktype='advisory'"
+            )
+            == "0"
+        )
+        request(port, "GET", "/up", 200)
+        assert scalar(backend) == pid
+    print(
+        "Connection reuse, session cleanup, invalid limits and disconnect recovery passed"
+    )
 
 
 def verify_service(base, options):
@@ -113,6 +201,7 @@ def verify_service(base, options):
         **ENV,
         **options,
         "LEAVES_ENV": "production",
+        "LEAVES_DB_POOL": "2",
         "LEAVES_GATE_FILE": str(gate),
         "LEAVES_USERS": str(users),
         "LEAVES_CERT": str(cert),
@@ -163,6 +252,27 @@ def verify_service(base, options):
     task("db:verify")
     task("db:seed", ok=False)
     task("db:rollback", ok=False)
+    # A different process already owns the port. Do not start the gateway.
+    with socket.socket() as occupied:
+        occupied.bind(("127.0.0.1", 0))
+        occupied.listen()
+        failed = subprocess.run(
+            [sys.executable, "scripts/serve.py", "--gateway", GATEWAY],
+            env={**env, "PORT": str(occupied.getsockname()[1])},
+            cwd=app,
+            timeout=12,
+            capture_output=True,
+            check=False,
+        )
+        assert failed.returncode and b"before gateway startup" in failed.stderr
+        occupied.settimeout(0.1)
+        try:
+            sock, _ = occupied.accept()
+        except TimeoutError:
+            pass
+        else:
+            sock.close()
+            raise AssertionError("Unexpected gateway traffic on the occupied port")
     with service(app, env, call):
         reader, editor = login("reader"), login("editor")
         project = {
@@ -182,7 +292,7 @@ def verify_service(base, options):
         )
         assert call("GET", "/projects", 200, reader) == []
         assert call("GET", "/tasks", 200, reader) == []
-        saved = call("POST", "/projects", 201, editor, project)
+        saved = verify_concurrency(env, call, reader, editor, project)
         task("jobs:enqueue", "close_project", str(saved["id"]))
         for _ in range(100):
             rows = call("GET", "/tasks", 200, reader)
@@ -217,7 +327,9 @@ def verify_service(base, options):
     with service(app, env, call):
         call("GET", "/tasks", 401, reader)
         assert call("GET", "/tasks", 200, login("reader")) == rows
-    print("Production HTTPS login, roles, rollback, worker and database restore passed")
+    print(
+        "Production HTTPS login, roles, rollback, concurrent writes and reads, overload, worker and database restore passed"
+    )
 
 
 if __name__ == "__main__":

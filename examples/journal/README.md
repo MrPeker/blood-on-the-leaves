@@ -65,15 +65,17 @@ sh examples/build.sh journal ../journal-native --database=libpq
 
 Install the PostgreSQL client headers and library. Configure the [libpq connection](https://leaves.mrpeker.com/docs#postgresql) before running the setup commands. Use a separate database for this example. Only seed a new development database.
 
+The native server handles up to four requests at a time by default. Set `LEAVES_DB_POOL=2` before startup to limit it to two. The server returns HTTP 503 when all workers are busy. Reserve a separate connection for each job process.
+
 ## HTTPS and live updates
 
 Use a SQLite or libpq build. The Blood PostgreSQL driver supports development and tests only.
 
 Write `**bold**` text or enclose inline code in backticks. The feed loads comments for the displayed posts in one query.
 
-The feed refreshes after committed record changes when served through the Leaves 0.9 gateway. Readers can view records. Editors can change all records. Run one gateway instance per application.
+The feed refreshes after committed record changes when served through the Leaves 0.10 gateway. Readers can view records. Editors can change all records. Run one gateway instance per application.
 
-Follow the [deployment guide](https://leaves.mrpeker.com/docs#deployment). Build the gateway from the framework repository. Build this app with `leaves build`. Use `scripts/serve.py` to start the service. Use `scripts/database.py` for SQLite backups or `pg_dump` for PostgreSQL backups. Use the [recovery guide](https://leaves.mrpeker.com/docs#recovery) before upgrading.
+Follow the [deployment guide](https://leaves.mrpeker.com/docs#deployment). Build the gateway from the framework repository. Build this app with `leaves build`. Use the matching `scripts/serve.py` to start the service. It waits for the app to bind its local port before starting the gateway. Use `scripts/database.py` for SQLite backups or `pg_dump` for PostgreSQL backups. Use the [recovery guide](https://leaves.mrpeker.com/docs#recovery) before upgrading.
 
 ## Contribute
 

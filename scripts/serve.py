@@ -5,6 +5,7 @@ import os
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -69,11 +70,32 @@ def main():
     children = []
     worker = None
     try:
-        children.append(subprocess.Popen(["./app-server"]))
+        # Only the child that bound the expected port can report startup here.
+        with tempfile.TemporaryDirectory(prefix="leaves-") as directory:
+            marker = Path(directory) / "listener"
+            app = subprocess.Popen(
+                ["./app-server"], env={**os.environ, "LEAVES_READY_DIR": directory}
+            )
+            children.append(app)
+            deadline = time.monotonic() + 30
+            while True:
+                if stopping:
+                    return
+                if app.poll() is not None:
+                    sys.exit("Application exited before gateway startup.")
+                if marker.is_file():
+                    if marker.read_text() != os.environ["PORT"]:
+                        sys.exit("Application bound an unexpected port.")
+                    break
+                if time.monotonic() >= deadline:
+                    sys.exit("Application did not report its port within 30 seconds.")
+                time.sleep(0.05)
         gateway_env = {
             k: v
             for k, v in os.environ.items()
-            if not k.startswith(("PG", "LEAVES_DATABASE"))
+            if not k.startswith(
+                ("PG", "LEAVES_DATABASE", "LEAVES_DB_POOL", "LEAVES_READY_DIR")
+            )
         }
         children.append(subprocess.Popen([args.gateway], env=gateway_env))
         due = time.monotonic()
