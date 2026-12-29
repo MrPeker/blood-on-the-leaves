@@ -297,7 +297,8 @@ func (g *gateway) serve(w http.ResponseWriter, r *http.Request) {
 		g.subscribe(w, r, s)
 		return
 	}
-	if r.Method != "GET" && s.role != "editor" {
+	personal := r.Method == "POST" && r.URL.EscapedPath() == "/_leaves/time-zone"
+	if r.Method != "GET" && s.role != "editor" && !personal {
 		http.Error(w, "Read only", 403)
 		return
 	}

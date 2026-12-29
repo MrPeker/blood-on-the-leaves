@@ -47,6 +47,8 @@ priv fn register_routes(mut b: http.RouterBuilder, entries: Vec<Endpoint>) fails
         asset_id += 1
     }
     add_route(mut b, .Get, "/assets/leaves.js", 1)?
+    add_route(mut b, .Get, "/_leaves/time-zone", ZONE_SETTINGS)?
+    add_route(mut b, .Post, "/_leaves/time-zone", ZONE_SAVE)?
     add_route(mut b, .Get, "/_leaves/revision", REVISION)?
     add_route(mut b, .Get, "/_leaves/development", DEV_STATUS)?
     add_route(mut b, .Get, "/_leaves/development.js", DEV_SCRIPT)?
@@ -60,7 +62,7 @@ priv fn register_routes(mut b: http.RouterBuilder, entries: Vec<Endpoint>) fails
     register_endpoints(mut b, entries)?
 }
 
-priv layer Web(auth: str, dev: str, zone: Zone): http.App needs { sql.Db, std.sys.Random } {
+priv layer Web(auth: str, dev: str, zones: Zones): http.App needs { sql.Db, std.sys.Random } {
     let entries: Vec<Endpoint> = endpoints()
 
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
@@ -68,13 +70,13 @@ priv layer Web(auth: str, dev: str, zone: Zone): http.App needs { sql.Db, std.sy
     }
 
     fn handle(mut req: http.Request) -> http.Response {
-        respond(mut req, auth, dev, entries, zone)
+        respond(mut req, auth, dev, entries, zones)
     }
 }
 
-priv fn respond(mut req: http.Request, auth: str, dev: str, entries: Vec<Endpoint>, zone: Zone) -> http.Response needs { sql.Db, std.sys.Random } {
+priv fn respond(mut req: http.Request, auth: str, dev: str, entries: Vec<Endpoint>, zones: Zones, resolved: Option<Zone> = .None) -> http.Response needs { sql.Db, std.sys.Random } {
     let preview = !dev.is_empty() && req.method() == .Get
-    let result = handle_request(mut req, auth, dev, entries, zone)
+    let result = handle_request(mut req, auth, dev, entries, zones, resolved)
     if auth.starts_with("Gateway ") && req.header("Authorization") == .Some(auth.clone())
         && req.header("X-Leaves-Measure") == .Some("1") {
         return result.with_header("X-Leaves-Route", measured_route(req))
@@ -83,11 +85,12 @@ priv fn respond(mut req: http.Request, auth: str, dev: str, entries: Vec<Endpoin
     move result
 }
 
-priv fn handle_request(mut req: http.Request, auth: str, dev: str, entries: Vec<Endpoint>, zone: Zone) -> http.Response needs { sql.Db, std.sys.Random } {
+priv fn handle_request(mut req: http.Request, auth: str, dev: str, entries: Vec<Endpoint>, zones: Zones, resolved: Option<Zone>) -> http.Response needs { sql.Db, std.sys.Random } {
     if auth.starts_with("Gateway ") {
         if (req.header("Authorization") ?? "") != auth { return http.Response.status_json(401) }
         let role = req.header("X-Leaves-Role") ?? ""
-        if role != "editor" && (role != "reader" || req.method() != .Get) { return http.Response.status_json(403) }
+        let personal = req.route_id == ZONE_SAVE && req.method() == .Post
+        if role != "editor" && (role != "reader" || (req.method() != .Get && !personal)) { return http.Response.status_json(403) }
     } else if !auth.is_empty() {
         if authorize(req, auth) is .Some(response) { return response }
     }
@@ -102,7 +105,7 @@ priv fn handle_request(mut req: http.Request, auth: str, dev: str, entries: Vec<
                 return http.Response.status_json(404)
             }
         } else {
-            if wants_html(req) { return home(home_paths(host), locale_for(req)) }
+            if wants_html(req) { return home(home_paths(host), locale_for(req), permits_preferences(zones, req, auth)) }
             return http.Response.json(200, home_paths(host))
         }
     }
@@ -110,6 +113,7 @@ priv fn handle_request(mut req: http.Request, auth: str, dev: str, entries: Vec<
         return serve_asset(req)
     }
     try {
+        if req.route_id == ZONE_SETTINGS || req.route_id == ZONE_SAVE { return zone_settings(zones, req, auth)? }
         if req.route_id == QUEUE_METRICS {
             if !auth.starts_with("Gateway ") || req.header("X-Leaves-Poll") != .Some("metrics") { return http.Response.status_json(404) }
             return queue_metrics()?
@@ -140,6 +144,7 @@ priv fn handle_request(mut req: http.Request, auth: str, dev: str, entries: Vec<
         if req.route_id >= CUSTOM_BASE { return custom_action(req)? }
         if req.route_id == LOGIN || req.route_id == LOGOUT { return http.Response.status_json(404) }
         if req.route_id >= FILE_BASE { return attachment(req)? }
+        let zone = resolved ?? request_zone(zones, req, auth)?
         dispatch(controller_index((req.route_id - 3) / ACTIONS)?, req, zone)?
     } catch {
         http.Answered { answer } => answer,
@@ -184,12 +189,7 @@ pub fn main() fails { std.sys.IoError, http.RouteConflict, sql.Error, std.Malfor
         if env != "development" && env != "test" && env != "production" { fail std.Malformed { at: 0 } }
         let production = env == "production"
         let dev = development_id(env)
-        let zone = Zone.load(std.sys.Env.var("LEAVES_TIME_ZONE") ?? "UTC") catch {
-            _ => {
-                std.sys.Stdio.eprintln("Set LEAVES_TIME_ZONE to UTC or an installed time zone name.")
-                fail std.Malformed { at: 0 }
-            },
-        }
+        let zones = configured_zones()?
         if production && (action == "db:seed" || action == "db:rollback" || std.sys.Env.var("LEAVES_BASIC_AUTH").is_some()) {
             std.sys.Stdio.eprintln("Production disables db:seed, db:rollback and local Basic authentication.")
             fail std.Malformed { at: 0 }
@@ -219,7 +219,7 @@ priv fn prepare(action: str, production: bool) -> Option<u16> needs {
         if production {
             verify_schema()?
         } else if postgres() {
-            if !has_table("leaves_revision")? || !has_table("leaves_streams")? || !has_table("leaves_messages")? || !has_table("leaves_gateway_sessions")? || !has_table("leaves_login_limits")? || (has_mailboxes() && !has_table("leaves_inbound")?) || applied()?.len() < history().len() {
+            if !has_table("leaves_revision")? || !has_table("leaves_streams")? || !has_table("leaves_messages")? || !has_table("leaves_gateway_sessions")? || !has_table("leaves_login_limits")? || !has_table("leaves_time_zones")? || (has_mailboxes() && !has_table("leaves_inbound")?) || applied()?.len() < history().len() {
                 let _ = migrate()?
             }
             verify_schema()?
@@ -284,7 +284,7 @@ priv fn announce(port: u16) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fai
 @serve
 
 test "the index responds" {
-    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory, Web("", "", Zone {}) } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory, Web("", "", Zones {}) } {
         let _ = migrate()?
         assert migrate()? == 0
         assert http.call(.Get, "/").status == 200
@@ -349,6 +349,7 @@ priv fn apply_migrations() -> u64 needs { sql.Db } fails { sql.Error } {
     let total = sql.migrate(plan)?
     prepare_sessions()?
     prepare_gateway_sessions()?
+    prepare_time_zones()?
     prepare_services()?
     if has_mailboxes() { prepare_inbound()? }
     prepare_attachments()?
@@ -439,7 +440,7 @@ priv fn verify_schema() needs { sql.Db } fails { sql.Error } {
         }
     }
     if sql.scalar<i64>("SELECT count(*) FROM leaves_revision WHERE id=1", [])? != 1 { fail .Usage }
-    let required: Vec<str> = ["leaves_cache", "leaves_mail", "leaves_sessions", "leaves_streams", "leaves_messages", "leaves_gateway_sessions", "leaves_login_limits"]
+    let required: Vec<str> = ["leaves_cache", "leaves_mail", "leaves_sessions", "leaves_streams", "leaves_messages", "leaves_gateway_sessions", "leaves_login_limits", "leaves_time_zones"]
     if has_mailboxes() { required.push("leaves_inbound") }
     if !job_names().is_empty() {
         required.push("leaves_jobs")
@@ -457,6 +458,8 @@ priv fn verify_schema() needs { sql.Db } fails { sql.Error } {
     for table in required {
         if !has_table(table)? { fail .Usage }
     }
+    verify_unique_link("leaves_time_zones", "authority", "username")?
+    let _ = sql.scalar<i64>("SELECT COUNT(zone_name) FROM leaves_time_zones WHERE 1=0", [])?
     if sql.scalar<i64>("SELECT COUNT(*) FROM leaves_login_limits WHERE address=''", [])? != 1 { fail .Usage }
     if sql.scalar<i64>("SELECT COUNT(*) FROM leaves_streams WHERE name='@messages' AND seq=(SELECT COALESCE(MAX(seq),0) FROM leaves_messages)", [])? != 1 { fail .Usage }
 }
@@ -558,7 +561,7 @@ priv fn database_task(action: str) needs { sql.Db, std.sys.Fs, std.sys.Stdio } f
 priv const MOUNT_TEST: str = r###"namespace app
 
 test "route @name and reject unknown records" {
-    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory, Web("", "", Zone {}) } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory, Web("", "", Zones {}) } {
         let _ = migrate()?
         let route = standard("@name")
         let base = route.links(0).base
@@ -575,7 +578,7 @@ test "route @name and reject unknown records" {
 priv const RESOURCE_TEST: str = r###"namespace app
 
 test "list @name and reject unknown records" {
-    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory, Web("", "", Zone {}) } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory, Web("", "", Zones {}) } {
         let _ = migrate()?
         assert http.call(.Get, "/@name").status == 200
         assert http.call(.Get, "/@name/new").status == 200
@@ -608,7 +611,7 @@ priv const REPLICA_GUARD: str = r###"        let clusters = for pair in std.sys.
 
 priv const SQLITE: str = r###"        let file = std.sys.Env.var("LEAVES_DATABASE") ?? "$env.sqlite3"
         if action == "about" {
-            std.sys.Stdio.write_out("Leaves 0.40.0\nEnvironment: $env\nDatabase: $file\n")?
+            std.sys.Stdio.write_out("Leaves 0.41.0\nEnvironment: $env\nDatabase: $file\n")?
             return
         }
         if production {
@@ -617,13 +620,13 @@ priv const SQLITE: str = r###"        let file = std.sys.Env.var("LEAVES_DATABAS
                 fail std.Malformed { at: 0 }
             }
         }
-        provide { sql.sqlite.Open(file, .{}), Web(auth, dev, zone) } {
+        provide { sql.sqlite.Open(file, .{}), Web(auth, dev, zones) } {
             if prepare(action, production)? is .Some(port) { serve(port)? }
         }
 "###
 
 priv const POSTGRES: str = r###"        if action == "about" {
-            std.sys.Stdio.write_out("Leaves 0.40.0\nEnvironment: $env\nDatabase: PostgreSQL\n")?
+            std.sys.Stdio.write_out("Leaves 0.41.0\nEnvironment: $env\nDatabase: PostgreSQL\n")?
             return
         }
         if production {
@@ -653,7 +656,7 @@ priv const POSTGRES: str = r###"        if action == "about" {
 @pg_tools        }
         let pool = sql.pg.Pool.open_url(url)?
         defer pool.close()
-        provide { sql.pg.Pooled(pool), Web(auth, dev, zone) } {
+        provide { sql.pg.Pooled(pool), Web(auth, dev, zones) } {
             if prepare(action, false)? is .Some(port) { serve(port)? }
         }
 "###

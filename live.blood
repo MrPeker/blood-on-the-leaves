@@ -114,7 +114,7 @@ if (location.protocol === 'https:') {
       for (const link of document.querySelectorAll('a[data-read]')) {
         link.setAttribute('href', link.dataset.read);
       }
-      document.querySelectorAll("form[method=post],a[href$='/edit'],a[href$='/new']").forEach(el => el.hidden=true);
+      document.querySelectorAll("form[method=post]:not([data-time-zone]),a[href$='/edit'],a[href$='/new']").forEach(el => el.hidden=true);
     }
   }).catch(() => console.warn('Session unavailable'));
   const live = document.querySelector('[data-live]');

@@ -1,0 +1,137 @@
+namespace leaves
+
+priv const TIME_PREFERENCES: str = r###"namespace app
+
+priv const ZONE_SETTINGS: u32 = 2000010
+priv const ZONE_SAVE: u32 = 2000011
+
+priv struct Zones {
+    fallback: Zone = Zone {},
+    choices: Vec<Zone> = [],
+}
+
+priv fn configured_zones() -> Zones needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.Malformed } {
+    let fallback = Zone.load(std.sys.Env.var("LEAVES_TIME_ZONE") ?? "UTC") catch {
+        _ => {
+            std.sys.Stdio.eprintln("Set LEAVES_TIME_ZONE to UTC or an installed time zone name.")
+            fail std.Malformed { at: 0 }
+        },
+    }
+    let choices: Vec<Zone> = []
+    if std.sys.Env.var("LEAVES_TIME_ZONES") is .Some(names) {
+        for item in names.split(",") {
+            let name = item.trim()
+            let duplicate = for other in choices { if other.name == name { break true } } else { false }
+            if duplicate || choices.len() >= 64 || name.is_empty() {
+                std.sys.Stdio.eprintln("Set LEAVES_TIME_ZONES to a list of 1 to 64 distinct time zone names.")
+                fail std.Malformed { at: 0 }
+            }
+            let zone = Zone.load(name) catch {
+                _ => {
+                    std.sys.Stdio.eprintln("LEAVES_TIME_ZONES contains an unavailable time zone.")
+                    fail std.Malformed { at: 0 }
+                },
+            }
+            choices.push(move zone)
+        }
+    }
+    Zones { fallback, choices }
+}
+
+priv fn prepare_time_zones() needs { sql.Db } fails { sql.Error } {
+    let _ = sql.exec("CREATE TABLE IF NOT EXISTS leaves_time_zones (authority TEXT NOT NULL, username TEXT NOT NULL, zone_name TEXT NOT NULL, PRIMARY KEY (authority, username))", [])?
+}
+
+@derive(sql.Row)
+priv struct ZoneSetting { zone_name: str }
+
+priv fn permits_preferences(zones: Zones, req: http.Request, auth: str) -> bool {
+    !zones.choices.is_empty() && auth.starts_with("Gateway ")
+        && req.header("Authorization") == .Some(auth.clone())
+        && !(req.header("X-Leaves-Host") ?? "").is_empty()
+        && !(req.header("X-Leaves-User") ?? "").is_empty()
+}
+
+priv fn preferred_zone(zones: Zones, req: http.Request) -> Option<Zone> needs { sql.Db } fails { sql.Error } {
+    let args: Vec<sql.Val> = [sql.text(req.header("X-Leaves-Host") ?? ""), sql.text(req.header("X-Leaves-User") ?? "")]
+    let row = sql.query_opt<ZoneSetting>("SELECT zone_name FROM leaves_time_zones WHERE authority=? AND username=?", args)? ?? return .None
+    for zone in zones.choices {
+        if zone.name == row.zone_name { return .Some(zone.clone()) }
+    }
+    .None
+}
+
+priv fn request_zone(zones: Zones, req: http.Request, auth: str) -> Zone needs { sql.Db } fails { sql.Error } {
+    if permits_preferences(zones, req, auth) && preferred_zone(zones, req)? is .Some(zone) { return zone }
+    zones.fallback.clone()
+}
+
+@derive(std.Json)
+priv struct ZoneMenu {
+    time_zone: str,
+    default_zone: str,
+    choices: Vec<str>,
+}
+
+priv fn zone_settings(zones: Zones, req: http.Request, auth: str) -> http.Response needs { sql.Db } fails { sql.Error, http.Answered } {
+    if !permits_preferences(zones, req, auth) { fail reject(404) }
+    let locale = locale_for(req)
+    let title = locale.t("zone.title")
+    if req.method() == .Post {
+        if media(req) != "application/x-www-form-urlencoded" { fail reject(415) }
+        let pairs = form_data(req)?
+        if pairs.len() != 1 || pairs[0].0 != "time_zone" { fail reject(422) }
+        let value = pairs[0].1
+        let who = sql.text(req.header("X-Leaves-User") ?? "")
+        let host = sql.text(req.header("X-Leaves-Host") ?? "")
+        if value.is_empty() {
+            let _ = sql.exec("DELETE FROM leaves_time_zones WHERE authority=? AND username=?", [host, who])?
+        } else {
+            let allowed = for zone in zones.choices { if zone.name == value { break true } } else { false }
+            if !allowed { fail reject(422) }
+            let _ = sql.exec("INSERT INTO leaves_time_zones(authority,username,zone_name) VALUES(?,?,?) ON CONFLICT(authority,username) DO UPDATE SET zone_name=excluded.zone_name", [host, who, sql.text(value)])?
+        }
+        return redirect("/_leaves/time-zone")
+    }
+    let selected = match preferred_zone(zones, req)? { .Some(zone) => zone.name.clone(), .None => "" }
+    if !wants_html(req) {
+        let names: Vec<str> = []
+        for zone in zones.choices { names.push(zone.name.clone()) }
+        return http.Response.json(200, ZoneMenu { time_zone: selected, default_zone: zones.fallback.name.clone(), choices: move names })
+    }
+    let heading = html.escape_text(title)
+    let body = "<h1>$heading</h1><form data-time-zone method='post' action='/_leaves/time-zone'><label>${locale.text("zone.label")}<select name='time_zone'>"
+    body.push("<option value=''>${locale.text("zone.default", [("name", zones.fallback.name.clone())])}</option>")
+    for zone in zones.choices {
+        let active = if selected == zone.name { " selected" } else { "" }
+        body.push("<option value='${html.escape_attr(zone.name)}'$active>${html.escape_text(zone.name)}</option>")
+    }
+    body.push("</select></label><footer><button>${locale.text("save")}</button><a href='/'>${locale.text("cancel")}</a></footer></form>")
+    layout(200, title, body, locale)
+}
+
+// A change in another tab must not reinterpret local values in an open form.
+pub fn zone_input(parent: str, fields: Vec<(str, str)>, zone: Zone) -> str {
+    let marker = "<input type='hidden' name='_leaves_zone' value='${html.escape_attr(zone.name)}'>"
+    for field in fields { if field.1 == "datetime" { return marker } }
+    for rel in relations(parent) {
+        if rel.ids { continue }
+        for field in rel.fields { if field.1 == "datetime" { return marker } }
+    }
+    ""
+}
+
+pub fn zone_conflict(pairs: [(str, str)], links: Links) -> Option<http.Response> {
+    let seen = false
+    for pair in pairs {
+        if pair.0 != "_leaves_zone" { continue }
+        if seen || pair.1 != links.zone.name {
+            let title = links.locale.t("zone.title")
+            let body = "<p role='alert'>${links.locale.text("zone.changed")}</p>"
+            return .Some(layout(409, title, body, links.locale))
+        }
+        seen = true
+    }
+    .None
+}
+"###

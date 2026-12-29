@@ -198,6 +198,9 @@ def gateways(base, name, options):
 def verify_service(base, name, options, connections):
     app, env, profiles, manifest, passwords = gateways(base, name, options)
     journal = name == "journal"
+    zones = ("Asia/Kathmandu", "America/New_York")
+    env["LEAVES_TIME_ZONES"] = ",".join(zones)
+    menu = "/_leaves/time-zone"
     path, field, child, content = (
         ("/posts", "title", "comments", "body")
         if journal
@@ -257,14 +260,15 @@ def verify_service(base, name, options, connections):
         client = HTTPSConnection("localhost", authority.port, timeout=10, context=ctx)
         try:
             login = method == "POST" and url == "/session"
+            form = login or (method == "POST" and url == menu)
             if url == "/_leaves/relay":
                 body = data
                 default = {"Content-Type": "message/rfc822"}
             else:
-                body = urlencode(data) if login else json.dumps(data) if data else None
+                body = urlencode(data) if form else json.dumps(data) if data else None
                 default = {
                     "Content-Type": "application/x-www-form-urlencoded"
-                    if login
+                    if form
                     else "application/json",
                     "Origin": origin,
                     "Cookie": cookie,
@@ -344,6 +348,13 @@ def verify_service(base, name, options, connections):
             monitor(int(profiles[i]["LEAVES_MONITOR_PORT"]), "/ready")
             assert "leaves_queue_scrape_success 1" in metrics(i)
             assert call(i, "GET", path + "/1", 200, readers[i])[field] == HOSTS[i]
+
+        for i in range(2):
+            call(i, "POST", menu, 303, readers[i], {"time_zone": zones[i]})
+            assert call(i, "GET", menu, 200, editors[i])["time_zone"] == ""
+        for i, (writer, _) in enumerate(connections):
+            assert call(i, "GET", menu, 200, readers[i])["time_zone"] == zones[i]
+            assert psql(writer, "SELECT zone_name FROM leaves_time_zones") == zones[i]
 
         def create(i):
             data = {field: f"Saved {HOSTS[i]}"}
@@ -449,6 +460,7 @@ def verify_service(base, name, options, connections):
             call(0, "GET", member, 200, editors[0])[field] == "During lag " + HOSTS[0]
         )
         call(1, "GET", member, 401, editors[1])
+        assert call(1, "GET", menu, 200, login(1, "reader"))["time_zone"] == zones[1]
         assert (
             call(1, "GET", member, 200, login(1, "reader"))[field]
             == "During lag " + HOSTS[1]

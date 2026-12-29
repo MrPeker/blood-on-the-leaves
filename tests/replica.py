@@ -139,6 +139,7 @@ def verify(base, databases, settings, replica, switch, name):
         **settings,
         "LEAVES_ENV": "production",
         "LEAVES_DB_POOL": "1",
+        "LEAVES_TIME_ZONES": "America/New_York,Asia/Kathmandu",
         "LEAVES_GATE_FILE": str(key),
         "LEAVES_USERS": str(users),
         "LEAVES_CERT": str(cert),
@@ -170,11 +171,12 @@ def verify(base, databases, settings, replica, switch, name):
         client = HTTPSConnection("localhost", port, timeout=10, context=ctx)
         try:
             login = method == "POST" and path == "/session"
-            mime = "application/x-www-form-urlencoded" if login else "application/json"
+            form = login or (path == "/_leaves/time-zone" and method == "POST")
+            mime = "application/x-www-form-urlencoded" if form else "application/json"
             if method == "PUT" and path.endswith("/attachment"):
                 mime, body = "application/octet-stream", data
             else:
-                body = urlencode(data) if login else json.dumps(data) if data else None
+                body = urlencode(data) if form else json.dumps(data) if data else None
             client.request(
                 method,
                 path,
@@ -263,6 +265,23 @@ def verify(base, databases, settings, replica, switch, name):
         call("GET", "/_leaves/channels", 200, reader)
         call("POST", path, 403, reader, {field: "Denied"})
         assert count("replica") == 0
+        settings_url = "/_leaves/time-zone"
+        assert call("GET", settings_url, 200, reader)["time_zone"] == ""
+        call("POST", settings_url, 303, reader, {"time_zone": "America/New_York"})
+        call("POST", settings_url, 303, editor, {"time_zone": "Asia/Kathmandu"})
+        assert call("GET", settings_url, 200, reader)["time_zone"] == "America/New_York"
+        assert call("GET", settings_url, 200, editor)["time_zone"] == "Asia/Kathmandu"
+        assert count("replica") == 0
+        assert (
+            psql(
+                secondary,
+                "SELECT has_table_privilege('leaf_reader','leaves_time_zones','SELECT')",
+            )
+            == "f"
+        )
+        caught_up(primary, secondary)
+        assert "21:15:30 UTC-05:00" in check_read(page, html=True)
+        assert "08:00:30 UTC+05:45" in call("GET", page, 200, editor, html=True)
         assert seed in check_read(page, html=True)
         assert seed in [item[field] for item in check_read(path)]
         assert seed in [item["title"] for item in check_read("/review")]

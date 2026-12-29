@@ -63,7 +63,7 @@ func TestBoard(t *testing.T) {
 	listener.Close()
 	_, port, _ := net.SplitHostPort(host)
 	target, _ := url.Parse("http://" + host)
-	env := []string{"LEAVES_ENV=production", "LEAVES_DATABASE=" + filepath.Join(tmp, "board.sqlite3"), "LEAVES_GATE_FILE=" + file, "PORT=" + port}
+	env := []string{"LEAVES_ENV=production", "LEAVES_TIME_ZONES=America/New_York,Asia/Kathmandu", "LEAVES_DATABASE=" + filepath.Join(tmp, "board.sqlite3"), "LEAVES_GATE_FILE=" + file, "PORT=" + port}
 	app := func(args ...string) *exec.Cmd {
 		cmd := exec.Command(filepath.Join(dir, "app-server"), args...)
 		cmd.Dir = dir
@@ -132,7 +132,7 @@ func TestBoard(t *testing.T) {
 			t.Fatal(err)
 		}
 		req.Header.Set("Content-Type", "application/json")
-		if path == "/session" || strings.HasPrefix(body, "title=") {
+		if path == "/session" || strings.HasPrefix(body, "title=") || strings.HasPrefix(body, "time_zone=") {
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		}
 		if origin != "" {
@@ -140,6 +140,7 @@ func TestBoard(t *testing.T) {
 		}
 		req.Header.Set("Cookie", cookie)
 		req.Header.Set("X-Leaves-Role", "editor")
+		req.Header.Set("X-Leaves-User", "editor")
 		req.Header.Set("X-Request-Id", "untrusted")
 		req.Header.Set("X-Leaves-Measure", "1")
 		req.Header.Set("X-Leaves-Route", "/forged")
@@ -201,6 +202,41 @@ func TestBoard(t *testing.T) {
 	request("POST", "/projects", batch, "", editor, 403)
 	request("POST", "/projects", `{"name":"Review"}`, srv.URL, editor, 201)
 	request("POST", "/projects", batch, srv.URL, editor, 201)
+	const settings = "/_leaves/time-zone"
+	choose := func(cookie, zone string) {
+		t.Helper()
+		request("POST", settings, "time_zone="+url.QueryEscape(zone), srv.URL, cookie, 303)
+	}
+	request("POST", settings, "time_zone=Asia%2FKathmandu", srv.URL, "", 401)
+	request("POST", settings, "time_zone=Asia%2FKathmandu", "", reader, 403)
+	request("PUT", settings, "time_zone=Asia%2FKathmandu", srv.URL, reader, 403)
+	request("POST", settings, "{}", srv.URL, reader, 415)
+	request("POST", settings, "time_zone=Europe%2FLondon", srv.URL, reader, 422)
+	request("POST", settings, "time_zone=&time_zone=", srv.URL, reader, 422)
+	request("POST", settings, "time_zone=Asia%2FKathmandu&username=editor", srv.URL, reader, 422)
+	choose(reader, "Asia/Kathmandu")
+	choose(editor, "America/New_York")
+	for cookie, zone := range map[string]string{reader: "Asia/Kathmandu", editor: "America/New_York"} {
+		data, _ := request("GET", settings, "", "", cookie, 200)
+		if !strings.Contains(data, `"time_zone":"`+zone+`"`) {
+			t.Fatal("wrong user preference")
+		}
+	}
+	const deadlines = "/projects/1/milestones"
+	form := "title=Review&due_at=2024-11-03T01%3A30&_fold_due_at=later&_leaves_zone=America%2FNew_York"
+	request("POST", deadlines, form, srv.URL, reader, 403)
+	request("POST", deadlines, form, srv.URL, editor, 303)
+	choose(editor, "Asia/Kathmandu")
+	request("POST", deadlines, form, srv.URL, editor, 409)
+	saved, _ := request("GET", deadlines, "", "", reader, 200)
+	if strings.Count(saved, `"due_at"`) != 1 || !strings.Contains(saved, "2024-11-03T06:30:00Z") {
+		t.Fatal("unexpected timestamp or stale form write")
+	}
+	choose(editor, "")
+	reset, _ := request("GET", settings, "", "", editor, 200)
+	if !strings.Contains(reset, `"time_zone":""`) {
+		t.Fatal("application default was not restored")
+	}
 	request("GET", "/review/projects/1/tasks", "", "", reader, 404)
 	items, _ := request("GET", "/tasks", "", "", reader, 200)
 	if !strings.Contains(items, `"title":"Sketch"`) {

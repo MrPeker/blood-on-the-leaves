@@ -317,6 +317,142 @@ def post_form(port, path, data, status, target=None, language="en"):
         client.close()
 
 
+def check_zone_preferences(app, options):
+    if "LEAVES_DATABASE_URL" in options:
+        # The pure Blood PostgreSQL adapter does not support production sign-in.
+        return
+    journal = app.name == "journal"
+    owner = "/posts/1" if journal else "/projects/1"
+    child = "observations" if journal else "milestones"
+    key = "observed_at" if journal else "due_at"
+    title = "description" if journal else "title"
+    feed = "/read" if journal else "/board"
+    resource = f"{owner}/{child}"
+    menu = "/_leaves/time-zone"
+    zones = "America/New_York,Asia/Kathmandu"
+
+    with tempfile.TemporaryDirectory() as tmp:
+        gate = Path(tmp) / "key"
+        secret = secrets.token_hex(32)
+        gate.write_text(secret)
+        gate.chmod(0o600)
+        production = {
+            **options,
+            "LEAVES_ENV": "production",
+            "LEAVES_GATE_FILE": str(gate),
+        }
+        if "PGDATABASE" not in options:
+            production["LEAVES_DATABASE"] = str(app / "development.sqlite3")
+        env = {**production, "LEAVES_TIME_ZONES": zones}
+        ada = {
+            "Authorization": f"Gateway {secret}",
+            "X-Leaves-Role": "editor",
+            "X-Leaves-User": "ada",
+            "X-Leaves-Host": "north.localhost",
+        }
+        reader = {**ada, "X-Leaves-Role": "reader", "X-Leaves-User": "leo"}
+        south = {**ada, "X-Leaves-Host": "south.localhost"}
+
+        def browser(port, user, url, data=None, status=200):
+            client = HTTPConnection("127.0.0.1", port, timeout=5)
+            try:
+                client.request(
+                    "GET" if data is None else "POST",
+                    url,
+                    None if data is None else urlencode(data),
+                    {
+                        **user,
+                        "Origin": f"http://127.0.0.1:{port}",
+                        "Accept": "text/html",
+                        "Content-Type": "application/x-www-form-urlencoded",
+                        "Accept-Language": "tr",
+                    },
+                )
+                response = client.getresponse()
+                body = response.read().decode()
+                assert response.status == status, (url, response.status, body[:90])
+                if status == 303:
+                    assert response.getheader("Location") == menu
+                return body
+            finally:
+                client.close()
+
+        for invalid in ["No/Such_Zone", "UTC,UTC", "Asia/Kathmandu,,UTC", ",UTC"]:
+            result = subprocess.run(
+                ["./app-server", "server", "0"],
+                cwd=app,
+                env={**ENV, **production, "LEAVES_TIME_ZONES": invalid},
+                check=False,
+                timeout=5,
+                capture_output=True,
+            )
+            assert result.returncode and b"LEAVES_TIME_ZONES" in result.stderr
+        with server(app, **production) as port:
+            assert menu not in browser(port, ada, "/")
+            request(port, "GET", menu, 404, **ada)
+        with server(app, **env) as port:
+            assert menu in browser(port, reader, "/")
+            assert "Saat dilimi" in browser(port, reader, menu)
+            request(port, "GET", menu, 401)
+            request(port, "GET", menu, 404, **{**ada, "X-Leaves-User": ""})
+            for user, name in [(ada, "America/New_York"), (reader, "Asia/Kathmandu")]:
+                browser(port, user, menu, {"time_zone": name}, 303)
+            assert "21:15:30 UTC-05:00" in browser(port, ada, feed)
+            assert "08:00:30 UTC+05:45" in browser(port, reader, feed)
+            assert "02:15:30 UTC+00:00" in browser(port, south, feed)
+            assert "value='Asia/Kathmandu' selected" in browser(port, reader, menu)
+            assert "value='2024-02-29T21:15:30'" in browser(
+                port, ada, resource + "/1/edit"
+            )
+            marker = "name='_leaves_zone' value='America/New_York'"
+            assert marker in browser(port, ada, resource + "/1/edit")
+            assert marker in browser(port, ada, owner + "/edit")
+            before = request(port, "GET", resource, 200, **ada)
+            assert before == request(port, "GET", resource, 200, **reader)
+            browser(
+                port,
+                reader,
+                resource,
+                {title: "Read only", key: "2024-03-01T12:00"},
+                403,
+            )
+            browser(port, ada, menu, {"time_zone": "Asia/Kathmandu"}, 303)
+            stale = {
+                "_leaves_zone": "America/New_York",
+                title: "Stale",
+                key: "2024-02-29T21:15:30",
+            }
+            assert "Saat diliminiz değişti" in browser(port, ada, resource, stale, 409)
+            fields = request(port, "GET", owner, 200, **ada)
+            group = f"{child}_attributes[0]"
+            edit = {k: v for k, v in fields.items() if k != "id"}
+            edit.update(
+                {
+                    "_method": "patch",
+                    "_leaves_zone": "America/New_York",
+                    f"{group}[{title}]": "Stale",
+                    f"{group}[{key}]": "2024-03-01T10:00",
+                }
+            )
+            browser(port, ada, owner, edit, 409)
+            assert request(port, "GET", resource, 200, **ada) == before
+            assert request(port, "GET", owner, 200, **ada) == fields
+        with server(app, **production, LEAVES_TIME_ZONES="UTC") as port:
+            assert "02:15:30 UTC+00:00" in browser(port, ada, feed)
+        with server(app, **env) as port:
+            for user in (ada, reader):
+                assert (
+                    request(port, "GET", menu, 200, **user)["time_zone"]
+                    == "Asia/Kathmandu"
+                )
+                browser(port, user, menu, {"time_zone": ""}, 303)
+                assert "02:15:30 UTC+00:00" in browser(port, user, feed)
+    print(
+        app.name,
+        "authenticated zone settings, host isolation, stale forms, restart and reset passed",
+    )
+
+
 def check_time_zones(app, options):
     if app.name == "journal":
         owner, child, key, title, feed = (
@@ -1119,6 +1255,15 @@ def check_sqlite(app):
             test.execute(
                 "ALTER TABLE taggings RENAME COLUMN missing_context TO context"
             )
+            verify(True)
+            test.execute("ALTER TABLE leaves_time_zones RENAME TO saved_settings")
+            verify(False)
+            test.execute(
+                "CREATE TABLE leaves_time_zones (authority TEXT, username TEXT PRIMARY KEY, zone_name TEXT)"
+            )
+            verify(False)
+            test.execute("DROP TABLE leaves_time_zones")
+            test.execute("ALTER TABLE saved_settings RENAME TO leaves_time_zones")
             verify(True)
             test.execute("ALTER TABLE visits DROP COLUMN lock_version")
             verify(False)
@@ -2101,6 +2246,8 @@ def verify_mailbox(app, options, prefix, channel):
 def verify(base, databases=None):
     journal_options = databases["journal"] if databases else {}
     options = databases["board"] if databases else {}
+    check_zone_preferences(base / "journal", journal_options)
+    check_zone_preferences(base / "board", options)
     check_time_zones(base / "journal", journal_options)
     check_time_zones(base / "board", options)
     check_formats(base / "journal", journal_options)

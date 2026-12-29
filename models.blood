@@ -349,6 +349,7 @@ priv struct Features {
     selectors: bool = false,
     localized: bool = false,
     zoned: bool = false,
+    personal: bool = false,
     versioned: bool = false,
 }
 
@@ -653,6 +654,7 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
             let new_form = if defaults.is_empty() { " return editor(0, app.query(req)?, \"\", links) " }
                 else { "\n        let pairs = app.query(req)?\n${defaults}        return editor(0, pairs, \"\", links)\n    " }
             transaction_code(version_controller(versioned), callbacks)
+                .replace("@zone_check", if features.personal { "    if app.zone_conflict(pairs, links) is .Some(answer) { return answer }\n" } else { "" })
                 .replace("@time_param", if timed { ", zone: app.Zone" } else { "" })
                 .replace("@time_arg", if timed { ", links.zone" } else { "" })
                 .replace("@zone_arg", if features.zoned { ", links.zone" } else { "" })
@@ -692,6 +694,7 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
         view: if routing {
             scoped_view.replace("@selector_db", if features.selectors { " needs { sql.Db }" } else { "" })
                 .replace("@zone_arg", if features.zoned { ", links.zone" } else { "" })
+                .replace("@zone_input", if features.personal { "    body.push(app.zone_input(\"@name\", form_fields(), links.zone))\n" } else { "" })
                 .replace("@format_param", if timed { ", language: Option<app.Locale> = .None, zone: app.Zone = app.Zone {}" } else if formatted { ", language: Option<app.Locale> = .None" } else { "" })
                 .replace("@format_arg", if timed { ", .Some(locale), links.zone" } else if formatted { ", .Some(locale)" } else { "" })
                 .replace("@selectors", if features.selectors { SELECTION_VIEW } else { "" })

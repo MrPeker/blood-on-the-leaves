@@ -132,7 +132,7 @@ priv fn remove(id: i64, links: app.Links@lock_param) needs { sql.Db } fails { sq
             _ => return http.Response.status_json(405),
         }
     }
-    let input = read_form(pairs@time_arg) ?? return editor(id, pairs, @type_error, links)
+@zone_check    let input = read_form(pairs@time_arg) ?? return editor(id, pairs, @type_error, links)
     if !valid(input) { return editor(id, pairs, "@missing_error", links) }
     let saved = try {
         persist(id, .Full { input }, app.form_collections("@name", pairs@zone_arg)?, links@lock_arg)?
@@ -241,7 +241,7 @@ priv fn editor(id: i64, pairs: [(str, str)], message: str, links: app.Links) -> 
     let locale = links.locale
     let title = if id == 0 { locale.t("records.new") } else { locale.t("records.edit", [("id", "$id")]) }
     let body = "<h1>${html.escape_text(title)}</h1><form method='post' action='$path'>"
-    if id > 0 { body.push("<input type='hidden' name='_method' value='patch'>@edit_guard@version_edit") }
+@zone_input    if id > 0 { body.push("<input type='hidden' name='_method' value='patch'>@edit_guard@version_edit") }
     if !message.is_empty() { body.push("<p role='alert'>${locale.text(message)}</p>") }
     for field in form_fields() {
         if @not_owner { body.push(app.control(field.0, field.1, pairs, "", locale@zone_arg)) }

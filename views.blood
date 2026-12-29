@@ -47,8 +47,9 @@ pub fn layout(status: u16, title: str, content: str, locale: Locale = DEFAULT_LO
         .with_header("Content-Security-Policy", "default-src 'none'; style-src 'self'; img-src 'self' data:; font-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 }
 
-priv fn home(paths: Vec<str>, locale: Locale) -> http.Response {
+priv fn home(paths: Vec<str>, locale: Locale, settings: bool) -> http.Response {
     let body = "<h1>${locale.text("home")}</h1>"
+    if settings { body.push("<p><a href='/_leaves/time-zone'>${locale.text("zone.title")}</a></p>") }
     for path in paths { body.push("<article><a href='$path'>$path</a></article>") }
     layout(200, locale.t("home"), body, locale)
 }

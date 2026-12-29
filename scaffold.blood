@@ -103,6 +103,7 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
     let changes = files("db/migrate", ".blood")?
     let localized = std.sys.Fs.exists("app/i18n.blood")?
     let zoned = localized && std.sys.Fs.exists("app/zones.blood")?
+    let personal = zoned && std.sys.Fs.exists("app/time_preferences.blood")?
     if std.sys.Fs.read_text("config/routes.blood")? != callback_registry(routes(resources, pages, changes, jobs, localized, zoned), models, callbacks) {
         std.sys.Stdio.eprintln("The generated route index differs from the project. Restore it before generating files.")
         return 1
@@ -242,7 +243,7 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
         }
         let record_streams = routing && std.sys.Fs.exists("app/channels.blood")? && std.sys.Fs.read_text("app/channels.blood")?.contains("pub fn record_attributes(")
         let features = Features {
-            nested: nested_writes, routing, callbacks, singles, singular_routes, singleton, record_streams, join, localized, zoned, versioned,
+            nested: nested_writes, routing, callbacks, singles, singular_routes, singleton, record_streams, join, localized, zoned, personal, versioned,
             selectors: singles && std.sys.Fs.read_text("config/nested.blood")?.contains("pub fn selection_forms("),
             replacement: singles && callbacks && std.sys.Fs.read_text("app/nested.blood")?.contains("pub enum Replacement"),
             routable: std.sys.Fs.exists("app/route_helpers.blood")?,
@@ -309,6 +310,9 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
             let test_code = if routing { MOUNT_TEST } else { RESOURCE_TEST }
             let host_routes = routing && std.sys.Fs.read_text("app/routing.blood")?.contains("pub struct HostRule {")
             test_code = test_code.replace("@host_header", if host_routes { ", route_test_header(route.rule)" } else { "" })
+            if !personal {
+                test_code = test_code.replace("Web(\"\", \"\", Zones {})", "Web(\"\", \"\", Zone {})")
+            }
             if !zoned {
                 test_code = test_code.replace("Web(\"\", \"\", Zone {})", "Web(\"\", \"\")")
             }
