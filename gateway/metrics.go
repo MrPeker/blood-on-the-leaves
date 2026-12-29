@@ -152,8 +152,7 @@ func (g *gateway) probe(ctx context.Context, queues bool) (map[string]*int64, bo
 	if err != nil {
 		return nil, false
 	}
-	r.Header.Set("Authorization", "Gateway "+g.key)
-	r.Header.Set("X-Leaves-Role", "reader")
+	backendIdentity(r, g.key, g.host, "reader")
 	if queues {
 		r.Header.Set("X-Leaves-Poll", "metrics")
 	}

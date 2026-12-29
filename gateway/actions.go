@@ -102,10 +102,9 @@ func (g *gateway) perform(ctx context.Context, s *session, key recordKey, name s
 	if err != nil {
 		return http.StatusInternalServerError, nil
 	}
-	req.Header.Set("Authorization", "Gateway "+g.key)
+	backendIdentity(req, g.key, g.host, s.role)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Leaves-User", s.user)
-	req.Header.Set("X-Leaves-Role", s.role)
 	req.Header.Set("X-Leaves-Channel", key.channel)
 	req.Header.Set("X-Leaves-Record", strconv.FormatInt(key.id, 10))
 	req.Header.Set("X-Leaves-Action", name)

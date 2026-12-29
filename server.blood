@@ -585,7 +585,11 @@ pub fn index(@context) -> http.Response {
 }
 "###
 
-priv const REPLICA_GUARD: str = r###"        if action == "db:replica:check" || (action == "server" && (
+priv const REPLICA_GUARD: str = r###"        if std.sys.Env.var("LEAVES_SHARDS").is_some() || std.sys.Env.var("LEAVES_SHARD").is_some() {
+            std.sys.Stdio.eprintln("Shards require a libpq application.")
+            fail sql.Error.Usage
+        }
+        if action == "db:replica:check" || (action == "server" && (
             std.sys.Env.var("LEAVES_REPLICA_HOST").is_some() || std.sys.Env.var("LEAVES_REPLICA_PORT").is_some()
             || std.sys.Env.var("LEAVES_REPLICA_HOSTADDR").is_some() || std.sys.Env.var("LEAVES_REPLICA_USER").is_some())) {
             std.sys.Stdio.eprintln("Read replicas require a libpq application.")
@@ -595,7 +599,7 @@ priv const REPLICA_GUARD: str = r###"        if action == "db:replica:check" || 
 
 priv const SQLITE: str = r###"        let file = std.sys.Env.var("LEAVES_DATABASE") ?? "$env.sqlite3"
         if action == "about" {
-            std.sys.Stdio.write_out("Leaves 0.37.0\nEnvironment: $env\nDatabase: $file\n")?
+            std.sys.Stdio.write_out("Leaves 0.38.0\nEnvironment: $env\nDatabase: $file\n")?
             return
         }
         if production {
@@ -610,7 +614,7 @@ priv const SQLITE: str = r###"        let file = std.sys.Env.var("LEAVES_DATABAS
 "###
 
 priv const POSTGRES: str = r###"        if action == "about" {
-            std.sys.Stdio.write_out("Leaves 0.37.0\nEnvironment: $env\nDatabase: PostgreSQL\n")?
+            std.sys.Stdio.write_out("Leaves 0.38.0\nEnvironment: $env\nDatabase: PostgreSQL\n")?
             return
         }
         if production {
@@ -660,7 +664,8 @@ priv const PG_TOOLS: str = r###"            if action == "dbconsole" {
                 std.sys.Nonzero { .. } => fail sql.Error.Usage,
                 _ => ?,
             }
-            std.sys.Fs.write_atomic("db/schema.sql", result.stdout)?
+            let path = @schema_path
+            std.sys.Fs.write_atomic(path, result.stdout)?
             return
 "###
 

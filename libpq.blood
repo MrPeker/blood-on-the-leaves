@@ -29,6 +29,7 @@ enum { MAX_CONNECTIONS = 32 };
 
 typedef struct {
     PGconn *conn;
+    const char *database;
     uint64_t next, active;
     bool production, leased, used, standby, pinned;
 } Database;
@@ -52,7 +53,7 @@ static bool connect_db(Database *db) {
     if (db->conn) PQfinish(db->conn);
     const char *keys[] = {"sslmode", "gssencmode", "client_encoding", "connect_timeout",
                           "application_name", "options", "host", "hostaddr", "port", "user",
-                          "target_session_attrs", NULL};
+                          "target_session_attrs", "dbname", NULL};
     const char *values[] = {db->production ? "verify-full" : NULL, "disable", "UTF8",
                             db->standby ? "2" : "5", db->standby ? "leaves-reader" : "leaves",
                             "-c standard_conforming_strings=on -c bytea_output=hex "
@@ -62,7 +63,7 @@ static bool connect_db(Database *db) {
                             db->standby ? getenv("LEAVES_REPLICA_HOSTADDR") : NULL,
                             db->standby ? getenv("LEAVES_REPLICA_PORT") : NULL,
                             db->standby ? getenv("LEAVES_REPLICA_USER") : NULL,
-                            db->standby ? "standby" : "read-write", NULL};
+                            db->standby ? "standby" : "read-write", db->database, NULL};
     db->conn = PQconnectdbParams(keys, values, 0);
     if (!db->conn || PQstatus(db->conn) != CONNECTION_OK ||
         (db->production && !PQsslInUse(db->conn))) {
@@ -74,15 +75,22 @@ static bool connect_db(Database *db) {
     return true;
 }
 
-Pool *leaves_pq_open(bool production, uint64_t size, bool replicas) {
+Pool *leaves_pq_open(bool production, uint64_t size, bool replicas,
+                     const unsigned char *database, size_t length) {
     if (!PQisthreadsafe() || size < 1 || size > MAX_CONNECTIONS) return NULL;
     uint64_t count = replicas ? 2 * size : size;
-    Pool *pool = calloc(1, sizeof(*pool) + count * sizeof(Database));
+    size_t bytes = sizeof(Pool) + count * sizeof(Database);
+    if (!length || length >= SIZE_MAX - bytes || memchr(database, 0, length)) return NULL;
+    Pool *pool = calloc(1, bytes + length + 1);
     if (!pool) return NULL;
     if (pthread_mutex_init(&pool->lock, NULL)) { free(pool); return NULL; }
+    // Both roles keep this immutable name, including on reconnect.
+    char *name = (char *)pool + bytes;
+    memcpy(name, database, length);
     pool->size = size;
     pool->replicas = replicas;
     for (uint64_t i = 0; i < count; ++i) {
+        pool->slots[i].database = name;
         pool->slots[i].production = production;
         pool->slots[i].standby = i >= size;
         // Distinct transaction ID sequences across slots.
@@ -330,7 +338,7 @@ priv struct Connection { priv raw: u64 }
 priv struct Reply { priv raw: u64 }
 
 priv shareable extern service Pq {
-    fn open(production: bool, size: u64, replicas: bool) -> Option<ConnectionPool> = "leaves_pq_open"
+    fn open(production: bool, size: u64, replicas: bool, database: [u8]) -> Option<ConnectionPool> = "leaves_pq_open"
     fn read(pool: ConnectionPool, db: Connection, startup: bool, mut source: i32) -> Option<Connection> = "leaves_pq_read"
     fn close(pool: ConnectionPool) = "leaves_pq_close"
     fn checkout(pool: ConnectionPool) -> Option<Connection> = "leaves_pq_checkout"
@@ -494,18 +502,19 @@ test "PostgreSQL placeholders preserve literals and comments" {
 "###
 
 priv const LIBPQ: str = r###"        if action == "about" {
-            std.sys.Stdio.write_out("Leaves 0.37.0\nEnvironment: $env\nDatabase: PostgreSQL (libpq)\n")?
+            std.sys.Stdio.write_out("Leaves 0.38.0\nEnvironment: $env\nDatabase: PostgreSQL (libpq)\n")?
             return
         }
         let host = std.sys.Env.var("PGHOST") ?? ""
         let user = std.sys.Env.var("PGUSER") ?? ""
-        let database = std.sys.Env.var("PGDATABASE") ?? ""
+        let shards = configured_shards(action == "server")?
+        let database = shards[0].database.clone()
         let mode = std.sys.Env.var("PGSSLMODE") ?? ""
         let root = std.sys.Env.var("PGSSLROOTCERT") ?? ""
         let pass = std.sys.Env.var("PGPASSFILE") ?? ""
         if host.is_empty() || user.is_empty() || database.is_empty() || mode.is_empty()
             || std.sys.Env.var("LEAVES_DATABASE_URL").is_some() || std.sys.Env.var("PGSERVICE").is_some() {
-            std.sys.Stdio.eprintln("Set PGHOST, PGUSER, PGDATABASE and PGSSLMODE. Unset LEAVES_DATABASE_URL and PGSERVICE.")
+            std.sys.Stdio.eprintln("Set PGHOST, PGUSER and PGSSLMODE. Unset LEAVES_DATABASE_URL and PGSERVICE.")
             fail sql.Error.Usage
         }
         if production && (mode != "verify-full" || host.contains("/") || host.contains(",") || host.starts_with("@")
@@ -527,45 +536,62 @@ priv const LIBPQ: str = r###"        if action == "about" {
         let replicas = (action == "server" || check_replica) && replica_settings(user, check_replica)?
         provide { Pq, std.tasks.PoolTasks } {
             let capacity = if action == "server" { pool_size()? } else { 1u64 }
-            let connections = Pq.open(production, capacity, replicas) ?? fail sql.Error.Connection
-            defer Pq.close(connections)
-            let db = Pq.checkout(connections) ?? fail sql.Error.Busy
-            let port: Option<u16> = provide { NativePg(db) } {
-                defer Pq.release(connections, db)
-                if check_replica {
-                    verify_schema()?
-                    .None
-                } else { prepare(action, production)? }
-            }
-            if replicas {
-                let primary = Pq.checkout(connections) ?? fail sql.Error.Busy
-                defer Pq.release(connections, primary)
-                let source: i32 = 0
-                let reader = Pq.read(connections, primary, true, mut source) ?? {
-                    std.sys.Stdio.eprintln("Cannot read the primary log position. Check pg_control_system() access and synchronous_commit.")
-                    fail sql.Error.Connection
-                }
-                if source == 2 {
-                    std.sys.Stdio.eprintln("Cannot verify the PostgreSQL standby. Check its connection, system identifier, schema and permissions.")
-                    fail sql.Error.Connection
-                }
-                if source == 1 {
-                    std.sys.Stdio.eprintln("The PostgreSQL standby is behind the primary.")
-                    if check_replica { fail sql.Error.Busy }
-                } else {
-                    provide { NativePg(reader) } { check_read_tables()? }
-                    if check_replica { std.sys.Stdio.write_out("PostgreSQL standby read checks passed\n")? }
-                }
+            let pools: Vec<ConnectionPool> = []
+            defer close_pools(pools)
+            let port: Option<u16> = .None
+            for shard in shards {
+                let name: [u8] = shard.database
+                let connections = Pq.open(production, capacity, replicas, name) ?? fail sql.Error.Connection
+                pools.push(connections)
+                port = prepare_pool(connections, action, production, check_replica, replicas)?
             }
             if port is .Some(number) {
-                provide { DatabaseWorker(connections, auth, dev, replicas) } {
+                provide { DatabaseWorker(pools, shards, auth, dev, replicas) } {
                     serve(number, capacity)?
                 }
             }
         }
 "###
 
-priv const PQ_SERVER: str = r###"priv fn pool_size() -> u64 needs { std.sys.Env, std.sys.Stdio, std.tasks.Tasks } fails { sql.Error } {
+priv const PQ_SERVER: str = r###"priv fn close_pools(pools: Vec<ConnectionPool>) needs { Pq } {
+    for pool in pools { Pq.close(pool) }
+}
+
+priv fn prepare_pool(connections: ConnectionPool, action: str, production: bool, check_replica: bool, replicas: bool) -> Option<u16> needs {
+    Pq, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Fs,
+} fails { std.sys.IoError, sql.Error, std.Malformed, std.Overflow } {
+    let db = Pq.checkout(connections) ?? fail sql.Error.Busy
+    let port: Option<u16> = provide { NativePg(db) } {
+        defer Pq.release(connections, db)
+        if check_replica {
+            verify_schema()?
+            .None
+        } else { prepare(action, production)? }
+    }
+    if replicas {
+        let primary = Pq.checkout(connections) ?? fail sql.Error.Busy
+        defer Pq.release(connections, primary)
+        let source: i32 = 0
+        let reader = Pq.read(connections, primary, true, mut source) ?? {
+            std.sys.Stdio.eprintln("Cannot read the primary log position. Check pg_control_system() access and synchronous_commit.")
+            fail sql.Error.Connection
+        }
+        if source == 2 {
+            std.sys.Stdio.eprintln("Cannot verify the PostgreSQL standby. Check its connection, system identifier, schema and permissions.")
+            fail sql.Error.Connection
+        }
+        if source == 1 {
+            std.sys.Stdio.eprintln("The PostgreSQL standby is behind the primary.")
+            if check_replica { fail sql.Error.Busy }
+        } else {
+            provide { NativePg(reader) } { check_read_tables()? }
+            if check_replica { std.sys.Stdio.write_out("PostgreSQL standby read checks passed\n")? }
+        }
+    }
+    port
+}
+
+priv fn pool_size() -> u64 needs { std.sys.Env, std.sys.Stdio, std.tasks.Tasks } fails { sql.Error } {
     let limit = http.WorkerPool.max_workers()
     if std.sys.Env.var("LEAVES_DB_POOL") is .Some(value) {
         let size = std.num.parse_u64(value) ?? 0u64
@@ -631,10 +657,20 @@ priv fn replica_get(mut req: http.Request, auth: str, entries: Vec<Endpoint>) ->
     false
 }
 
-priv layer DatabaseWorker(connections: ConnectionPool, auth: str, dev: str, replicas: bool): http.WorkerHandler needs { Pq, std.sys.Random } {
+priv layer DatabaseWorker(pools: Vec<ConnectionPool>, shards: Vec<Shard>, auth: str, dev: str, replicas: bool): http.WorkerHandler needs { Pq, std.sys.Random } {
     let entries: Vec<Endpoint> = endpoints()
 
     fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        let index: u64 = 0
+        if !shards[0].host.is_empty() {
+            let gateway = auth.starts_with("Gateway ")
+            if gateway && req.header("Authorization") != .Some(auth.clone()) {
+                return http.Outcome.Reply(http.Response.status_json(401))
+            }
+            let authority = if gateway { req.header("X-Leaves-Host") } else { req.header("Host") }
+            index = shard_index(shards, authority ?? "") ?? return http.Outcome.Reply(http.Response.status_json(421))
+        }
+        let connections = pools[index]
         if Pq.checkout(connections) is .Some(db) {
             defer Pq.release(connections, db)
             if replicas && replica_get(mut req, auth, entries) {

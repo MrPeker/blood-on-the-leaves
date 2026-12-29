@@ -64,8 +64,7 @@ func (d *sessionStore) call(ctx context.Context, op string, args []string, out a
 		return 503
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Gateway "+d.key)
-	req.Header.Set("X-Leaves-Role", "editor")
+	backendIdentity(req, d.key, d.host, "editor")
 	req.Header.Set("X-Leaves-Store", op)
 	res, err := d.client.Do(req)
 	if err != nil {

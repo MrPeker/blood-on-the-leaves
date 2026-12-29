@@ -157,6 +157,14 @@ func proxyCache(res *http.Response) string {
 	return immutable
 }
 
+// The origin belongs to this gateway. Never copy a shard selector from
+// client headers, including for internal calls that have no browser request.
+func backendIdentity(r *http.Request, key, host, role string) {
+	r.Header.Set("Authorization", "Gateway "+key)
+	r.Header.Set("X-Leaves-Host", host)
+	r.Header.Set("X-Leaves-Role", role)
+}
+
 func newGateway(host, key string, target *url.URL, auth *accounts) *gateway {
 	g := &gateway{host: host, key: key, target: target, auth: auth}
 	g.proxy = &httputil.ReverseProxy{
@@ -171,17 +179,13 @@ func newGateway(host, key string, target *url.URL, auth *accounts) *gateway {
 					p.Out.Header.Set(name, value)
 				}
 			}
-			p.Out.Header.Set("Authorization", "Gateway "+key)
-			// Use the public authority checked by ServeHTTP. Keep the backend
-			// Host and Origin paired for form submissions.
-			p.Out.Header.Set("X-Leaves-Host", g.host)
 			if event, ok := p.In.Context().Value(traceKey{}).(*requestEvent); ok {
 				p.Out.Header.Set("X-Leaves-Measure", "1")
 				p.Out.Header.Set("X-Request-Id", event.ID)
 			}
 			p.Out.Header.Set("Origin", "http://"+target.Host)
 			s := p.In.Context().Value(identity{}).(*session)
-			p.Out.Header.Set("X-Leaves-Role", s.role)
+			backendIdentity(p.Out, key, g.host, s.role)
 			p.Out.Header.Set("X-Leaves-User", s.user)
 			p.Out.Trailer = nil
 		},

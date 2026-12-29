@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.37.0/leaves-0.37.0.zip">Leaves 0.37.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.37.0.zip
-cd leaves-0.37.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.38.0/leaves-0.38.0.zip">Leaves 0.38.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.38.0.zip
+cd leaves-0.38.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -136,7 +136,7 @@ for post in posts {
       <h1>Optional references</h1>
       <p>An idea can exist before it belongs to a project. An optional reference stores a database NULL until you assign a project. A foreign key checks every assigned ID.</p>
       <h2>Create an unassigned idea</h2>
-      <p>Use Leaves 0.37 in a new directory. Generate the parent first. This example keeps the idea when a project is deleted.</p>
+      <p>Use Leaves 0.38 in a new directory. Generate the parent first. This example keeps the idea when a project is deleted.</p>
       <pre>leaves new planning
 cd planning
 leaves g scaffold Project name:string
@@ -312,7 +312,7 @@ assert first.len() == topics.len()</pre>
       <p>Use <code>posts_for_topic(id)</code> or <code>preload_posts_for_topic(rows)</code> for the reverse direction. Results use ascending target IDs. The map omits owners with no links.</p>
       <p>Call <code>app.resource_taggings.replace_topics_for_post(1, [1, 2])?</code> to set both links. Inside an existing transaction, use <code>replace_topics_for_post_in(mut tx, 1, [1, 2])?</code>. The writer preserves unchanged links. It runs model callbacks for created and deleted links.</p>
       <h2>Store a value on a link</h2>
-      <p>One topic can be the main subject of a post and a related subject of another post. Store that context on each tagging. Stop the server in the notes project. Back up the database. Run these commands with Leaves 0.37.</p>
+      <p>One topic can be the main subject of a post and a related subject of another post. Store that context on each tagging. Stop the server in the notes project. Back up the database. Run these commands with Leaves 0.38.</p>
       <pre>leaves g join_fields Tagging post:references topic:references context:string:default=Related
 leaves db:migrate
 leaves db:verify
@@ -386,7 +386,7 @@ leaves db:migrate</pre>
       <h1>Nested writes</h1>
       <p>Save a post and its comments in one transaction. If any change fails, the database rolls back the entire request.</p>
       <h2>Enable a collection</h2>
-      <p>Start in a new directory with Leaves 0.37. Generate the parent first. The child needs a reference to the parent.</p>
+      <p>Start in a new directory with Leaves 0.38. Generate the parent first. The child needs a reference to the parent.</p>
       <pre>leaves new notebook
 cd notebook
 leaves g scaffold Post title:string body:text
@@ -471,7 +471,7 @@ curl http://127.0.0.1:3200/projects/1/brief</pre>
       <h1>Optimistic locking</h1>
       <p>Two people open the same invoice. The first person saves a change. The second person still sees the old invoice. Optimistic locking checks the version at save time. It keeps the first change and gives the second person a chance to review it.</p>
       <h2>Try two edits</h2>
-      <p>Use Leaves 0.37 in a new directory. Put <code>--lock</code> last.</p>
+      <p>Use Leaves 0.38 in a new directory. Put <code>--lock</code> last.</p>
       <pre>leaves new billing
 cd billing
 leaves g scaffold Invoice number:integer --lock
@@ -583,6 +583,61 @@ leaves db:migrate:status</pre>
 SELECT 'Hello', 'First post'
 WHERE NOT EXISTS (SELECT 1 FROM posts WHERE title = 'Hello');</pre>
     </article>
+    <article id="shards">
+      <h1>Database shards</h1>
+      <p>A shard is a separate database with the same tables as the other databases in the app. For example, record 1 on north can differ from record 1 on south.</p>
+      <p>Use the <a href="#postgresql">native PostgreSQL client</a>. All shards share one PostgreSQL server, a login and an optional physical standby. The app selects one database for the entire request. It does not join records across databases or move data between them.</p>
+      <h2>Try two local hosts</h2>
+      <p>Build the ledger from the PostgreSQL guide. Create two empty development databases. Set the connection variables and allow access to both names in the password file.</p>
+      <pre>unset PGDATABASE LEAVES_SHARD
+export LEAVES_ENV=development
+export LEAVES_SHARDS='north.localhost=ledger_north,south.localhost=ledger_south'
+LEAVES_SHARD=north.localhost ./app-server db:migrate
+LEAVES_SHARD=south.localhost ./app-server db:migrate
+PORT=3000 ./app-server</pre>
+      <p>Open <a href="http://north.localhost:3000/entries">north</a> and create an entry. Open <a href="http://south.localhost:3000/entries">south</a>. Its list should still be empty. Reload north to see the saved entry. A request to <code>localhost:3000</code> returns HTTP 421.</p>
+      <p>Use unique lowercase hostnames without ports. Separate pairs with commas and omit spaces. Give each host a distinct database name of up to 63 ASCII letters, digits, underscores or hyphens. Local clients can choose any configured host. Use disposable data for this test.</p>
+      <h2>Run commands on one database</h2>
+      <p>Set <code>LEAVES_SHARD</code> to the exact configured hostname for a database command. The command stops if the name is missing or unknown. Leave it unset for the web server.</p>
+      <pre>LEAVES_SHARD=north.localhost ./app-server db:verify
+LEAVES_SHARD=north.localhost ./app-server db:schema:dump
+LEAVES_SHARD=south.localhost ./app-server dbconsole</pre>
+      <p>The dump above writes <code>db/schema-north.localhost.sql</code>. Use <code>SELECT current_database();</code> in the console to check the second database. Enter <code>\q</code> to exit.</p>
+      <p>Back up and migrate each database separately. Check each one with the runtime login. If one migration fails, earlier migrations on other databases remain in effect. For <a href="#replicas">replica reads</a>, grant access in each database and run <code>db:replica:check</code> for each host.</p>
+      <h2>Configure HTTPS</h2>
+      <p>Follow <a href="#deployment">Deployment</a> to build the gateway and prepare the app key, certificates and user files. Use a different user file for each host. Replace the sample paths and hostnames. Save this list in <code>secrets/gateways.json</code>.</p>
+      <pre>[
+  {
+    "LEAVES_ORIGIN": "https://north.example.org:8443",
+    "LEAVES_LISTEN": "0.0.0.0:8443",
+    "LEAVES_USERS": "/run/secrets/north.users",
+    "LEAVES_CERT": "/run/secrets/north.pem",
+    "LEAVES_KEY": "/run/secrets/north.key",
+    "LEAVES_MONITOR_PORT": "9394"
+  },
+  {
+    "LEAVES_ORIGIN": "https://south.example.org:9443",
+    "LEAVES_LISTEN": "0.0.0.0:9443",
+    "LEAVES_USERS": "/run/secrets/south.users",
+    "LEAVES_CERT": "/run/secrets/south.pem",
+    "LEAVES_KEY": "/run/secrets/south.key",
+    "LEAVES_MONITOR_PORT": "9395"
+  }
+]</pre>
+      <p>Set the production PostgreSQL variables. Use databases that you have already migrated. Check the mapping before startup. A change to a mapping can expose another host’s records.</p>
+      <pre>unset PGDATABASE LEAVES_SHARD
+export LEAVES_ENV=production PORT=3000
+export LEAVES_GATE_FILE="$PWD/secrets/gate"
+export LEAVES_SESSION_STORE=database
+export LEAVES_SHARDS='north.example.org=ledger_north,south.example.org=ledger_south'
+python3 scripts/serve.py --gateways secrets/gateways.json</pre>
+      <p>Each gateway checks the incoming host and supplies its configured origin to the app. Client headers cannot override the selection. Keep the app port and key private. A gateway with the shared key has access to every shard.</p>
+      <p>The launcher requires one gateway for each host. It ignores global gateway profile settings in this mode. Put optional <a href="#monitoring">monitor ports</a> and <a href="#mailboxes">mailbox settings</a> in each profile. Give each relay a separate key. The launcher stops the service if a gateway or the app exits.</p>
+      <h2>Plan for workers and connections</h2>
+      <p>With registered jobs, add <code>--worker-seconds 30</code>. For incoming mail, use <code>--mailbox-seconds 5</code>. Each enabled worker runs separately for each database. A missing worker stops startup. Set the target host when you enqueue work or revoke sessions.</p>
+      <p>The web app shares its worker limit across hosts. Each host can keep up to <code>LEAVES_DB_POOL</code> primary connections and the same number on the standby. Add one primary connection for each running worker. With two hosts and a pool size of four, allow eight primary web connections.</p>
+      <p>To return to a single database, stop the service. Unset both shard variables. Set <code>PGDATABASE</code> and the single gateway variables. Start the launcher without <code>--gateways</code>. This change keeps the other databases intact.</p>
+    </article>
     <article id="replicas">
       <h1>Read replicas</h1>
       <p>A read replica is a second database server that applies changes from the primary. A native PostgreSQL app can send page and record queries to one replica. The primary handles all writes.</p>
@@ -653,9 +708,10 @@ export LEAVES_ENV=production
       <h2>Limit concurrent requests</h2>
       <p>The native web server uses up to four workers by default. Each request reserves one pool slot until its callbacks finish. The server opens extra connections on demand. It clears session settings and temporary tables before reuse. It closes connections that still have an open transaction or fail the reset.</p>
       <pre>export LEAVES_DB_POOL=2
-python3 scripts/serve.py --worker-seconds 30</pre>
-      <p>Set the <a href="#deployment">gateway variables</a> first. Use a whole number from 1 through 32 within the Blood worker limit. An invalid setting stops startup. The example reserves capacity for two web requests. Allow one more connection for the job process. Add the capacity of all servers when you size the database.</p>
+python3 scripts/serve.py</pre>
+      <p>Set the <a href="#deployment">gateway variables</a> first. Use a whole number from 1 through 32 within the Blood worker limit. An invalid setting stops startup. The example reserves capacity for two web requests. Allow one more connection for each running job process. Add the capacity of all servers when you size the database.</p>
       <p>When all workers are busy, another request can receive HTTP 503. Try a read again after the delay in <code>Retry-After</code> if present. Check saved records before repeating a write. Set the limit to 1 for code that requires serial request handling. SQLite and the development driver keep their existing request handling.</p>
+      <p>For separate records on each host, configure <a href="#shards">database shards</a>.</p>
       <p>Use a <a href="#replicas">read replica</a> to serve pages and records from a PostgreSQL standby.</p>
       <h2>Use the Blood driver for development</h2>
       <p>Create an empty database and an account that can create tables, functions and triggers in its schema. Set <code>LEAVES_DATABASE_URL</code> through your local environment. Use a separate database for each app. The URL below assumes a local server and a user named <code>leaves</code>. If the server requires a password, supply a URL with percent-encoded credentials through your secret manager.</p>
@@ -970,7 +1026,7 @@ leaves server</pre>
       <h1>Dates and currency</h1>
       <p>A visit has a calendar date and a cost. An expense has a date and an amount. Change your browser language to change the display. The saved date, amount and currency stay the same.</p>
       <h2>Save an expense</h2>
-      <p>Start in a new directory with Leaves 0.37. Generate an expense form with a US dollar amount.</p>
+      <p>Start in a new directory with Leaves 0.38. Generate an expense form with a US dollar amount.</p>
       <pre>leaves new ledger
 cd ledger
 leaves g scaffold Expense spent_on:date amount:money:USD description:string
@@ -1185,6 +1241,7 @@ X-Leaves-Envelope-To: tasks+1@inbox.example.invalid</pre>
     </article>
     <article id="examples">
       <h1>Example projects</h1>
+      <p>Try <a href="#shards">database shards</a> with Journal or Board. Seed both development databases. Post a reply or complete a task on north. Check that south stays unchanged.</p>
       <p>With the native database builds, open the feed or board and check which server handled the request. See <a href="#replicas">Read replicas</a>.</p>
       <p>Compare the <a href="#hosts">review hosts</a>. Open <a href="http://localhost:3100/review">comments</a> or <a href="http://localhost:3200/review">tasks</a>. Change the host to <code>desk.localhost</code> to edit the same records.</p>
       <p>Open the same visit or expense in two tabs to try <a href="#locking">optimistic locking</a>. When you update an existing item in JSON, include its <code>lock_version</code>.</p>
@@ -1262,7 +1319,7 @@ export PORT=3000
 ./app-server db:migrate
 ./app-server db:verify
 python3 scripts/serve.py</pre>
-      <p>Use the exact browser origin without a trailing slash. Expose only the HTTPS port. The launcher waits up to 30 seconds for the app to bind the configured local port. If the port is in use, the gateway stays off. Keep the Blood listener on loopback. A supervisor should restart the launcher after failure. It stops the other server if either process exits. For apps with jobs, add <code>--worker-seconds 30</code> to the launcher. It runs one worker at a time. Mail delivery needs a separate invocation.</p>
+      <p>Use the exact browser origin without a trailing slash. Expose only the HTTPS port. The launcher waits up to 30 seconds for the app to bind the configured local port. If the port is in use, the gateway stays off. Keep the Blood listener on loopback. A supervisor should restart the launcher after failure. It stops the other server if either process exits. For apps with jobs, add <code>--worker-seconds 30</code> to the launcher. The launcher checks the worker before startup. Mail delivery needs a separate invocation.</p>
       <p>Production rejects local Basic authentication, automatic migrations, seeding and rollback. An existing database needs a <a href="#recovery">tested backup</a> before migration. A production collection returns at most 100 rows by default. Pass a limit up to 1000 to override it.</p>
       <p>Set up <a href="#monitoring">monitoring</a> before starting the launcher to check readiness, response times and queues.</p>
     </article>
@@ -1480,6 +1537,7 @@ leaves build</pre>
       <tr><td>LEAVES_DATABASE</td><td>Override the database path. The default is development.sqlite3 in the working directory.</td></tr>
       <tr><td>LEAVES_DATABASE_URL</td><td>Connection URL for the <a href="#postgresql">Blood PostgreSQL driver</a>. Change it when switching between development and test databases.</td></tr>
       <tr><td>LEAVES_DB_POOL</td><td>Maximum simultaneous requests per native PostgreSQL web server. The default is 4 or the Blood worker limit, whichever is lower. See <a href="#postgresql">PostgreSQL</a>.</td></tr>
+      <tr><td>LEAVES_SHARDS, LEAVES_SHARD</td><td>Map hosts to <a href="#shards">database shards</a>. Set LEAVES_SHARD only for a command that targets one host.</td></tr>
       <tr><td>LEAVES_REPLICA_HOST, LEAVES_REPLICA_PORT, LEAVES_REPLICA_USER</td><td>Optional <a href="#replicas">read replica</a> for libpq. Set LEAVES_REPLICA_HOSTADDR if PGHOSTADDR is set.</td></tr>
       <tr><td>PGHOST, PGUSER, PGDATABASE, PGSSLMODE</td><td>Use the <a href="#postgresql">native client settings</a> for libpq apps. Production also requires PGSSLROOTCERT and PGPASSFILE.</td></tr>
       <tr><td>LEAVES_ACCESS_LOG</td><td>Set to <code>json</code> for gateway request logs. Off by default.</td></tr>
@@ -1488,6 +1546,7 @@ leaves build</pre>
       <p>Use <code>leaves about</code> to verify the environment. The local HTTP server has no TLS. Use disposable credentials only.</p>
       <h2>Test the framework</h2>
       <p>Run <code>make test</code> in the Leaves source directory. The Python integration test compiles a temporary project and runs it on a local port. Run <code>make test-postgres</code> as a non-root user with PostgreSQL 15 tools on PATH. It creates a temporary server with three databases and checks the blog and both examples.</p>
+      <p>Run <code>make test-shards</code> to check host selection, workers, mail, sessions and standby reads on both HTTPS examples. Install the tools for the replica and native tests first.</p>
       <p>Use <code>make test-replica</code> with <code>pg_basebackup</code> to check both examples with a temporary standby.</p>
       <p>For the native adapter, run <code>make test-libpq</code>. Install libpq, the client headers, OpenSSL 3 and the gateway build tools first. The test uses a temporary certificate. It checks concurrent requests, shared sessions across gateway processes, session cleanup, overload, startup failure and a restore to an empty database.</p>
     </article>
@@ -1545,6 +1604,8 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.38.0</h2>
+      <p>Route each configured HTTPS host to its own <a href="#shards">PostgreSQL database</a>. Use a separate gateway for each origin. The launcher verifies each database and each requested worker before startup. Update the server, native adapter, gateway and launcher together. Both examples retain the 0.37 schema.</p>
       <h2>0.37.0</h2>
       <p>Send eligible GET requests to a PostgreSQL <a href="#replicas">read replica</a>. Check the read source in gateway metrics. Update the server, libpq adapter, router, launcher and gateway together. Neither example needs a migration from 0.36.</p>
       <h2>0.36.0</h2>

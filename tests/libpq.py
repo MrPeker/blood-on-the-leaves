@@ -41,16 +41,18 @@ def monitor(port, path, status=200):
 
 
 @contextmanager
-def service(app, env, call, *, stderr=None):
+def service(app, env, call, *, stderr=None, gateways=None, jobs=True):
     cmd = [
         sys.executable,
         "scripts/serve.py",
         "--gateway",
         GATEWAY,
-        "--worker-seconds",
-        "1",
     ]
-    if env.get("LEAVES_MAILBOX_KEY_FILE"):
+    if jobs:
+        cmd.extend(["--worker-seconds", "1"])
+    if gateways:
+        cmd.extend(["--gateways", gateways])
+    if gateways or env.get("LEAVES_MAILBOX_KEY_FILE"):
         cmd.extend(["--mailbox-seconds", "1"])
     proc = subprocess.Popen(cmd, cwd=app, env=env, stderr=stderr)
     try:

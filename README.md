@@ -2,7 +2,7 @@
 
 Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite by default. You can generate a PostgreSQL application for development and testing.
 
-[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.37.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.37.0/leaves-0.37.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
+[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.38.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.38.0/leaves-0.38.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
 
 ## Run a blog
 
@@ -332,6 +332,23 @@ Each eligible GET checks the flushed log position on the primary. If the standby
 
 Keep page and resource GET handlers read-only. Custom handlers use the primary unless you set `replica: true` on a GET endpoint. Each worker can open one connection to each server. Use `leaves_database_reads_total` to measure how often the primary handles these reads.
 
+## Select a PostgreSQL database by host
+
+A shard holds records for one host. Use the same libpq app and schema for both databases on one PostgreSQL server. Configure the connection and password file for each database. Start with empty development databases.
+
+```sh
+unset PGDATABASE LEAVES_SHARD
+export LEAVES_ENV=development
+export LEAVES_SHARDS='north.localhost=ledger_north,south.localhost=ledger_south'
+LEAVES_SHARD=north.localhost ./app-server db:migrate
+LEAVES_SHARD=south.localhost ./app-server db:migrate
+PORT=3000 ./app-server
+```
+
+Open `north.localhost:3000` and `south.localhost:3000`. The server selects the database before each request. Unlisted hosts receive HTTP 421. Local clients can set any host. Keep development data disposable.
+
+Set `LEAVES_SHARD` for each database command. Leave it unset for the web server. In production, configure one HTTPS gateway per origin. See [Database shards](https://leaves.mrpeker.com/docs#shards) for the gateway file, worker settings and connection limits.
+
 ## Try the example projects
 
 The [field journal](https://github.com/MrPeker/leaves-journal) displays the latest posts with their labels and comments. The [project board](https://github.com/MrPeker/leaves-board) groups tasks by project. You can add notes to either record. A job closes the tasks for a project.
@@ -394,6 +411,7 @@ Run `leaves assets:precompile` to export the files and inspect `public/assets/.m
 - Run `make test-reload` to test the development server, failed builds, startup recovery and shutdown.
 - Run `make test-postgres` with PostgreSQL 15 tools on PATH as a non-root user. It starts a temporary cluster on loopback and runs the HTTP suite and both examples.
 - Run `make test-examples` to generate, build and test both applications over HTTP.
+- Run `make test-shards` to check database selection, HTTPS sessions, standby reads, workers, incoming mail and restarts across two hosts.
 - Run `make test-replica` with PostgreSQL 15 and `pg_basebackup`. It checks replica routing, replay delays, outages and recovery in both HTTPS examples.
 - Run `make test-libpq` with the PostgreSQL development files, OpenSSL 3 and the gateway build tools. It checks TLS, concurrent requests, overload, session cleanup, both examples, the production launcher and a database restore.
 - `make dist` rebuilds the downloadable source archive from the project. No local databases, executables or credentials are packaged.
@@ -516,7 +534,9 @@ Leaves and the two examples use the [MIT + No Capture License, version 1.1](LICE
 
 ## Upgrading
 
-Install 0.37 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
+Install 0.38 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
+
+Version 0.38 adds host selection for separate PostgreSQL databases. Update the native adapter, server, `config/shards.blood`, gateway and launcher together. The launcher checks each requested worker before startup. Neither example needs a schema change from 0.37.
 
 Version 0.37 adds optional replica reads for libpq. Update the server, native adapter, routing, launcher and gateway together. Both examples keep the 0.36 schema. Run `leaves db:replica:check` before enabling a standby.
 
@@ -544,9 +564,9 @@ The design draws on the [Rails guides](https://guides.rubyonrails.org/). Leaves 
 
 | Area | Available now | Remaining work |
 | --- | --- | --- |
-| Models | Typed CRUD, optimistic locking, filters, association preloading, read-only association chains, many-to-many links with extra fields and ID lists, optional links with deletion rules, polymorphic references with one or many children, one-to-one and collection writes, optional child replacement, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination and constraints | Adding parent types without a schema change, independent databases, sharding and multiple replicas |
+| Models | Typed CRUD, optimistic locking, filters, association preloading, read-only association chains, many-to-many links with extra fields and ID lists, optional links with deletion rules, polymorphic references with one or many children, one-to-one and collection writes, optional child replacement, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination and constraints | Adding parent types without a schema change, independent database clusters, cross-database associations and multiple replicas |
 | Controllers and views | Singular, multi-level nested and shallow resource routes, host and subdomain rules, prefixes, action filters, named paths, polymorphic paths and URLs, standalone pages, HTML forms, JSON, PATCH, custom routes, local and shared HTTPS sessions, origin checks, one-time notices, English and Turkish pages, calendar dates, fixed-currency amounts, translation helpers and development page refresh | Mounted engines, time zones, variable decimal scales and code reload within a running process |
-| Operations | SQLite and PostgreSQL migrations, pooled PostgreSQL connections with verified TLS and optional standby reads, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery, a service launcher, JSON access logs, health checks and local Prometheus metrics | Multi-node orchestration, distributed tracing, alerts and disaster recovery drills at scale |
+| Operations | SQLite and PostgreSQL migrations, pooled PostgreSQL connections with verified TLS, host-based sharding and optional standby reads, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery, a service launcher, JSON access logs, health checks and local Prometheus metrics | Multi-node orchestration, distributed tracing, alerts and disaster recovery drills at scale |
 | Other Rails components | Shared layout, fingerprinted assets, automatic stylesheet updates, CSS and script references, binary attachments, inbound mailboxes, outgoing mail queue, sendmail adapter, cache, inline formatting, named and per-record WebSocket subscriptions, ordered JSON broadcasts, transactional channel actions and reader/editor roles | Provider-specific mail adapters, automatic replies, visual editor, durable event delivery and replay, account recovery, per-record permissions |
 
 This release is experimental. It has no independent security audit, load certification or high-availability guarantee. Only the tested compiler version is supported. The Blood project describes its runtime as pre-alpha. See the [upstream notes](https://github.com/anomalyco/blood/tree/v0.0.26) before using it.

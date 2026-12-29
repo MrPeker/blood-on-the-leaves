@@ -1,6 +1,7 @@
-"""Run one Blood application and its HTTPS gateway under a process manager."""
+"""Run one Blood application and its HTTPS gateways under a process manager."""
 
 import argparse
+import json
 import os
 import signal
 import subprocess
@@ -8,6 +9,92 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
+
+PROFILE_KEYS = (
+    "LEAVES_ORIGIN",
+    "LEAVES_LISTEN",
+    "LEAVES_USERS",
+    "LEAVES_CERT",
+    "LEAVES_KEY",
+    "LEAVES_MONITOR_PORT",
+    "LEAVES_MAILBOX_KEY_FILE",
+    "LEAVES_MAILBOX_DOMAIN",
+    "LEAVES_MAILBOX_SENDERS",
+)
+
+
+def check_path(parser, env, key):
+    path = Path(env.get(key, ""))
+    if not path.is_absolute() or not path.is_file():
+        parser.error(f"Set {key} to an absolute file path")
+
+
+def unique_settings(entries):
+    values = dict(entries)
+    if len(values) != len(entries):
+        raise ValueError("Duplicate gateway setting")
+    return values
+
+
+def profiles(parser, adapter, path):
+    shards = os.environ.get("LEAVES_SHARDS")
+    if "LEAVES_SHARD" in os.environ:
+        parser.error("Unset LEAVES_SHARD when starting the server")
+    if shards is None:
+        if path is not None:
+            parser.error("--gateways requires LEAVES_SHARDS")
+        items = [{k: os.environ[k] for k in PROFILE_KEYS if os.environ.get(k)}]
+    else:
+        if adapter != "libpq" or not path or "PGDATABASE" in os.environ:
+            parser.error("LEAVES_SHARDS requires libpq, --gateways and no PGDATABASE")
+        try:
+            items = Path(path).read_text(encoding="utf-8")
+            items = json.loads(items, object_pairs_hook=unique_settings)
+        except (OSError, ValueError):
+            parser.error("Cannot read the gateway JSON file")
+        if not isinstance(items, list) or not items:
+            parser.error("Supply a nonempty list of gateway settings")
+    targets = {}
+    listeners = set()
+    for item in items:
+        if not isinstance(item, dict) or any(
+            k not in PROFILE_KEYS or not isinstance(v, str) or not v or "\0" in v
+            for k, v in item.items()
+        ):
+            parser.error("Invalid gateway settings")
+        for key in ("LEAVES_USERS", "LEAVES_CERT", "LEAVES_KEY"):
+            check_path(parser, item, key)
+        if "LEAVES_MAILBOX_KEY_FILE" in item:
+            check_path(parser, item, "LEAVES_MAILBOX_KEY_FILE")
+        listen = item.get("LEAVES_LISTEN")
+        if not listen or listen in listeners:
+            parser.error("Set a distinct LEAVES_LISTEN for each gateway")
+        listeners.add(listen)
+        raw = item.get("LEAVES_ORIGIN", "")
+        try:
+            origin = urlsplit(raw)
+            host = origin.hostname
+            port = origin.port
+        except ValueError:
+            parser.error("Invalid LEAVES_ORIGIN")
+        if not host or raw != "https://" + origin.netloc or origin.username is not None:
+            parser.error("Set LEAVES_ORIGIN to an HTTPS origin")
+        if shards is not None:
+            if (
+                port == 0
+                or origin.netloc != host + (f":{port}" if port else "")
+                or host in targets
+            ):
+                parser.error("Each shard requires a unique lowercase origin host")
+            targets[host] = item
+        else:
+            targets[""] = item
+    if shards is not None and sorted(targets) != sorted(
+        pair.partition("=")[0] for pair in shards.split(",")
+    ):
+        parser.error("Supply one gateway for each host in LEAVES_SHARDS")
+    return targets
 
 
 def stop(process):
@@ -23,6 +110,9 @@ def stop(process):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--gateway", default="leaves-gateway")
+    parser.add_argument(
+        "--gateways", metavar="FILE", help="JSON list of HTTPS settings for each shard"
+    )
     parser.add_argument("--worker-seconds", type=int)
     parser.add_argument("--mailbox-seconds", type=int)
     args = parser.parse_args()
@@ -40,18 +130,11 @@ def main():
     database_files = (
         ("LEAVES_DATABASE",) if adapter == "sqlite" else ("PGSSLROOTCERT", "PGPASSFILE")
     )
-    for key in (
-        *database_files,
-        "LEAVES_GATE_FILE",
-        "LEAVES_USERS",
-        "LEAVES_CERT",
-        "LEAVES_KEY",
-    ):
-        path = Path(os.environ.get(key, ""))
-        if not path.is_absolute() or not path.is_file():
-            parser.error(f"Set {key} to an absolute file path")
-    if not all(os.environ.get(k) for k in ("LEAVES_LISTEN", "LEAVES_ORIGIN", "PORT")):
-        parser.error("Set LEAVES_LISTEN, LEAVES_ORIGIN and PORT")
+    for key in (*database_files, "LEAVES_GATE_FILE"):
+        check_path(parser, os.environ, key)
+    if not os.environ.get("PORT"):
+        parser.error("Set PORT")
+    targets = profiles(parser, adapter, args.gateways)
     if adapter == "sqlite":
         subprocess.run(
             [
@@ -62,17 +145,36 @@ def main():
             ],
             check=True,
         )
-    app_env = {
-        k: v for k, v in os.environ.items() if not k.startswith("LEAVES_MAILBOX_")
+    shared = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in PROFILE_KEYS and not k.startswith("LEAVES_MAILBOX_")
     }
-    subprocess.run(["./app-server", "db:verify"], env=app_env, check=True)
-    if args.mailbox_seconds or os.environ.get("LEAVES_MAILBOX_KEY_FILE"):
-        subprocess.run(
-            ["./app-server", "mailbox:status"],
-            env=app_env,
-            check=True,
-            stdout=subprocess.DEVNULL,
-        )
+    app_env = {
+        k: v
+        for k, v in shared.items()
+        if k not in ("LEAVES_SESSION_STORE", "LEAVES_ACCESS_LOG")
+    }
+    tasks = {}
+    for host, profile in targets.items():
+        env = {**app_env, "LEAVES_SHARD": host} if host else app_env
+        checks = ["db:verify"]
+        if args.worker_seconds:
+            checks.append("jobs:status")
+        if args.mailbox_seconds or profile.get("LEAVES_MAILBOX_KEY_FILE"):
+            checks.append("mailbox:status")
+        for command in checks:
+            result = subprocess.run(
+                ["./app-server", command],
+                env=env,
+                check=False,
+                stdout=subprocess.DEVNULL,
+            )
+            if result.returncode:
+                sys.exit(f"{host or 'default'} {command} failed. Stopping startup.")
+        for name, seconds in schedules.items():
+            if seconds is not None:
+                tasks[host, name] = (env, seconds)
     stopping = False
 
     def shutdown(*_):
@@ -106,7 +208,7 @@ def main():
                 time.sleep(0.05)
         gateway_env = {
             k: v
-            for k, v in os.environ.items()
+            for k, v in shared.items()
             if not k.startswith(
                 (
                     "PG",
@@ -114,28 +216,32 @@ def main():
                     "LEAVES_DB_POOL",
                     "LEAVES_REPLICA_",
                     "LEAVES_READY_DIR",
+                    "LEAVES_SHARD",
                 )
             )
         }
-        children.append(subprocess.Popen([args.gateway], env=gateway_env))
-        due = dict.fromkeys(schedules, time.monotonic())
+        for profile in targets.values():
+            children.append(
+                subprocess.Popen([args.gateway], env={**gateway_env, **profile})
+            )
+        due = dict.fromkeys(tasks, time.monotonic())
         while not stopping:
             if any(child.poll() is not None for child in children):
                 sys.exit("A server exited. Stopping the service.")
-            for name, seconds in schedules.items():
-                if seconds is None:
-                    continue
-                worker = workers.get(name)
+            for key, (env, seconds) in tasks.items():
+                host, name = key
+                worker = workers.get(key)
                 if worker is not None and worker.poll() is not None:
                     if worker.returncode:
                         print(
-                            f"{name}:work failed. Check {name}:status.", file=sys.stderr
+                            f"{host or 'default'} {name}:work failed. Check {name}:status.",
+                            file=sys.stderr,
                         )
-                    del workers[name]
-                    due[name] = time.monotonic() + seconds
-                if name not in workers and time.monotonic() >= due[name]:
-                    workers[name] = subprocess.Popen(
-                        ["./app-server", f"{name}:work"], env=app_env
+                    del workers[key]
+                    due[key] = time.monotonic() + seconds
+                if key not in workers and time.monotonic() >= due[key]:
+                    workers[key] = subprocess.Popen(
+                        ["./app-server", f"{name}:work"], env=env
                     )
             time.sleep(0.25)
     finally:

@@ -40,6 +40,7 @@ paths = [
     "tests/postgres.py",
     "tests/libpq.py",
     "tests/replica.py",
+    "tests/shards.py",
     "examples/build.sh",
     "examples/import.in",
     "examples/review.in",

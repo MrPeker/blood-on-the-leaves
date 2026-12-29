@@ -99,8 +99,7 @@ func (g *gateway) relay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Header.Set("X-Leaves-Relay", "1")
-	req.Header.Set("X-Leaves-Role", "editor")
-	req.Header.Set("Authorization", "Gateway "+g.key)
+	backendIdentity(req, g.key, g.host, "editor")
 	req.Header.Set("Content-Type", "application/json")
 	res, err := g.proxy.Transport.RoundTrip(req)
 	if err != nil {

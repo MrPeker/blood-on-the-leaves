@@ -1,6 +1,6 @@
 # Field journal
 
-An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.37 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
+An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.38 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
 Run these commands from this directory. Seed a new database once.
 
@@ -342,6 +342,24 @@ Use this option with the native build above. The default checkout uses SQLite. F
 
 Run `leaves db:replica:check`. Start the HTTPS service with monitoring enabled. Sign in and open `/read` and `/review`. Edit a post and reload the page. Check `leaves_database_reads_total` on the local metrics port. The primary handles writes and reads that cannot use the standby.
 
+### Use separate databases for two hosts
+
+Use the native build above with two new development databases on the same PostgreSQL server. Configure the connection and password file for both names. Run these commands in the native application directory.
+
+```sh
+unset PGDATABASE LEAVES_SHARD
+export LEAVES_ENV=development
+export LEAVES_SHARDS='north.localhost=journal_north,south.localhost=journal_south'
+leaves build
+LEAVES_SHARD=north.localhost ./app-server db:seed
+LEAVES_SHARD=south.localhost ./app-server db:seed
+PORT=3100 ./app-server
+```
+
+Open [north](http://north.localhost:3100/read) and [south](http://south.localhost:3100/read) in separate tabs. Post a quick reply to the first entry on north. Reload both tabs. Only north should show the change. Both hosts have their own record 1.
+
+Use [Database shards](https://leaves.mrpeker.com/docs#shards) for HTTPS and access controls. For one database, unset `LEAVES_SHARDS` and restore `PGDATABASE`.
+
 ## Import posts and comments
 
 Run this command on a new local database. Each array item starts a [savepoint](https://leaves.mrpeker.com/docs#callbacks). A savepoint lets the server undo one group of writes and continue with the next group.
@@ -387,7 +405,7 @@ To send a notice to everyone on the feed, run this command with the same databas
 
 A notice appears as plain text. It does not reload the page. New subscribers receive future messages only. The database retains up to 256 messages across all channels. Keep sensitive data out of messages and shell arguments. See [live updates](https://leaves.mrpeker.com/docs#access).
 
-Back up the database. Update the application and gateway together to 0.37. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
+Back up the database. Update the application, launcher and gateway together to 0.38. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
 
 Open `/read` over HTTPS. Run `./app-server broadcast JournalChannel` in the same database environment to refresh connected pages. Run `./app-server broadcast ReviewChannel` to notify subscribers to the editor-only channel. The feed does not subscribe to that channel.
 

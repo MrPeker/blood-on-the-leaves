@@ -1,0 +1,79 @@
+namespace leaves
+
+priv const PG_SHARDS: str = r###"namespace app
+
+priv struct Shard {
+    host: str,
+    database: str,
+}
+
+priv fn shard_database(value: str) -> bool {
+    if value.is_empty() || value.len() > 63 { return false }
+    for c in value.chars() {
+        if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '-') { return false }
+    }
+    true
+}
+
+// Resolve only configured names. Never turn a request header into a database name.
+priv fn shard_map(value: str) -> Vec<Shard> fails { sql.Error } {
+    if value.is_empty() || value.starts_with(",") || value.ends_with(",") || value.contains(",,") { fail .Usage }
+    let shards: Vec<Shard> = []
+    for item in value.split(",") {
+        let parts = item.split("=")
+        if parts.len() != 2 || parts[0].is_empty() || parts[0].contains(":") || route_hostname(parts[0]) != parts[0]
+            || !shard_database(parts[1]) { fail .Usage }
+        for other in shards {
+            if other.host == parts[0] || other.database == parts[1] { fail .Usage }
+        }
+        shards.push(Shard { host: parts[0].clone(), database: parts[1].clone() })
+    }
+    shards
+}
+
+priv fn configured_shards(server: bool) -> Vec<Shard> needs { std.sys.Env, std.sys.Stdio } fails { sql.Error } {
+    let selected = std.sys.Env.var("LEAVES_SHARD")
+    let database = std.sys.Env.var("PGDATABASE")
+    let .Some(value) = std.sys.Env.var("LEAVES_SHARDS") else {
+        if selected.is_some() || (database ?? "").is_empty() {
+            std.sys.Stdio.eprintln("Set PGDATABASE or configure LEAVES_SHARDS. Unset LEAVES_SHARD for a single database.")
+            fail .Usage
+        }
+        return [Shard { host: "", database: database ?? "" }]
+    }
+    if database.is_some() || (server && selected.is_some()) {
+        std.sys.Stdio.eprintln("Unset PGDATABASE for sharded applications. Unset LEAVES_SHARD when starting the server.")
+        fail .Usage
+    }
+    let shards = shard_map(value) ?? {
+        std.sys.Stdio.eprintln("Use unique lowercase hosts and distinct database names in LEAVES_SHARDS. Example: north.localhost=app_north,south.localhost=app_south")
+        fail .Usage
+    }
+    if server { return shards }
+    for shard in shards {
+        if selected == .Some(shard.host.clone()) { return [shard.clone()] }
+    }
+    std.sys.Stdio.eprintln("Set LEAVES_SHARD to a host from LEAVES_SHARDS for this command.")
+    fail .Usage
+}
+
+priv fn shard_index(shards: Vec<Shard>, authority: str) -> Option<u64> {
+    let host = route_hostname(authority)
+    if host.is_empty() { return .None }
+    for i in 0..shards.len() {
+        if shards[i].host == host { return .Some(i) }
+    }
+    .None
+}
+
+test "a request can only select a configured shard" {
+    let shards = shard_map("north.localhost=app_north,south.localhost=app_south")?
+    assert shard_index(shards, "SOUTH.localhost.:3100") == .Some(1u64)
+    assert shard_index(shards, "other.localhost").is_none()
+    assert shard_index(shards, "").is_none()
+    assert shard_index(shards, "north.localhost:0").is_none()
+    for bad in ["", "a=one,a=two", "a=one,b=one", "a=one,", "A=one", "a:80=db", "a.=db", "a=", "a=../test", "a=one,,b=two", "a=b=c"] {
+        assert (try shard_map(bad)).is_err()
+    }
+}
+"###

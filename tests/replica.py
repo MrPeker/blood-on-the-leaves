@@ -31,7 +31,7 @@ def caught_up(writer, replica):
 
 
 @contextmanager
-def standby(base, databases):
+def standby(base, databases, *, additional=()):
     primary = {**ENV, **databases["journal"]}
     password = secrets.token_urlsafe(24)
     subprocess.run(
@@ -43,14 +43,14 @@ def standby(base, databases):
         capture_output=True,
         timeout=10,
     )
-    for name in ("journal", "board"):
+    for name, database in (("journal", "journal"), ("board", "board"), *additional):
         tables = ["leaves_revision", "leaves_streams", "leaves_cache"]
         for model in (base / name / "app/models").glob("*.blood"):
             tables.extend([model.stem, "leaves_files_" + model.stem])
         tables.append(
             "leaves_live_comments" if name == "journal" else "leaves_live_tasks"
         )
-        env = {**ENV, **databases[name]}
+        env = {**ENV, **databases[database]}
         psql(
             env,
             "GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_system() TO leaf_reader",
@@ -240,7 +240,10 @@ def verify(base, databases, settings, replica, switch, name):
         caught_up(primary, secondary)
         run()
     log = base / f"{name}.log"
-    with log.open("w") as output, service(app, config, call, stderr=output):
+    with (
+        log.open("w") as output,
+        service(app, config, call, stderr=output, jobs=not journal),
+    ):
         reader, editor = [
             call("POST", "/session", 303, data={"user": role, "password": password})
             for role in ("reader", "editor")

@@ -109,8 +109,7 @@ func (g *gateway) poll(ctx context.Context, client *http.Client, named bool, his
 	if err != nil {
 		return
 	}
-	r.Header.Set("Authorization", "Gateway "+g.key)
-	r.Header.Set("X-Leaves-Role", "reader")
+	backendIdentity(r, g.key, g.host, "reader")
 	if named {
 		r.Header.Set("X-Leaves-Poll", "channels")
 	}
