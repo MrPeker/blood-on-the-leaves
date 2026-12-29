@@ -158,7 +158,13 @@ Open `/posts/1/comments/1` on your HTTPS host with a fresh sample database. The 
 
 Run `./app-server broadcast CommentsChannel 1` with the same database settings to refresh this detail page. Omit the ID to refresh the full list instead. An unknown record makes the command fail.
 
-Back up your 0.15 database. Update the application and gateway together to 0.16. Run `leaves db:migrate` to install record counters and triggers. Check the installation with `leaves db:verify`. Skip the seed script.
+Sign in as an editor over HTTPS. Open `/read`. Enter a quick reply below an entry and select **Post reply**. The journal uses your sign-in name. Replies must contain text and fit in 2,000 UTF-8 bytes. Other readers see the saved reply after the next update.
+
+An incoming update waits while you type. A rejected reply stays in the form. After a connection failure, check the entry before you submit again. The client never resends a reply automatically.
+
+See `app/channels/comments_channel.blood` for the handler. The channel accepts the entry ID as a decimal string and the body as text.
+
+Back up the database. Update the application and gateway together to 0.17. This release adds no tables to 0.16. Run `leaves db:migrate` to install any missing counters and triggers. Check the installation with `leaves db:verify`. Skip the seed script.
 
 Open `/read` over HTTPS. Run `./app-server broadcast JournalChannel` in the same database environment to refresh connected pages. Run `./app-server broadcast ReviewChannel` to notify subscribers to the editor-only channel. The feed does not subscribe to that channel.
 

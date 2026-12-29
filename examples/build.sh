@@ -33,6 +33,8 @@ case "$1" in
     leaves g nested Comment Label --via=subject
     leaves g channel JournalChannel Post Location Masthead Label
     leaves g channel CommentsChannel Comment --record
+    cp "$src/actions.in" app/channels/comments_channel.blood
+    leaves g action CommentsChannel reply post_id body
     leaves g channel ReviewChannel --editor-only
     leaves g controller Read
     model=comments
@@ -56,6 +58,9 @@ case "$1" in
     leaves g job CloseProject 'UPDATE tasks SET done=TRUE WHERE project_id=CAST(? AS BIGINT)'
     leaves g channel BoardChannel Project Brief Note
     leaves g channel TasksChannel Task --record
+    cp "$src/actions.in" app/channels/tasks_channel.blood
+    leaves g action TasksChannel move_task task_id done
+    leaves g action TasksChannel set_done done --record
     leaves g channel ReviewChannel --editor-only
     leaves g controller Board
     model=tasks
@@ -96,6 +101,14 @@ link = link.replace("@main_field", main_field).replace("@child_field", child_fie
 view.write_text(source.replace(signature, signature + " needs { sql.Db } fails { sql.Error }")
                 .replace(footer, footer + link.replace("@parent", parent).replace("@child", name)))
 handler.write_text(actions.replace(show, show + "?"))
+
+if name == "tasks":
+    task = Path("app/views/tasks.blood")
+    details = task.read_text()
+    if details.count(footer) != 1:
+        raise SystemExit("Expected a task detail footer")
+    task.write_text(details.replace(footer, footer + """
+    if links.allows(.Update) { body.push(app.tasks_channel.control(row, true)) }"""))
 
 config = Path("config/custom.blood")
 custom = config.read_text()

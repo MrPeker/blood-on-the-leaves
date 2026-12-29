@@ -1,0 +1,18 @@
+namespace app.comments_channel
+
+@derive(std.Json)
+priv struct Reply {
+    post_id: str,
+    body: str,
+}
+
+pub fn reply(mut tx: app.Transaction, event: app.ChannelAction) -> str needs { sql.Db } fails { sql.Error, http.Answered } {
+    let input = std.json.decode<Reply>(event.data) ?? fail app.reject(422)
+    let id = std.num.parse_i64(input.post_id) ?? fail app.reject(422)
+    if id <= 0 || input.body.trim().is_empty() || input.body.len() > 2000 { fail app.reject(422) }
+    let _ = app.resource_posts.find(id)?
+    let row = app.resource_comments.create_in(mut tx, app.resource_comments.Input {
+        post_id: id, author: event.user.clone(), body: input.body.trim().clone(),
+    })?
+    std.json.encode(row)
+}

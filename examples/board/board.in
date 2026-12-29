@@ -29,6 +29,7 @@ priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
                 shortcut = "<p><a href='$path'>Open recent task</a></p>"
             }
             let card = "<a class='task' data-read='${app.route_project_tasks(project.id).member(task.id)}' href='${app.route_project_tasks(project.id).edit_path(task.id)}'>${html.escape_text(task.title)}</a><a href='${app.route_task_notes(task.id).base}'>Task notes</a>"
+            card.push(app.tasks_channel.control(task, false))
             if task.done {
                 closed.push(card)
             } else {

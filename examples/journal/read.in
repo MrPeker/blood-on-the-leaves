@@ -46,7 +46,8 @@ priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
             }
             body.push("<blockquote>${html.escape_text(reply.body)}<cite>${html.escape_text(reply.author)}</cite><a href='${app.route_comment_labels(reply.id).base}'>Labels</a></blockquote>")
         }
-        body.push("<a href='${app.route_post_comments(post.id).new_path()}'>Comment on entry #${post.id}</a></section>")
+        body.push("<a href='${app.route_post_comments(post.id).new_path()}'>Comment on entry #${post.id}</a>")
+        body.push("<form hidden method='post' data-channel='CommentsChannel' data-live-action='reply'><input type='hidden' name='post_id' value='${post.id}'><label>Quick reply<textarea name='body' required maxlength='2000'></textarea></label><button>Post reply</button><span role='status'></span></form></section>")
     }
     app.layout(200, "Field journal", "$header$shortcut$body")
 }

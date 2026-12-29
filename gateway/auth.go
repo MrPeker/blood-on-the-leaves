@@ -35,6 +35,8 @@ type session struct {
 	until      time.Time
 	notice     atomic.Bool
 	revoked    chan struct{}
+	actionMu   sync.Mutex
+	actions    window
 }
 type window struct {
 	count int

@@ -137,6 +137,8 @@ func TestBoard(t *testing.T) {
 		req.Header.Set("X-Leaves-Poll", "channels")
 		req.Header.Set("X-Leaves-Channel", "TasksChannel")
 		req.Header.Set("X-Leaves-Ids", "1")
+		req.Header.Set("X-Leaves-Record", "1")
+		req.Header.Set("X-Leaves-Action", "set_done")
 		res, err := client.Do(req)
 		if err != nil {
 			t.Fatal(err)

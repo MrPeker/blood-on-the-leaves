@@ -76,10 +76,14 @@ for (const section of document.querySelectorAll('[data-collection]')) {
 
 if (location.protocol === 'https:') {
   const nav = document.querySelector('nav');
+  let editor = false;
+  let updateActions = () => {};
   const tr = navigator.language.startsWith('tr');
   fetch('/session', {headers:{Accept:'application/json'}}).then(async res => {
     if (!res.ok) return;
     const session = await res.json();
+    editor = session.role === 'editor';
+    updateActions();
     if (session.notice) {
       const flash = document.createElement('p');
       flash.setAttribute('role', 'status');
@@ -110,6 +114,58 @@ if (location.protocol === 'https:') {
       });
     }
     let active = true, last, timer, socket, heartbeat;
+    const forms = [...document.querySelectorAll('form[data-live-action]')];
+    const confirmed = new Set();
+    const identifierFor = form => JSON.stringify({channel: form.dataset.channel, id: live.dataset.record});
+    let pending, refresh = false;
+    const dirty = () => forms.some(form => [...form.elements].some(field =>
+      field.name && (field.type === 'checkbox' || field.type === 'radio'
+        ? field.checked !== field.defaultChecked : field.value !== field.defaultValue)));
+    const refreshIfReady = () => {
+      if (active && refresh && !pending && !dirty()) location.reload();
+    };
+    updateActions = () => {
+      for (const form of forms) {
+        const ready = editor && confirmed.has(identifierFor(form));
+        if (ready) form.hidden = false;
+        for (const field of form.elements) field.disabled = !ready || !!pending;
+      }
+    };
+    function finish(status) {
+      if (!pending) return;
+      const form = pending;
+      pending = null;
+      if (status === 200) form.reset();
+      const messages = {
+        200: 'Saved.', 403: 'You cannot make this change.', 404: 'This item is no longer available.',
+        409: 'The change conflicts with a saved record.', 422: 'Check the values and try again.',
+        429: 'Wait a minute before trying again.'
+      };
+      form.querySelector('[role=status]').textContent = messages[status] || 'Check the saved record before trying again.';
+      updateActions();
+      refreshIfReady();
+    }
+    for (const form of forms) {
+      form.addEventListener('input', refreshIfReady);
+      form.addEventListener('submit', event => {
+        event.preventDefault();
+        const identifier = identifierFor(form);
+        if (!editor || pending || !confirmed.has(identifier) || socket.readyState !== WebSocket.OPEN) return;
+        const args = Object.fromEntries(new FormData(form));
+        for (const field of form.querySelectorAll('[data-boolean]')) args[field.name] = field.value === 'true';
+        args.action = form.dataset.liveAction;
+        const frame = JSON.stringify({command:'message', identifier, data:JSON.stringify(args)});
+        const status = form.querySelector('[role=status]');
+        if (new TextEncoder().encode(frame).length > 4096) {
+          status.textContent = 'Shorten the message and try again.';
+          return;
+        }
+        pending = form;
+        status.textContent = 'Saving…';
+        updateActions();
+        try { socket.send(frame); } catch { finish(0); }
+      });
+    }
     function connect() {
       const url = 'wss://' + location.host + '/cable';
       const ws = channels.size ? new WebSocket(url, 'actioncable-v1-json') : new WebSocket(url);
@@ -132,12 +188,24 @@ if (location.protocol === 'https:') {
           for (const identifier of channels.keys()) {
             ws.send(JSON.stringify({command: 'subscribe', identifier}));
           }
-        } else if (channels.has(frame.identifier) && frame.type === 'reject_subscription' && live.dataset.record) {
+        } else if (channels.has(frame.identifier) && frame.type === 'confirm_subscription') {
+          confirmed.add(frame.identifier);
+          updateActions();
+        } else if (channels.has(frame.identifier) && frame.type === 'reject_subscription') {
+          confirmed.delete(frame.identifier);
+          updateActions();
+          if (!live.dataset.record) return;
           // A deletion during a disconnect has no final message.
           fetch(location.href, {headers:{Accept:'application/json'}}).then(res => {
             if (active && socket === ws && res.status === 404) location.reload();
           }).catch(() => ws.close());
         } else if (channels.has(frame.identifier) && frame.message) {
+          if ('action' in frame.message) {
+            if (pending && identifierFor(pending) === frame.identifier && pending.dataset.liveAction === frame.message.action) {
+              finish(frame.message.status);
+            }
+            return;
+          }
           if (frame.message.deleted) {
             channels.delete(frame.identifier);
             location.reload();
@@ -146,17 +214,26 @@ if (location.protocol === 'https:') {
           const previous = channels.get(frame.identifier);
           const revision = String(frame.message.revision);
           channels.set(frame.identifier, revision);
-          if (previous !== undefined && previous !== revision) location.reload();
+          if (previous !== undefined && previous !== revision) {
+            refresh = true;
+            refreshIfReady();
+          }
         }
       };
       ws.onclose = () => {
         if (socket !== ws) return;
         clearTimeout(heartbeat);
+        confirmed.clear();
+        finish(0);
+        updateActions();
         if (active) timer = setTimeout(connect, 5000);
       };
     }
     addEventListener('pagehide', () => {
       active = false;
+      confirmed.clear();
+      finish(0);
+      updateActions();
       clearTimeout(timer);
       clearTimeout(heartbeat);
       socket.close();

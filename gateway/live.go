@@ -148,6 +148,7 @@ func (g *gateway) watch(ctx context.Context) {
 type cableCommand struct {
 	Command    string
 	Identifier string
+	Data       string
 }
 
 type subscription struct {
@@ -184,7 +185,7 @@ func (g *gateway) subscribe(w http.ResponseWriter, r *http.Request, s *session) 
 	defer cancel()
 	if named {
 		conn.SetReadLimit(4096)
-		g.updates.runChannels(ctx, conn, s, ch)
+		g.runChannels(ctx, conn, s, ch)
 		return
 	}
 	// Older clients expect an unframed application revision and send no data.
@@ -246,7 +247,8 @@ func readCommands(ctx context.Context, conn *websocket.Conn, commands chan<- cab
 	}
 }
 
-func (h *hub) runChannels(ctx context.Context, conn *websocket.Conn, s *session, updates <-chan snapshot) {
+func (g *gateway) runChannels(ctx context.Context, conn *websocket.Conn, s *session, updates <-chan snapshot) {
+	h := &g.updates
 	var catalog map[string]channelState
 	select {
 	case state := <-updates:
@@ -367,8 +369,31 @@ func (h *hub) runChannels(ctx context.Context, conn *websocket.Conn, s *session,
 				if !exists && !notify(id, key, row.Revision) {
 					return
 				}
+			case "message":
+				if cmd.Data == "" {
+					return
+				}
+				sub, ok := subscribed[id]
+				if !ok || sub.revision < 0 || !allowed(catalog[sub.channel]) {
+					if !reject(id) {
+						return
+					}
+					continue
+				}
+				name, args, valid := parseAction(cmd.Data)
+				status := http.StatusBadRequest
+				var result json.RawMessage
+				if valid {
+					status, result = g.perform(ctx, s, sub.recordKey, name, args)
+				}
+				message := map[string]any{"action": name, "status": status}
+				if status == http.StatusOK {
+					message["result"] = result
+				}
+				if !send(map[string]any{"identifier": id, "message": message}) {
+					return
+				}
 			default:
-				// These channels are read-only. A client cannot publish.
 				return
 			}
 		}

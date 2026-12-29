@@ -19,6 +19,7 @@ Start with an empty directory. Record the generator commands, the request and th
 | PostgreSQL, including both examples | Database templates and `tests/postgres.py` | `make test-postgres` |
 | Native PostgreSQL, TLS and recovery | `libpq.blood`, `scripts/serve.py`, `tests/libpq.py` | `make test-libpq` |
 | Journal, board and batch imports | `examples/`, `examples/import.in`, `tests/examples.py` | `make test-examples` |
+| Action registration, dispatch and rollback | `actions.blood`, `gateway/actions.go`, `gateway/live.go`, `examples/*/actions.in` | `make test`, `make test-libpq` and `make test-production` |
 | Channel registration, triggers and browser updates | `channels.blood`, `records.blood`, `live.blood`, `server.blood`, `gateway/live.go`, `gateway/records.go` | `make test`, `make test-postgres`, `make test-libpq` and `make test-production` |
 | HTTPS, access control and live updates | `gateway/`, `scripts/` | `make test-production` |
 | Guides and landing page | `site/` | `make site` |

@@ -107,6 +107,62 @@ func TestRecordIdentifier(t *testing.T) {
 	}
 }
 
+func TestActionInput(t *testing.T) {
+	for _, raw := range []string{`null`, `[]`, `{}{}`, `{"action":null}`, `{"action":"go","action":"stop"}`, `{"done":1,"done":2}`, `{"action":"a/b"}`} {
+		if _, _, ok := parseAction(raw); ok {
+			t.Fatal("accepted", raw)
+		}
+	}
+	for _, raw := range []string{`{"id":9223372036854775807}`, `{"action":"receive","id":9223372036854775807}`} {
+		if name, args, ok := parseAction(raw); !ok || name != "receive" || strings.TrimSpace(string(args)) != `{"id":9223372036854775807}` {
+			t.Fatal("bad payload", raw)
+		}
+	}
+	s := new(session)
+	now := time.Now()
+	for i := 0; i < 60; i++ {
+		if !s.allowAction(now) {
+			t.Fatal("early throttle")
+		}
+	}
+	if s.allowAction(now) || !s.allowAction(now.Add(time.Minute)) {
+		t.Fatal("session action limit")
+	}
+}
+
+func perform(t *testing.T, conn *websocket.Conn, id, data string, want int) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	if err := wsjson.Write(ctx, conn, map[string]string{"command": "message", "identifier": id, "data": data}); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		var frame received
+		if err := wsjson.Read(ctx, conn, &frame); err != nil {
+			t.Fatal(err)
+		}
+		if frame.Type == "ping" {
+			continue
+		}
+		var reply struct {
+			Action string
+			Status int
+			Result json.RawMessage
+		}
+		if frame.Identifier != id || frame.Type != "" || json.Unmarshal(frame.Message, &reply) != nil || reply.Status != want {
+			t.Fatalf("wanted action status %d, received %+v %s", want, frame, frame.Message)
+		}
+		if want != 200 && reply.Result != nil {
+			t.Fatal("failure exposed a result")
+		}
+		if want == 200 && (reply.Result == nil || reply.Action == "") {
+			t.Fatal("missing action result")
+		}
+		return string(reply.Result)
+	}
+}
+
 func TestRecordPolling(t *testing.T) {
 	g := new(gateway)
 	key := recordKey{"TasksChannel", 1}
@@ -247,6 +303,33 @@ func checkChannels(t *testing.T, ctx context.Context, client *http.Client, host,
 	}
 	base := sub(c, one)
 	second := sub(c, two)
+	request("POST", "/_leaves/actions", `{"done":true}`, origin, editor, 404)
+	perform(t, c, one, `{"action":"set_done","done":true}`, 403)
+	if err := wsjson.Write(ctx, staff, map[string]string{"command": "message", "identifier": one, "data": `{"action":"set_done","done":true}`}); err != nil {
+		t.Fatal(err)
+	}
+	receive(t, staff, "reject_subscription", one)
+	if sub(staff, one) != base {
+		t.Fatal("unconfirmed or reader action wrote data")
+	}
+	perform(t, staff, one, `{"action":"other"}`, 404)
+	perform(t, staff, one, `{"action":"move_task","task_id":"2","done":true}`, 422)
+	perform(t, staff, one, `{"action":"set_done","done":true,"id":2}`, 422)
+	perform(t, staff, one, `{"action":"set_done","done":"true"}`, 422)
+	perform(t, staff, one, `{"action":"set_done","done":true,"done":false}`, 400)
+	if result := perform(t, staff, one, `{"action":"set_done","done":true}`, 200); result != `{"done":true}` {
+		t.Fatal(result)
+	}
+	base++
+	if receive(t, c, "", one) != base || receive(t, staff, "", one) != base {
+		t.Fatal("action revision or isolation failed")
+	}
+	command(staff, "unsubscribe", one)
+	perform(t, staff, review, `{"action":"set_done","done":true}`, 404)
+	task, _ := request("GET", "/tasks/1", "", "", reader, 200)
+	if !strings.Contains(task, `"done":true`) {
+		t.Fatal("action was not persisted")
+	}
 	request("PATCH", "/projects/1", `{"tasks_attributes":[{"id":2,"title":"Rollback"},{}]}`, origin, editor, 422)
 	request("PATCH", "/tasks/2", `{"title":"Changed"}`, origin, editor, 200)
 	if receive(t, c, "", two) != second+1 {

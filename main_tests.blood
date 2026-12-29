@@ -283,6 +283,39 @@ test "channel registration validates names, scaffold references and permissions"
     }
 }
 
+test "actions require a declared channel, a handler, an exact field list and a valid scope" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null } {
+        std.sys.Fs.make_dir_all("app/controllers")?
+        std.sys.Fs.make_dir_all("app/channels")?
+        std.sys.Fs.create_dir("config")?
+        std.sys.write_text("config/channels.blood", CHANNELS)?
+        std.sys.write_text("config/actions.blood", ACTION_CONFIG)?
+        std.sys.write_text("app/channels.blood", "$STREAMS$RECORD_STREAMS")?
+        std.sys.write_text("app/controllers/tasks_controller.blood", "")?
+        let args: Vec<str> = ["g", "action", "TasksChannel", "set_done", "done", "--record"]
+        assert register_action(args)? == 1
+        assert add_channel(["g", "channel", "TasksChannel", "Task", "--record"])? == 0
+        assert add_channel(["g", "channel", "ListChannel", "Task"])? == 0
+        assert register_action(args)? == 1
+        std.sys.write_text("app/channels/tasks_channel.blood", "pub fn set_done(")?
+        std.sys.write_text("app/channels/list_channel.blood", "pub fn set_done(")?
+        assert register_action(["g", "action", "ListChannel", "set_done", "--record"])? == 1
+        for field in ["action", "done", "../body", "--unknown"] {
+            let result: Option<u8> = try register_action(["g", "action", "TasksChannel", "set_done", "done", field.clone()])
+            assert result.is_none()
+        }
+        assert std.sys.Fs.read_text("config/actions.blood")? == ACTION_CONFIG
+        assert !ACTION_CONFIG.contains("needs { sql.Db }")
+        assert register_action(args)? == 0
+        let config = std.sys.Fs.read_text("config/actions.blood")?
+        assert config.contains("needs { sql.Db } fails { sql.Error, http.Answered }")
+        assert config.contains("tasks_channel.set_done(mut tx, event)?")
+        assert config.contains("check_fields(event.record_id, true, fields, [\"done\"])")
+        assert register_action(args)? == 1
+        assert std.sys.Fs.read_text("config/actions.blood")? == config
+    }
+}
+
 test "only native PostgreSQL projects link libpq and ignore local password files" {
     provide { std.sys.MemFs } {
         for adapter in ["sqlite", "postgresql", "libpq"] {

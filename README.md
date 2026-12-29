@@ -2,7 +2,7 @@
 
 Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite by default. You can generate a PostgreSQL application for development and testing.
 
-[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.16.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.16.0/leaves-0.16.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
+[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.17.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.17.0/leaves-0.17.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
 
 ## Run a blog
 
@@ -150,6 +150,9 @@ The journal accepts `POST /imports/posts`. The board accepts `POST /imports/proj
 | --- | --- |
 | app/channels.blood | Stream counters, database triggers and broadcasts |
 | config/channels.blood | Channel names, resources and role requirements |
+| app/channels/ | Application handlers for messages from subscribers |
+| config/actions.blood | Registered actions, required fields and record scope |
+| app/channel_actions.blood | Validation and transaction handling for actions |
 | app/transactions.blood | Grouped writes, nested savepoints and transaction callbacks |
 | app/models | Typed records, query functions, validation, callbacks and association loaders |
 | app/controllers | Request handling and response selection |
@@ -176,7 +179,7 @@ See the [guides and HTTP reference](https://leaves.mrpeker.com/docs) for command
 - `make dist` rebuilds the downloadable source archive from the project. No local databases, executables or credentials are packaged.
 - Run `leaves test` and `leaves build` inside a generated application. The executable is named `app-server`.
 
-The CLI renders application files from the templates in models.blood, transactions.blood, nested.blood, routing.blood, scoped.blood, controllers.blood, views.blood, jobs.blood, channels.blood, live.blood, services.blood, delivery.blood, libpq.blood and server.blood. The original 0.1 generator remains available to existing projects through `leaves generate RESOURCE FIELD:TYPE ...`. Back up existing data before migrating manually. New applications reject blank text fields.
+The CLI renders application files from the templates in models.blood, transactions.blood, nested.blood, routing.blood, scoped.blood, controllers.blood, views.blood, jobs.blood, channels.blood, records.blood, actions.blood, live.blood, services.blood, delivery.blood, libpq.blood and server.blood. The original 0.1 generator remains available to existing projects through `leaves generate RESOURCE FIELD:TYPE ...`. Back up existing data before migrating manually. New applications reject blank text fields.
 
 ## Run behind HTTPS
 
@@ -206,6 +209,22 @@ Use `--record` with one scaffold to enable individual subscriptions. With the ex
 
 Run `leaves broadcast CommentsChannel 1` to refresh the detail page for comment 1. Use `app.broadcast_record("CommentsChannel", 1)?` in a transaction to send the update only after commit. A broadcast without an ID goes to subscribers that follow the entire channel.
 
+### Handle a channel action
+
+An editor can send a message through a confirmed subscription. A handler runs inside an application transaction. The gateway supplies the session user. A record action gets its ID from the subscription. Each handler must validate the values and check any additional access rules.
+
+The [task handler](examples/board/actions.in) changes the task state. The [journal handler](examples/journal/actions.in) adds a comment. After you define a public handler in `app/channels/`, register it in the corresponding project.
+
+```sh
+# From the board project, with TasksChannel enabled for records
+leaves g action TasksChannel set_done done --record
+
+# From the journal project, with CommentsChannel enabled
+leaves g action CommentsChannel reply post_id body
+```
+
+The examples already include these registrations. Use `leaves check` to check the handler signature. An unregistered action cannot call application code. Only the sender gets the result. Other subscribers receive the usual revision after a committed change. See [client actions](https://leaves.mrpeker.com/docs#access) for the JavaScript client, limits and error handling.
+
 ## Publish the documentation
 
 The site contains static files only. For your own deployment, set your Worker name and domain in `cloudflare.config.ts`. Keep source archives in `dist/`. Check the contents of `site/`. From this repository, run `cf deploy site --dry-run` with the Cloudflare CLI. Review the domain before running `cf deploy site` with your account. The local application server is a separate executable.
@@ -220,9 +239,9 @@ Leaves and the two examples use the [MIT + No Capture License, version 1.1](LICE
 
 ## Upgrading
 
-Install 0.16 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged.
+Install 0.17 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged.
 
-Back up your 0.15 database. Rehearse the upgrade on a copy. Run `leaves db:migrate` to install record counters and triggers, even when the migration count is zero. Run `leaves db:verify` before starting the new server. Skip the seed script. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for earlier releases.
+Back up the database. Rehearse the upgrade on a copy. Channel actions require no new tables in 0.17. Run `leaves db:migrate` to install any missing channel counters and triggers. Run `leaves db:verify` before starting the new server. Skip the seed script. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for earlier releases.
 
 ## Scope and limits
 
@@ -235,6 +254,6 @@ The design draws on the [Rails guides](https://guides.rubyonrails.org/). Leaves 
 | Models | Typed CRUD, filters, association preloading, polymorphic references with explicit parent types, one-to-one and collection writes, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination and constraints | Adding parent types without a schema change, automatic replacement of a single child, routing across databases and replicas |
 | Controllers and views | Singular, nested and shallow resource routes, prefixes, action filters, named paths, standalone pages, HTML forms, JSON, PATCH, custom routes, local sessions, origin checks, session notices | Polymorphic URL helpers, host constraints, full localization, hot reload |
 | Operations | SQLite and PostgreSQL migrations, pooled PostgreSQL connections with verified TLS, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery and a service launcher | Multi-node orchestration, monitoring, disaster recovery drills at scale |
-| Other Rails components | Shared layout, fingerprinted CSS, binary attachments, outgoing mail queue, sendmail adapter, cache, inline formatting, named and per-record WebSocket subscriptions, manual broadcasts and reader/editor roles | General asset pipeline, inbound mail, visual editor, arbitrary channel actions, account recovery, per-record permissions |
+| Other Rails components | Shared layout, fingerprinted CSS, binary attachments, outgoing mail queue, sendmail adapter, cache, inline formatting, named and per-record WebSocket subscriptions, manual broadcasts, transactional channel actions and reader/editor roles | General asset pipeline, inbound mail, visual editor, custom stream payloads and replay, account recovery, per-record permissions |
 
 This release is experimental. It has no independent security audit, load certification or high-availability guarantee. Only the tested compiler version is supported. The Blood project describes its runtime as pre-alpha. See the [upstream notes](https://github.com/anomalyco/blood/tree/v0.0.26) before using it.

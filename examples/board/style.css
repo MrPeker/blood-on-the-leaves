@@ -1,2 +1,3 @@
 
 body{background:#f3f5f4;color:#173c32}a{color:#075e4a}h2,section p{overflow-wrap:anywhere}section p{white-space:pre-wrap}.board{display:grid;grid-template-columns:1fr 1fr;gap:18px}.board div{padding:20px;background:#dfe7e4;border-radius:14px}.board h3{margin:0 0 14px}.task{display:block;padding:14px;margin:8px 0;background:white;border-radius:8px;text-decoration:none;overflow-wrap:anywhere}.task:hover{text-decoration:underline}.board div+div{background:#d7ecdd}@media(max-width:560px){.board{grid-template-columns:1fr}}
+[data-live-action] button{background:#075e4a;padding:6px 10px;margin:6px 0 10px;font-size:15px}[data-live-action] button:disabled{opacity:.6}[data-live-action] span{margin-left:8px;font-size:15px}

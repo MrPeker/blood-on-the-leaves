@@ -3,6 +3,7 @@
 import base64
 import json
 import os
+import secrets
 import socket
 import sqlite3
 import subprocess
@@ -204,6 +205,14 @@ def record_revision(port, path, channel, item):
 def exercise(directory, **options):
     post = {"title": "İlk 'yaprak' 🍂", "views": 0, "published": False}
     with server(directory, **options) as port:
+        request(
+            port,
+            "POST",
+            "/_leaves/actions",
+            404,
+            {},
+            **{"X-Leaves-Role": "editor", "X-Leaves-Action": "receive"},
+        )
         assert request(port, "GET", "/", 200) == [
             "/comments",
             "/posts",
@@ -388,6 +397,63 @@ def exercise(directory, **options):
             request(port, "DELETE", f"/posts/{row['id']}", 204)
         assert request(port, "GET", "/posts", 200) == []
     print("Savepoint release, rollback, callbacks, cache expiration and restart passed")
+    if "LEAVES_DATABASE_URL" not in options:
+        check_actions(directory, options)
+
+
+def check_actions(directory, options):
+    # Invoke the private gateway route with a disposable key and the real server.
+    key = secrets.token_hex(32)
+    gate = directory / "test-gateway.key"
+    gate.write_text(key)
+    gate.chmod(0o600)
+    env = {**options, "LEAVES_ENV": "production", "LEAVES_GATE_FILE": str(gate)}
+    if "PGDATABASE" not in options:
+        env["LEAVES_DATABASE"] = str(directory / "development.sqlite3")
+    headers = {
+        "Authorization": f"Gateway {key}",
+        "X-Leaves-Role": "editor",
+        "X-Leaves-User": "Ada",
+    }
+    action = {
+        **headers,
+        "X-Leaves-Channel": "ManualChannel",
+        "X-Leaves-Action": "receive",
+        "X-Leaves-Record": "0",
+    }
+    endpoint = "/_leaves/actions"
+    with server(directory, **env) as port:
+
+        def revisions():
+            return request(port, "GET", "/_leaves/channels", 200, **headers)
+
+        initial = revisions()
+        before = request(port, "GET", "/comments", 200, **headers)
+        request(port, "POST", endpoint, 401, {})
+        request(port, "POST", endpoint, 404, {}, **headers)
+        for role, code in [("reader", 403), ("editor", 422)]:
+            request(
+                port,
+                "POST",
+                endpoint,
+                code,
+                {"user": "Eve"},
+                **{**action, "X-Leaves-Role": role},
+            )
+        for text, status in [("abort", 422), ("invalid", 500)]:
+            request(port, "POST", endpoint, status, {"body": text}, **action)
+            assert request(port, "GET", "/comments", 200, **headers) == before
+            assert revisions() == initial
+        saved = request(port, "POST", endpoint, 200, {"body": "Signed"}, **action)
+        assert saved["body"] == "Ada Signed"
+        assert revisions() != initial
+    with server(directory, **env) as port:
+        path = f"/comments/{saved['id']}"
+        assert request(port, "GET", path, 200, **headers) == saved
+        request(port, "DELETE", path, 204, **headers)
+    print(
+        "Channel actions, rollback on handler failure or malformed result, and restart passed"
+    )
 
 
 def check_reply_routes(port):
@@ -598,6 +664,25 @@ def build_app(app, *flags):
     ]:
         subprocess.run([CLI, "g", *args], cwd=app, check=True)
     # Exercise a real model extension through the generated controller.
+    (
+        app / "app/channels/manual_channel.blood"
+    ).write_text("""namespace app.manual_channel
+
+@derive(std.Json)
+priv struct Message { body: str }
+
+pub fn receive(mut tx: app.Transaction, event: app.ChannelAction) -> str needs { sql.Db } fails { sql.Error, http.Answered } {
+    let input = std.json.decode<Message>(event.data) ?? fail app.reject(422)
+    let saved = app.resource_comments.create_in(mut tx, app.resource_comments.Input { body: "${event.user} ${input.body}" })?
+    app.broadcast("ManualChannel")?
+    if input.body == "abort" { fail app.reject(422) }
+    if input.body == "invalid" { return "bad reply" }
+    std.json.encode(saved)
+}
+""")
+    subprocess.run(
+        [CLI, "g", "action", "ManualChannel", "receive", "body"], cwd=app, check=True
+    )
     model = app / "app/models/posts.blood"
     marker = "    if phase == .BeforeSave"
     assert model.read_text().count(marker) == 1

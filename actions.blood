@@ -1,0 +1,123 @@
+namespace leaves
+
+priv const ACTION_CONFIG: str = r###"namespace app
+
+// Register public handlers from app/channels with leaves g action.
+priv fn dispatch_action(mut tx: Transaction, event: ChannelAction, fields: Vec<str>) -> str fails { http.Answered } {
+    match "${event.channel}.${event.action}" {
+        _ => fail reject(404),
+    }
+}
+"###
+
+priv fn register_action(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let channel = args[2]
+    let action = args[3]
+    let module_name = snake(channel)
+    if !identifier(module_name) || !channel.ends_with("Channel") || !identifier(action) { fail std.Malformed { at: 0 } }
+    let fields: Vec<str> = []
+    let record = false
+    for key in args[4..args.len()] {
+        if key == "--record" && !record {
+            record = true
+            continue
+        }
+        if !identifier(key) || key == "action" || fields.contains(literal(key)) { fail std.Malformed { at: 0 } }
+        fields.push(literal(key))
+    }
+    let path = "config/actions.blood"
+    let handler = "app/channels/$module_name.blood"
+    if !std.sys.Fs.exists(path)? || !std.sys.Fs.exists("config/channels.blood")? {
+        std.sys.Stdio.eprintln("Generate an application with channel action support first.")
+        return 1
+    }
+    let found = false
+    for line in std.sys.Fs.read_text("config/channels.blood")?.split("\n") {
+        if line.contains("name: \"$channel\"") && (!record || line.contains("record: true")) { found = true }
+    }
+    if !found {
+        std.sys.Stdio.eprintln("Register the channel first. A record action requires a channel with --record.")
+        return 1
+    }
+    if !std.sys.Fs.exists(handler)? || !std.sys.Fs.read_text(handler)?.contains("pub fn $action(") {
+        std.sys.Stdio.eprintln("Define pub fn $action in $handler first.")
+        return 1
+    }
+    let config = std.sys.Fs.read_text(path)?
+    let marker = "        _ => fail reject(404),"
+    let key = "$channel.$action"
+    if config.split(marker).len() != 2 || config.contains("\"$key\"") {
+        std.sys.Stdio.eprintln("Check $key and config/actions.blood.")
+        return 1
+    }
+    let branch = "        \"$key\" => {\n            check_fields(event.record_id, $record, fields, [${std.text.join(fields, ", ")}])?\n            $module_name.$action(mut tx, event)?\n        },\n"
+    let dispatch = config.replace("fields: Vec<str>) -> str fails { http.Answered }", "fields: Vec<str>) -> str needs { sql.Db } fails { sql.Error, http.Answered }")
+    std.sys.Fs.write_atomic(path, dispatch.replace(marker, "$branch$marker"))?
+    std.sys.Stdio.eprintln("Registered $key in $path")
+    0
+}
+
+priv const CHANNEL_ACTIONS: str = r###"namespace app
+
+priv const CHANNEL_ACTION: u32 = 2000004
+
+pub struct ChannelAction {
+    pub channel: str,
+    pub action: str,
+    pub user: str,
+    pub record_id: i64,
+    pub data: str,
+}
+
+priv fn check_fields(id: i64, record: bool, fields: Vec<str>, expected: Vec<str>) fails { http.Answered } {
+    if (id > 0) != record || fields.len() != expected.len() { fail reject(422) }
+    for key in expected {
+        if !fields.contains(key) { fail reject(422) }
+    }
+}
+
+priv fn check_subscription(event: ChannelAction) needs { sql.Db } fails { sql.Error, http.Answered } {
+    for ch in channels() {
+        if ch.name != event.channel { continue }
+        if event.record_id > 0 {
+            if !ch.record || ch.tables.len() != 1 { fail reject(422) }
+            let table = ch.tables[0].clone()
+            let lock = if postgres() { " FOR UPDATE" } else { "" }
+            let _ = sql.scalar<i64>("SELECT id FROM \"$table\" WHERE id=?$lock", [sql.int(event.record_id)])?
+        }
+        return
+    }
+    fail .NotFound
+}
+
+priv fn perform_action(req: http.Request) -> http.Response needs { sql.Db } fails { sql.Error, http.Answered } {
+    if req.header("X-Leaves-Role") != .Some("editor") { fail reject(403) }
+    let id = std.num.parse_i64(req.header("X-Leaves-Record") ?? "") ?? fail reject(400)
+    let user = req.header("X-Leaves-User") ?? ""
+    if id < 0 || user.is_empty() || media(req) != "application/json" { fail reject(400) }
+    if req.body_bytes().len > 4096 { fail reject(413) }
+    let value = req.json<std.json.Value>()?
+    let .Object { keys, .. } = value.clone() else { fail reject(422) }
+    let fields: Vec<str> = []
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        if fields.contains(key) { fail reject(422) }
+        fields.push(key.clone())
+    }
+    let event = ChannelAction {
+        channel: req.header("X-Leaves-Channel") ?? fail reject(400),
+        action: req.header("X-Leaves-Action") ?? fail reject(400),
+        user, record_id: id, data: std.json.encode(value),
+    }
+    let body = transaction(|mut tx: Transaction| -> str {
+        provide { sql.InTx(tx.id()) } {
+            check_subscription(event)?
+            let result = dispatch_action(mut tx, event, fields)?
+            if result.len() > 16384 { fail sql.Error.Internal }
+            let _ = std.json.decode<std.json.Value>(result) ?? fail sql.Error.Internal
+            result
+        }
+    })?
+    http.Response.text(200, body).with_content_type("application/json")
+}
+"###

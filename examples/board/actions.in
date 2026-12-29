@@ -1,0 +1,37 @@
+namespace app.tasks_channel
+
+@derive(Copy, std.Json)
+priv struct State {
+    done: bool,
+}
+
+@derive(std.Json)
+priv struct MoveTask {
+    task_id: str,
+    done: bool,
+}
+
+priv fn save_state(mut tx: app.Transaction, id: i64, done: bool) -> str needs { sql.Db } fails { sql.Error } {
+    let saved = app.resource_tasks.patch_in(mut tx, id, app.resource_tasks.Patch { done: .Set(done) })?
+    std.json.encode(State { done: saved.done })
+}
+
+pub fn set_done(mut tx: app.Transaction, event: app.ChannelAction) -> str needs { sql.Db } fails { sql.Error, http.Answered } {
+    let input = std.json.decode<State>(event.data) ?? fail app.reject(422)
+    save_state(mut tx, event.record_id, input.done)?
+}
+
+pub fn move_task(mut tx: app.Transaction, event: app.ChannelAction) -> str needs { sql.Db } fails { sql.Error, http.Answered } {
+    let input = std.json.decode<MoveTask>(event.data) ?? fail app.reject(422)
+    let id = std.num.parse_i64(input.task_id) ?? fail app.reject(422)
+    if id <= 0 { fail app.reject(422) }
+    save_state(mut tx, id, input.done)?
+}
+
+pub fn control(task: app.resource_tasks.Record, detail: bool) -> str {
+    let action = if detail { "set_done" } else { "move_task" }
+    let owner = if detail { "" } else { "<input type='hidden' name='task_id' value='${task.id}'>" }
+    let caption = if task.done { "Reopen" } else { "Mark done" }
+    let value = !task.done
+    "<form hidden method='post' data-channel='TasksChannel' data-live-action='$action'>$owner<input type='hidden' name='done' data-boolean value='$value'><button aria-label='$caption · ${html.escape_attr(task.title)}'>$caption</button><span role='status'></span></form>"
+}
