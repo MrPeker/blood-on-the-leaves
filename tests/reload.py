@@ -33,13 +33,14 @@ def exercise(app, port, process, log, auth):
     def status():
         return request(port, "GET", STATUS, 200, **auth)
 
-    def page(path, expected=200, body=None):
+    def page(path, expected=200, body=None, language="en"):
         client = HTTPConnection("127.0.0.1", port, timeout=5)
         try:
             headers = {
                 **auth,
                 "Origin": f"http://127.0.0.1:{port}",
                 "Accept": "text/html",
+                "Accept-Language": language,
                 "Content-Type": "application/x-www-form-urlencoded",
             }
             client.request("GET" if body is None else "POST", path, body, headers)
@@ -58,6 +59,8 @@ def exercise(app, port, process, log, auth):
         request(port, "GET", path, 401)
     assert "location.reload()" in page(STATUS + ".js")
     assert f"data-leaves-build='{initial}'" in page("/about")
+    translated = page("/about", language="tr-TR")
+    assert "lang='tr'" in translated and f"data-leaves-build='{initial}'" in translated
     assert "data-leaves-build" not in page("/books", 422, "title=")
     record = request(port, "POST", "/books", 201, {"title": "Winter"}, **auth)
 

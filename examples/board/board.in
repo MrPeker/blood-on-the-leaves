@@ -1,16 +1,16 @@
 namespace app.page_board
 
-pub fn index() -> http.Response needs { sql.Db } {
-    render() catch {
+pub fn index(locale: app.Locale) -> http.Response needs { sql.Db } {
+    render(locale) catch {
         err => http.Response.status_json(app.error_status(err)),
     }
 }
 
-priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
+priv fn render(locale: app.Locale) -> http.Response needs { sql.Db } fails { sql.Error } {
     let streams = app.live_attributes(["BoardChannel", "TasksChannel"])?
     let recent = app.cache_read("recent-tasks")? ?? ""
-    let header = "<header $streams><h1>Project board</h1><a class='button' href='/projects/new'>New project</a></header>"
-    header.push("<p><a href='/members'>All members</a> · <a href='/members/new'>New member</a></p>")
+    let header = "<header $streams><h1>${locale.text("board.title")}</h1><a class='button' href='/projects/new'>${locale.text("board.new")}</a></header>"
+    header.push("<p><a href='/members'>${locale.text("members.all")}</a> · <a href='/members/new'>${locale.text("members.new")}</a></p>")
     let shortcut = ""
     let body = ""
     let projects = app.resource_projects.scope().order("name")?.load()?
@@ -20,23 +20,23 @@ priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
     let notes = app.resource_notes.preload_via_subject_project_id(projects.view_of())?
     let by_project = app.resource_tasks.preload_project_id(projects.view_of())?
     let ideas = app.resource_ideas.preload_project_id(projects.view_of())?
-    if projects.is_empty() { body.push("<p>Create a project to start.</p>") }
+    if projects.is_empty() { body.push("<p>${locale.text("board.empty")}</p>") }
     for project in projects {
         let parent = app.under(project)
         let open = ""
-        let remaining: u64 = 0
+        let remaining: i64 = 0
         let closed = ""
         let tasks = by_project.remove(project.id) ?? []
         tasks.sort_by { a, b => if a.title == b.title { a.id.cmp(b.id) } else { a.title.cmp(b.title) } }
         for task in tasks {
             let path = app.polymorphic_path(task, parent)?
             if recent == "${task.id}" {
-                shortcut = "<p><a href='$path'>Open recent task</a></p>"
+                shortcut = "<p><a href='$path'>${locale.text("board.recent")}</a></p>"
             }
             let edit = app.edit_polymorphic_path(task, parent)?
             let list = app.polymorphic_path(app.resource_notes.collection(), app.under(task))?
-            let card = "<a class='task' data-read='$path' href='$edit'>${html.escape_text(task.title)}</a><a href='$list'>Task notes</a>"
-            card.push(app.tasks_channel.control(task, false))
+            let card = "<a class='task' data-read='$path' href='$edit'>${html.escape_text(task.title)}</a><a href='$list'>${locale.text("board.notes")}</a>"
+            card.push(app.tasks_channel.control(task, false, locale))
             if task.done {
                 closed.push(card)
             } else {
@@ -44,38 +44,38 @@ priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
                 remaining += 1
             }
         }
-        body.push("<section><header><h2><a data-read='${app.polymorphic_path(project)?}' href='${app.edit_polymorphic_path(project)?}'>${html.escape_text(project.name)}</a></h2><a href='${app.route_project_tasks(project.id).new_path()}'>Add task to project #${project.id}</a></header>")
+        body.push("<section><header><h2><a data-read='${app.polymorphic_path(project)?}' href='${app.edit_polymorphic_path(project)?}'>${html.escape_text(project.name)}</a></h2><a href='${app.route_project_tasks(project.id).new_path()}'>${locale.text("board.add", [("id", "${project.id}")])}</a></header>")
         body.push("<p>")
         for member in members.remove(project.id) ?? [] {
             body.push("<a href='${app.polymorphic_path(member)?}'>${html.escape_text(member.name)}</a> · ")
         }
-        body.push("<a href='${app.edit_polymorphic_path(project)?}'>Edit members</a></p>")
+        body.push("<a href='${app.edit_polymorphic_path(project)?}'>${locale.text("members.edit")}</a></p>")
         if contacts.remove(project.id) is .Some(contact) {
-            body.push("<p><a href='${app.polymorphic_path(contact, parent)?}'>Contact · ${html.escape_text(contact.person)}</a></p>")
+            body.push("<p><a href='${app.polymorphic_path(contact, parent)?}'>${locale.text("contact.title")} · ${html.escape_text(contact.person)}</a></p>")
         } else {
-            body.push("<p><a href='${app.new_polymorphic_path(app.resource_contacts.collection(), parent)?}'>Add contact</a></p>")
+            body.push("<p><a href='${app.new_polymorphic_path(app.resource_contacts.collection(), parent)?}'>${locale.text("contact.add")}</a></p>")
         }
         let items = notes.remove(project.id) ?? []
         for note in items {
             body.push("<p><a href='${app.polymorphic_path(note, parent)?}'>${html.escape_text(note.body)}</a></p>")
         }
-        body.push("<a href='${app.new_polymorphic_path(app.resource_notes.collection(), parent)?}'>Add note</a> ")
+        body.push("<a href='${app.new_polymorphic_path(app.resource_notes.collection(), parent)?}'>${locale.text("note.add")}</a> ")
         for idea in ideas.remove(project.id) ?? [] {
             body.push("<p><a href='${app.polymorphic_path(idea)?}'>${html.escape_text(idea.title)}</a></p>")
         }
         if briefs.remove(project.id) is .Some(brief) {
             body.push("<p><a href='${app.polymorphic_path(brief, parent)?}'>${html.escape_text(brief.summary)}</a></p>")
         } else {
-            body.push("<a href='${app.new_polymorphic_path(app.resource_briefs.collection(), parent)?}'>Add brief</a>")
+            body.push("<a href='${app.new_polymorphic_path(app.resource_briefs.collection(), parent)?}'>${locale.text("brief.add")}</a>")
         }
-        body.push("<div class='board'><div><h3>Open ($remaining)</h3>$open</div><div><h3>Done</h3>$closed</div></div></section>")
+        body.push("<div class='board'><div><h3>${html.escape_text(locale.plural("board.open", remaining))}</h3>$open</div><div><h3>${locale.text("board.done")}</h3>$closed</div></div></section>")
     }
-    body.push("<section><header><h2>Unassigned ideas</h2><a href='/ideas/new'>New idea</a></header>")
+    body.push("<section><header><h2>${locale.text("ideas.header")}</h2><a href='/ideas/new'>${locale.text("ideas.new")}</a></header>")
     let loose = app.resource_ideas.where("project_id", sql.null())?
     for item in loose {
         body.push("<p><a href='${app.polymorphic_path(item)?}'>${html.escape_text(item.title)}</a></p>")
     }
-    if loose.is_empty() { body.push("<p>No unassigned ideas.</p>") }
-    body.push("<a href='/ideas'>All ideas</a></section>")
-    app.layout(200, "Project board", "$header$shortcut$body")
+    if loose.is_empty() { body.push("<p>${locale.text("ideas.none")}</p>") }
+    body.push("<a href='/ideas'>${locale.text("ideas.all")}</a></section>")
+    app.layout(200, locale.t("board.title"), "$header$shortcut$body", locale)
 }

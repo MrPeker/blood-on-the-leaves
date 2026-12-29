@@ -1,0 +1,35 @@
+namespace app
+
+priv fn application_message(locale: Locale, key: str) -> Option<str> {
+    match key {
+        "save" => .Some("Override"),
+        "greeting" => .Some("İyi günler %{name} · %{id}"),
+        "count.zero" => .Some("None"),
+        "count.one" => .Some("One"),
+        "count.other" => .Some("%{count} records"),
+        "fallback" => if locale == .En { .Some("English only") } else { .None },
+        _ => .None,
+    }
+}
+
+test "translations escape text once and keep interpolated values literal" {
+    let tr: Locale = .Tr
+    assert tr.t("save") == "Override"
+    assert tr.t("fallback") == "English only"
+    assert tr.t("missing") == "missing"
+    assert tr.t("missing", [], "Default") == "Default"
+    assert tr.label("new_field") == "new field"
+    assert tr.text("greeting", [("name", "<Ç&%{id}>"), ("id", "5")]) == "İyi günler &lt;Ç&amp;%{id}&gt; · 5"
+    assert tr.t("greeting", [("id", "5")]) == "İyi günler %{name} · 5"
+}
+
+test "the selected locale controls grouping and plural forms" {
+    let tr = negotiate_language("TR-tr")
+    let en = negotiate_language("en")
+    assert tr.plural("count", 0) == "None"
+    assert tr.plural("count", 1) == "One"
+    assert tr.plural("count", 12345) == "12.345 records"
+    assert en.plural("count", 12345) == "12,345 records"
+    assert tr.number(-123) == "-123"
+    assert en.number(-1234567) == "-1,234,567"
+}

@@ -152,7 +152,7 @@ handler = Path(f"app/controllers/{optional}_controller.blood")
 source = view.read_text()
 actions = handler.read_text()
 editor = "priv fn editor(id: i64, pairs: [(str, str)], message: str, links: app.Links) -> http.Response needs { sql.Db }"
-control = "        if !links.route.supplies(field.0) { body.push(app.control(field.0, field.1, pairs)) }"
+control = '        if !links.route.supplies(field.0) { body.push(app.control(field.0, field.1, pairs, "", locale)) }'
 for marker in (signature, footer, editor, control):
     if source.count(marker) != 1:
         raise SystemExit("Expected an editable child view")
@@ -167,28 +167,27 @@ link = """
     }
     if parent_source(row)? is .Some(origin) {
         let title = match origin {
-            .Row_@first_table { row: item } => "@first · ${html.escape_text(item.@text)}",
-            .Row_@second_table { row: item } => "@second · ${html.escape_text(item.@summary)}",
+            .Row_@first_table { row: item } => "${locale.text("types.@first")} · ${html.escape_text(item.@text)}",
+            .Row_@second_table { row: item } => "${locale.text("types.@second")} · ${html.escape_text(item.@summary)}",
         }
         body.push("<a href='${app.polymorphic_path(origin)?}'>$title</a>")
     }
     if app.resource_@singles.one_for_via_owner_@base_id(row.id)? is .Some(entry) {
-        body.push("<a href='${app.polymorphic_path(entry, app.under(row))?}'>@caption · ${html.escape_text(entry.@person)}</a>")
+        body.push("<a href='${app.polymorphic_path(entry, app.under(row))?}'>${locale.text("@single.title")} · ${html.escape_text(entry.@person)}</a>")
     } else {
-        body.push("<a href='${app.new_polymorphic_path(app.resource_@singles.collection(), app.under(row))?}'>Add @single</a>")
+        body.push("<a href='${app.new_polymorphic_path(app.resource_@singles.collection(), app.under(row))?}'>${locale.text("@single.add")}</a>")
     }"""
-link = (link.replace("@single", single).replace("@person", person).replace("@base", optional[:-1])
-        .replace("@caption", single.title()))
+link = (link.replace("@single", single).replace("@person", person).replace("@base", optional[:-1]))
 picker = """
         if links.route.supplies(field.0) || field.0 == "source_id" { continue }
         if field.0 == "@key" || field.0 == "source_type" {
             let select = try {
-                if field.0 == "@key" { assignment(pairs)? } else { source_select(pairs)? }
+                if field.0 == "@key" { assignment(pairs, locale)? } else { source_select(pairs, locale)? }
             } catch {
                 err => return http.Response.status_json(app.error_status(err)),
             }
             body.push(select)
-        } else { body.push(app.control(field.0, field.1, pairs)) }"""
+        } else { body.push(app.control(field.0, field.1, pairs, "", locale)) }"""
 defaults = """
     let pairs: Vec<(str, str)> = []
     if id == 0 && message.is_empty() && links.route.via == "source" {
@@ -241,15 +240,15 @@ actions = handler.read_text()
 if source.count(signature) != 1 or source.count(footer) != 1 or actions.count(show) != 1:
     raise SystemExit("Expected a shared record detail action")
 owners = """
-    body.push("</dl><h2>@heading</h2>")
+    body.push("</dl><h2>${locale.text("owners.title")}</h2>")
     let owners = app.resource_@join.@parent_for_@target(row.id)?
-    if owners.is_empty() { body.push("<p>No @parent yet.</p>") }
+    if owners.is_empty() { body.push("<p>${locale.text("owners.empty")}</p>") }
     for item in owners {
         body.push("<p><a href='${app.polymorphic_path(item)?}'>${html.escape_text(item.@field)}</a></p>")
     }
     body.push("<footer>")"""
 owners = (owners.replace("@join", join).replace("@parent", parent).replace("@target", target)
-          .replace("@field", main_field).replace("@heading", parent.title()))
+          .replace("@field", main_field))
 view.write_text(source.replace(signature, signature + " needs { sql.Db } fails { sql.Error }")
                 .replace(footer, owners.strip("\n")))
 handler.write_text(actions.replace(show, show + "?"))
@@ -259,9 +258,9 @@ for table in (name, second_table):
     details = path.read_text()
     if details.count(footer) != 1:
         raise SystemExit("Expected a source detail footer")
-    action = '    if links.allows(.Update) { body.push("<a href=\'${app.route_@base_@child(row.id).new_path()}\'>Save @noun</a>") }'
+    action = '    if links.allows(.Update) { body.push("<a href=\'${app.route_@base_@child(row.id).new_path()}\'>${locale.text("source.save")}</a>") }'
     path.write_text(details.replace(footer, footer + "\n" + action.replace("@base", table[:-1])
-                                   .replace("@child", optional).replace("@noun", optional[:-1])))
+                                   .replace("@child", optional)))
 
 if name == "tasks":
     task = Path("app/views/tasks.blood")
@@ -269,7 +268,7 @@ if name == "tasks":
     if details.count(footer) != 1:
         raise SystemExit("Expected a task detail footer")
     task.write_text(details.replace(footer, footer + """
-    if links.allows(.Update) { body.push(app.tasks_channel.control(row, true)) }"""))
+    if links.allows(.Update) { body.push(app.tasks_channel.control(row, true, locale)) }"""))
 
 config = Path("config/custom.blood")
 custom = config.read_text()
@@ -294,6 +293,7 @@ hook = """
     }"""
 path.write_text(source.replace(start, signature + " needs { sql.Db } fails { sql.Error } {" + hook.replace("@model", name)))
 PYTHON
+cp "$src/translations.in" config/translations.blood
 cp "$src/subject.in" test/subject_tests.blood
 cp "$src/seeds.sql" db/seeds.sql
 cp "$src/README.md" README.md

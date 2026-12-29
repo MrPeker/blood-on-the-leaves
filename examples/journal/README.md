@@ -1,6 +1,6 @@
 # Field journal
 
-An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.29 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
+An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.30 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
 Run these commands from this directory. Seed a new database once.
 
@@ -25,6 +25,16 @@ Select **Open recent comment** to view a comment that someone recently saved. Th
 The [model callback](https://leaves.mrpeker.com/docs#callbacks) in `app/models/comments.blood` stores the ID after the transaction commits. A rejected edit keeps the previous link. Direct SQL and seed data skip the callback.
 
 Use local test data only in development. The server listens on loopback. The default configuration lets any local client change data.
+
+## Change the page language
+
+Set Turkish as your first browser language and reload `/read`. Look for **Yazı yaz**. Open the same URL in an English browser. The controls change language. Saved text stays the same.
+
+```sh
+curl -i -H 'Accept: text/html' -H 'Accept-Language: tr-TR' http://127.0.0.1:3000/read
+```
+
+Edit `journal.write` in `config/translations.blood`. Edit the default language in `config/locales.blood`. See [Languages and translations](https://leaves.mrpeker.com/docs#localization) for message lookup and escaping.
 
 ## Share topics across posts
 
@@ -134,7 +144,7 @@ The local command trusts the process that sets the envelope. In production, use 
 
 Edit `app/assets/stylesheets/journal.css` for the journal. The main stylesheet imports the shared defaults first. Replace `app/assets/images/favicon.svg` to change the browser tab icon.
 
-Keep `/read` open with the [development server](https://leaves.mrpeker.com/docs#development) running. Edit a color in `journal.css` and save it. The browser replaces the stylesheet after the build. Edit a heading in `app/controllers/read_page.blood`. The page refreshes if the form has no unsaved changes. Use `leaves server --no-reload` for a single build.
+Keep `/read` open with the [development server](https://leaves.mrpeker.com/docs#development) running. Edit a color in `journal.css` and save it. The browser replaces the stylesheet after the build. Edit a heading in `config/translations.blood`. The page refreshes if the form has no unsaved changes. Use `leaves server --no-reload` for a single build.
 
 For deployment, run `leaves assets:precompile`. Check `public/assets/.manifest.json` for the new filenames. Run `leaves build` and restart the service. The app embeds these files in its executable. Keep the exported files out of Git. See [Assets](https://leaves.mrpeker.com/docs#assets) for the cleanup commands.
 
@@ -298,7 +308,7 @@ To send a notice to everyone on the feed, run this command with the same databas
 
 A notice appears as plain text. It does not reload the page. New subscribers receive future messages only. The database retains up to 256 messages across all channels. Keep sensitive data out of messages and shell arguments. See [live updates](https://leaves.mrpeker.com/docs#access).
 
-Back up the database. Update the application and gateway together to 0.29. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
+Back up the database. Update the application and gateway together to 0.30. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
 
 Open `/read` over HTTPS. Run `./app-server broadcast JournalChannel` in the same database environment to refresh connected pages. Run `./app-server broadcast ReviewChannel` to notify subscribers to the editor-only channel. The feed does not subscribe to that channel.
 

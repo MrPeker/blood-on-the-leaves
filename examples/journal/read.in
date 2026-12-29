@@ -1,12 +1,12 @@
 namespace app.page_read
 
-pub fn index() -> http.Response needs { sql.Db } {
-    render() catch {
+pub fn index(locale: app.Locale) -> http.Response needs { sql.Db } {
+    render(locale) catch {
         err => http.Response.status_json(app.error_status(err)),
     }
 }
 
-priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
+priv fn render(locale: app.Locale) -> http.Response needs { sql.Db } fails { sql.Error } {
     let streams = app.live_attributes(["JournalChannel", "CommentsChannel"])?
     let posts = app.resource_posts.scope().order("id", true)?.page(20)?.load()?
     let topics = app.resource_taggings.preload_topics_for_post(posts.view_of())?
@@ -18,31 +18,31 @@ priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
     let recent = app.cache_read("recent-comments")? ?? ""
     let heading = match app.resource_mastheads.singleton()? {
         .Some(row) => "<a href='${app.polymorphic_path(row)?}'>${html.escape_text(row.title)}</a>",
-        .None => "<a href='${app.new_polymorphic_path(app.resource_mastheads.collection())?}'>Field journal</a>",
+        .None => "<a href='${app.new_polymorphic_path(app.resource_mastheads.collection())?}'>${locale.text("journal.title")}</a>",
     }
-    let header = "<header $streams><h1>$heading</h1><a class='button' href='/posts/new'>Write an entry</a></header>"
-    header.push("<p><a href='/topics'>All topics</a> · <a href='/topics/new'>New topic</a></p>")
+    let header = "<header $streams><h1>$heading</h1><a class='button' href='/posts/new'>${locale.text("journal.write")}</a></header>"
+    header.push("<p><a href='/topics'>${locale.text("topics.all")}</a> · <a href='/topics/new'>${locale.text("topics.new")}</a></p>")
     let shortcut = ""
     let body = ""
-    if posts.is_empty() { body.push("<p>No entries yet.</p>") }
+    if posts.is_empty() { body.push("<p>${locale.text("journal.empty")}</p>") }
     for post in posts {
         let parent = app.under(post)
         body.push("<section><h2><a href='${app.polymorphic_path(post)?}'>${html.escape_text(post.title)}</a></h2>")
         if credits.remove(post.id) is .Some(credit) {
-            body.push("<p><a href='${app.polymorphic_path(credit, parent)?}'>By ${html.escape_text(credit.byline)}</a></p>")
+            body.push("<p><a href='${app.polymorphic_path(credit, parent)?}'>${locale.text("journal.credit", [("name", credit.byline.clone())])}</a></p>")
         } else {
-            body.push("<p><a href='${app.new_polymorphic_path(app.resource_credits.collection(), parent)?}'>Add credit</a></p>")
+            body.push("<p><a href='${app.new_polymorphic_path(app.resource_credits.collection(), parent)?}'>${locale.text("credit.add")}</a></p>")
         }
         if locations.remove(post.id) is .Some(location) {
             body.push("<small><a href='${app.polymorphic_path(location, parent)?}'>${html.escape_text(location.place)}</a></small>")
         } else {
-            body.push("<small><a href='${app.new_polymorphic_path(app.resource_locations.collection(), parent)?}'>Add location</a></small>")
+            body.push("<small><a href='${app.new_polymorphic_path(app.resource_locations.collection(), parent)?}'>${locale.text("location.add")}</a></small>")
         }
         body.push("<p>${app.rich_text(post.body)}</p>")
         for topic in topics.remove(post.id) ?? [] {
             body.push("<a href='${app.polymorphic_path(topic)?}'>${html.escape_text(topic.name)}</a> ")
         }
-        body.push("<a href='${app.edit_polymorphic_path(post)?}'>Edit topics</a>")
+        body.push("<a href='${app.edit_polymorphic_path(post)?}'>${locale.text("topics.edit")}</a>")
         for clipping in clippings.remove(post.id) ?? [] {
             body.push("<p><a href='${app.polymorphic_path(clipping)?}'>${html.escape_text(clipping.body)}</a></p>")
         }
@@ -50,26 +50,26 @@ priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
         for label in tags {
             body.push("<a href='${app.polymorphic_path(label, parent)?}'>${html.escape_text(label.name)}</a> ")
         }
-        body.push("<a href='${app.new_polymorphic_path(app.resource_labels.collection(), parent)?}'>Add label</a> ")
+        body.push("<a href='${app.new_polymorphic_path(app.resource_labels.collection(), parent)?}'>${locale.text("label.add")}</a> ")
         let comments = replies.remove(post.id) ?? []
         comments.sort_by { a, b => a.id.cmp(b.id) }
         for reply in comments {
             if recent == "${reply.id}" {
                 let path = app.polymorphic_path(reply, parent)?
-                shortcut = "<p><a href='$path'>Open recent comment</a></p>"
+                shortcut = "<p><a href='$path'>${locale.text("journal.recent")}</a></p>"
             }
             let list = app.polymorphic_path(app.resource_labels.collection(), app.under(reply))?
-            body.push("<blockquote>${html.escape_text(reply.body)}<cite>${html.escape_text(reply.author)}</cite><a href='$list'>Labels</a></blockquote>")
+            body.push("<blockquote>${html.escape_text(reply.body)}<cite>${html.escape_text(reply.author)}</cite><a href='$list'>${locale.text("labels.list")}</a></blockquote>")
         }
-        body.push("<a href='${app.route_post_comments(post.id).new_path()}'>Comment on entry #${post.id}</a>")
-        body.push("<form hidden method='post' data-channel='CommentsChannel' data-live-action='reply'><input type='hidden' name='post_id' value='${post.id}'><label>Quick reply<textarea name='body' required maxlength='2000'></textarea></label><button>Post reply</button><span role='status'></span></form></section>")
+        body.push("<a href='${app.route_post_comments(post.id).new_path()}'>${locale.text("journal.comment", [("id", "${post.id}")])}</a>")
+        body.push("<form hidden method='post' data-channel='CommentsChannel' data-live-action='reply'><input type='hidden' name='post_id' value='${post.id}'><label>${locale.text("journal.reply")}<textarea name='body' required maxlength='2000'></textarea></label><button>${locale.text("journal.submit")}</button><span role='status'></span></form></section>")
     }
-    body.push("<section><header><h2>Unassigned clippings</h2><a href='/clippings/new'>New clipping</a></header>")
+    body.push("<section><header><h2>${locale.text("clippings.header")}</h2><a href='/clippings/new'>${locale.text("clippings.new")}</a></header>")
     let loose = app.resource_clippings.scope().filter("post_id", sql.null())?.order("id", true)?.load()?
     for item in loose {
         body.push("<p><a href='${app.polymorphic_path(item)?}'>${html.escape_text(item.body)}</a></p>")
     }
-    if loose.is_empty() { body.push("<p>No unassigned clippings.</p>") }
-    body.push("<a href='/clippings'>All clippings</a></section>")
-    app.layout(200, "Field journal", "$header$shortcut$body")
+    if loose.is_empty() { body.push("<p>${locale.text("clippings.none")}</p>") }
+    body.push("<a href='/clippings'>${locale.text("clippings.all")}</a></section>")
+    app.layout(200, locale.t("journal.title"), "$header$shortcut$body", locale)
 }

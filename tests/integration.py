@@ -1122,6 +1122,9 @@ def check_join_models(app):
     (app / "test/through_tests.blood").write_bytes(
         Path(__file__).with_name("through.in").read_bytes()
     )
+    (app / "config/translations.blood").write_bytes(
+        Path(__file__).with_name("locales.in").read_bytes()
+    )
     subprocess.run([CLI, "test"], cwd=app, check=True)
     print(
         "Join models without controllers, bidirectional preload and replacement passed"

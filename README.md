@@ -2,7 +2,7 @@
 
 Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite by default. You can generate a PostgreSQL application for development and testing.
 
-[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.29.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.29.0/leaves-0.29.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
+[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.30.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.30.0/leaves-0.30.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
 
 ## Run a blog
 
@@ -22,6 +22,18 @@ leaves server
 ```
 
 Open <http://127.0.0.1:3000/posts> and create a post. Run `curl http://127.0.0.1:3000/posts` in another terminal to see the same data. Commit the generated `package.lock` file with your app.
+
+## Translate a page
+
+Use the browser language setting or request a Turkish form from the blog.
+
+```sh
+curl -i -H 'Accept: text/html' -H 'Accept-Language: tr-TR, en;q=0.7' http://127.0.0.1:3000/posts/new
+```
+
+Check for `Content-Language: tr` and the heading **Yeni kayıt**. Each request selects its own language. JSON records and saved content stay the same.
+
+Set the default language in `config/locales.blood`. Add application messages in `config/translations.blood`. Pass the selected locale to `app.layout`. See [Languages and translations](https://leaves.mrpeker.com/docs#localization) for interpolation, plural forms and browser updates.
 
 ## Edit a running application
 
@@ -412,7 +424,9 @@ Leaves and the two examples use the [MIT + No Capture License, version 1.1](LICE
 
 ## Upgrading
 
-Install 0.29 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
+Install 0.30 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
+
+Version 0.30 adds no migrations to 0.29. Copy the new language files and update standalone page signatures and layout calls. Rebuild the browser assets.
 
 Back up the database. Rehearse the upgrade on a copy. Move custom scripts to `app/assets/javascripts`. Run `leaves assets:precompile` and rebuild. Run `leaves db:migrate`. The upgrade from 0.28 adds three migrations per example. Journal adds topics and taggings. Board adds members and memberships. Each example adds a reverse index. Existing owners start without links. Include the updated database helpers for unique index checks. Existing references retain their original constraints. Run `leaves db:verify` before starting the new server. Skip the seed script. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for earlier releases.
 
@@ -425,7 +439,7 @@ The design draws on the [Rails guides](https://guides.rubyonrails.org/). Leaves 
 | Area | Available now | Remaining work |
 | --- | --- | --- |
 | Models | Typed CRUD, filters, association preloading, many-to-many links with ID lists, optional links with deletion rules, polymorphic references with one or many children, one-to-one and collection writes, optional child replacement, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination and constraints | Adding parent types without a schema change, join models with extra fields and chained associations, routing across databases and replicas |
-| Controllers and views | Singular, nested and shallow resource routes, prefixes, action filters, named paths, polymorphic paths and URLs, standalone pages, HTML forms, JSON, PATCH, custom routes, local and shared HTTPS sessions, origin checks, one-time notices and development page refresh | Deeper nesting, mounted engines, host constraints, full localization and code reload within a running process |
+| Controllers and views | Singular, nested and shallow resource routes, prefixes, action filters, named paths, polymorphic paths and URLs, standalone pages, HTML forms, JSON, PATCH, custom routes, local and shared HTTPS sessions, origin checks, one-time notices, English and Turkish pages, translation helpers and development page refresh | Deeper nesting, mounted engines, host constraints, date and currency localization and code reload within a running process |
 | Operations | SQLite and PostgreSQL migrations, pooled PostgreSQL connections with verified TLS, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery, a service launcher, JSON access logs, health checks and local Prometheus metrics | Multi-node orchestration, distributed tracing, alerts and disaster recovery drills at scale |
 | Other Rails components | Shared layout, fingerprinted assets, automatic stylesheet updates, CSS and script references, binary attachments, inbound mailboxes, outgoing mail queue, sendmail adapter, cache, inline formatting, named and per-record WebSocket subscriptions, ordered JSON broadcasts, transactional channel actions and reader/editor roles | Provider-specific mail adapters, automatic replies, visual editor, durable event delivery and replay, account recovery, per-record permissions |
 

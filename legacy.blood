@@ -50,3 +50,70 @@ priv fn generate(name: str, fields: [str]) -> u8 needs { std.sys.Fs, std.sys.Std
     std.sys.Stdio.eprintln("Created $path")
     0
 }
+
+// Scaffolds in applications created before request localization.
+priv const LEGACY_SCOPED_VIEW: str = r###"namespace app.resource_@name
+
+pub fn form_fields() -> Vec<(str, str)> { [@widgets] }
+
+priv fn rich_fields() -> Vec<str> { [@rich] }
+
+pub fn attributes(row: Record) -> Vec<(str, str)> {
+    [
+@pairs    ]
+}
+
+priv fn listing(rows: Vec<Record>, term: str, links: app.Links) -> http.Response {
+    let body = "<header><h1>@name</h1>"
+    if links.allows(.New) && links.allows(.Create) {
+        body.push("<a class='button' href='${links.new_path()}'>New record</a>")
+    }
+    body.push("</header><form method='get' action='${links.base}'><label>Search<input type='search' name='q' value='${html.escape_attr(term)}'></label><button>Search</button></form>")
+    if rows.is_empty() { body.push("<p>No records yet.</p>") }
+    for row in rows {
+        let first = attributes(row)[0].1.clone()
+        let label = if links.allows(.Show) { "<a href='${links.member(row.id)}'>#${row.id}</a>" } else { "#${row.id}" }
+        body.push("<article>$label<span>${html.escape_text(first)}</span></article>")
+    }
+    app.layout(200, "@name", body)
+}
+
+priv fn detail(row: Record, links: app.Links@live_param) -> http.Response {
+    let path = links.member(row.id)
+    let body = "<header@live_attr><h1>@name #${row.id}</h1>"
+    if links.allows(.Edit) && links.allows(.Update) {
+        body.push("<a class='button' href='${links.edit_path(row.id)}'>Edit</a>")
+    }
+    body.push("</header><dl>")
+    for pair in attributes(row) {
+        let value = if rich_fields().contains(pair.0) { app.rich_text(pair.1) } else { html.escape_text(pair.1) }
+        body.push("<dt>${pair.0.replace("_", " ")}</dt><dd>$value</dd>")
+    }
+    body.push("</dl><footer>")
+    if links.allows(.Index) { body.push("<a href='${links.base}'>Back to @name</a>") }
+    if links.allows(.Destroy) {
+        body.push("<form method='post' action='$path'>@record_guard<button class='danger' name='_method' value='delete'>Delete</button></form>")
+    }
+    body.push("</footer>")
+    app.layout(200, "@name #${row.id}", body)
+}
+
+priv fn editor(id: i64, pairs: [(str, str)], message: str, links: app.Links) -> http.Response@selector_db {
+    let path = if id == 0 { links.base.clone() } else { links.member(id) }
+    let title = if id == 0 { "New record" } else { "Edit record #$id" }
+    let body = "<h1>$title</h1><form method='post' action='$path'>"
+    if id > 0 { body.push("<input type='hidden' name='_method' value='patch'>@edit_guard") }
+    if !message.is_empty() { body.push("<p role='alert'>${html.escape_text(message)}</p>") }
+    for field in form_fields() {
+        if @not_owner { body.push(app.control(field.0, field.1, pairs)) }
+    }
+    body.push(app.nested_forms("@name", pairs))
+@selectors    let back = if id > 0 && links.allows(.Show) { path.clone() } else { links.back() }
+    body.push("<footer>")
+    if (id == 0 && links.allows(.Create)) || (id > 0 && links.allows(.Update)) {
+        body.push("<button>Save</button>")
+    }
+    body.push("<a href='$back'>Cancel</a></footer></form>")
+    app.layout(if message.is_empty() { 200 } else { 422 }, title, body)
+}
+"###

@@ -19,9 +19,9 @@ import (
 )
 
 const cookieName = "__Host-leaves"
-const loginPage = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in</title><style>
-body{max-width:22rem;margin:14vh auto;padding:0 1rem;font:1.1rem system-ui;color:#181817}h1{font:3.6rem Georgia;letter-spacing:-.05em}input,button{box-sizing:border-box;width:100%;font:inherit;padding:.8rem;margin:.4rem 0 1.4rem;border:1px solid #999;border-radius:6px}button{color:white;background:#181817;cursor:pointer}</style>
-<form action="/session" method="post"><h1>Sign in</h1><label>Username<input name="user" autocomplete="username" required></label><label>Password<input type="password" name="password" autocomplete="current-password" required></label><button>Sign in</button></form></html>`
+const loginPage = `<!doctype html><html lang="%[1]s"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>%[2]s</title><style>
+body{max-width:22rem;margin:14vh auto;padding:0 1rem;font:1.1rem system-ui;color:#181817}h1{font:3.6rem Georgia;letter-spacing:-.05em}input,button{box-sizing:border-box;width:100%%;font:inherit;padding:.8rem;margin:.4rem 0 1.4rem;border:1px solid #999;border-radius:6px}button{color:white;background:#181817;cursor:pointer}</style>
+<form action="/session" method="post"><h1>%[2]s</h1><label>%[3]s<input name="user" autocomplete="username" required></label><label>%[4]s<input type="password" name="password" autocomplete="current-password" required></label><button>%[2]s</button></form></html>`
 
 var username = regexp.MustCompile("^[a-zA-Z0-9_.-]{1,64}$")
 var invalidAccount = errors.New("invalid user, role or password hash")
@@ -136,19 +136,19 @@ func (a *accounts) login(w http.ResponseWriter, r *http.Request) {
 	if a.db != nil {
 		if status := a.db.call(r.Context(), "attempt", []string{a.db.digest("address", ip)}, nil); status != 204 {
 			if status == 429 {
-				http.Error(w, "Try again later", 429)
+				signInError(w, r, "Try again later", "Daha sonra yeniden deneyin.", 429)
 			} else {
-				http.Error(w, "Session service unavailable", 503)
+				signInError(w, r, "Session service unavailable", "Oturum hizmeti kullanılamıyor.", 503)
 			}
 			return
 		}
 	} else if !a.allow(ip, time.Now()) {
-		http.Error(w, "Try again later", 429)
+		signInError(w, r, "Try again later", "Daha sonra yeniden deneyin.", 429)
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	if err := r.ParseForm(); err != nil {
-		http.Error(w, "Invalid form", 400)
+		signInError(w, r, "Invalid form", "Geçersiz form", 400)
 		return
 	}
 	user, password := r.PostForm.Get("user"), r.PostForm.Get("password")
@@ -156,7 +156,7 @@ func (a *accounts) login(w http.ResponseWriter, r *http.Request) {
 	case a.slots <- struct{}{}:
 		defer func() { <-a.slots }()
 	default:
-		http.Error(w, "Try again later", 429)
+		signInError(w, r, "Try again later", "Daha sonra yeniden deneyin.", 429)
 		return
 	}
 	entry, found := a.users[user]
@@ -165,7 +165,7 @@ func (a *accounts) login(w http.ResponseWriter, r *http.Request) {
 		hash = a.dummy
 	}
 	if bcrypt.CompareHashAndPassword(hash, []byte(password)) != nil || !found || len(password) > 72 {
-		http.Error(w, "Invalid credentials", 401)
+		signInError(w, r, "Invalid credentials", "Kullanıcı adı veya parola hatalı.", 401)
 		return
 	}
 	id := rand.Text()
@@ -176,7 +176,7 @@ func (a *accounts) login(w http.ResponseWriter, r *http.Request) {
 		}
 		digest := a.db.digest("session", id)
 		if a.db.call(r.Context(), "create", []string{digest, user, a.db.stamp(digest, user, entry), previous}, nil) != 204 {
-			http.Error(w, "Session service unavailable", 503)
+			signInError(w, r, "Session service unavailable", "Oturum hizmeti kullanılamıyor.", 503)
 			return
 		}
 		if previous != "" {
@@ -189,7 +189,7 @@ func (a *accounts) login(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	if len(a.sessions) >= 4096 {
 		a.mu.Unlock()
-		http.Error(w, "Try again later", 503)
+		signInError(w, r, "Try again later", "Daha sonra yeniden deneyin.", 503)
 		return
 	}
 	if old, err := r.Cookie(cookieName); err == nil {
@@ -236,7 +236,7 @@ func (a *accounts) manage(w http.ResponseWriter, r *http.Request, s *session) {
 	case "DELETE":
 		if a.db != nil {
 			if a.db.call(r.Context(), "delete", []string{s.digest}, nil) != 204 {
-				http.Error(w, "Session service unavailable", 503)
+				signInError(w, r, "Session service unavailable", "Oturum hizmeti kullanılamıyor.", 503)
 				return
 			}
 			a.db.invalidate(s.digest)

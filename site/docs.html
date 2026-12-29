@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.29.0/leaves-0.29.0.zip">Leaves 0.29.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.29.0.zip
-cd leaves-0.29.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.30.0/leaves-0.30.0.zip">Leaves 0.30.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.30.0.zip
+cd leaves-0.30.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -134,7 +134,7 @@ for post in posts {
       <h1>Optional references</h1>
       <p>An idea can exist before it belongs to a project. An optional reference stores a database NULL until you assign a project. A foreign key checks every assigned ID.</p>
       <h2>Create an unassigned idea</h2>
-      <p>Use Leaves 0.29 in a new directory. Generate the parent first. This example keeps the idea when a project is deleted.</p>
+      <p>Use Leaves 0.30 in a new directory. Generate the parent first. This example keeps the idea when a project is deleted.</p>
       <pre>leaves new planning
 cd planning
 leaves g scaffold Project name:string
@@ -315,7 +315,7 @@ assert first.len() == topics.len()</pre>
       <h1>Nested writes</h1>
       <p>Save a post and its comments in one transaction. If any change fails, the database rolls back the entire request.</p>
       <h2>Enable a collection</h2>
-      <p>Start in a new directory with Leaves 0.29. Generate the parent first. The child needs a reference to the parent.</p>
+      <p>Start in a new directory with Leaves 0.30. Generate the parent first. The child needs a reference to the parent.</p>
       <pre>leaves new notebook
 cd notebook
 leaves g scaffold Post title:string body:text
@@ -690,6 +690,41 @@ leaves server</pre>
       <h2>Submit a form</h2>
       <p>Forms send URL-encoded POST requests. The server checks the origin against the host. Record forms use <code>_method=patch</code> to save all editable fields or <code>_method=delete</code> to delete. Success redirects to the record or list. Invalid forms retain submitted values.</p>
     </article>
+    <article id="localization">
+      <h1>Languages and translations</h1>
+      <p>Set Turkish as the first language in your browser. Open <code>/posts/new</code> in the <a href="#start">blog</a>. The form shows <strong>Yeni kayıt</strong>. A second browser can use English at the same time. Both show the same saved titles and body text.</p>
+      <h2>Check a request</h2>
+      <pre>curl -i -H 'Accept: text/html' -H 'Accept-Language: tr-TR, en;q=0.7' http://127.0.0.1:3000/posts/new</pre>
+      <p>The server selects a language for each request. It matches the primary language in each tag, so <code>tr-TR</code> selects <code>tr</code>. Higher weights take priority. The first match wins a tie. A zero weight excludes a language from selection. A wildcard applies to languages without an explicit weight.</p>
+      <p>The server ignores malformed entries. It uses the default language if no supported choice remains or the header exceeds 4096 bytes. New projects default to English.</p>
+      <p>Check <code>Content-Language</code> and the HTML <code>lang</code> attribute. The layout sets <code>Vary: Accept, Accept-Language</code>. Keep these headers when you cache pages. JSON record keys, form names and route paths stay the same.</p>
+      <h2>Translate a message</h2>
+      <p>Generate a page with <code>leaves g controller About</code>. Replace <code>application_message</code> in <code>config/translations.blood</code>. Keep the <code>namespace app</code> line. If you already have messages, add the new keys to your existing function.</p>
+      <pre>priv fn application_message(locale: Locale, key: str) -&gt; Option&lt;str&gt; {
+    match key {
+        "about.title" =&gt; .Some(match locale {
+            .En =&gt; "About %{name}",
+            .Tr =&gt; "%{name} hakkında",
+        }),
+        "fields.place" =&gt; .Some(if locale == .Tr { "yer" } else { "place" }),
+        _ =&gt; .None,
+    }
+}</pre>
+      <p>Replace <code>index</code> in <code>app/controllers/about_page.blood</code>. Visit <code>/about</code> in each language.</p>
+      <pre>pub fn index(locale: app.Locale) -&gt; http.Response {
+    let title = locale.t("about.title", [("name", "Leaves")])
+    app.layout(200, title, "&lt;h1&gt;${html.escape_text(title)}&lt;/h1&gt;", locale)
+}</pre>
+      <p>Use <code>locale.t</code> for plain text. The layout escapes the title. Use <code>locale.text</code> for HTML text and <code>html.escape_attr</code> on plain values for attributes. The template inserts each value once. Missing arguments stay visible as <code>%{name}</code>.</p>
+      <p>Application messages take priority over the built-in messages in <code>app/i18n.blood</code>. Missing keys use the default language, then the supplied fallback or the key. Add <code>models.posts</code> for the list and <code>models.post</code> for a nested form. Use <code>fields.title</code> for its title label.</p>
+      <h2>Show a count</h2>
+      <p>In <a href="#examples">Board</a>, <code>locale.plural("board.open", remaining)</code> selects <code>board.open.one</code> for one task and <code>board.open.other</code> for other counts. Add <code>board.open.zero</code> to show a separate message for zero. The helper provides <code>%{count}</code> and returns plain text.</p>
+      <p>Use <code>locale.number(12345)</code> for a grouped integer. English gives <code>12,345</code>. Turkish gives <code>12.345</code>. Edit the default language, separators and plural rules in <code>config/locales.blood</code>.</p>
+      <h2>Live updates and sign-in</h2>
+      <p>The browser uses the page language for form feedback and session controls. For a live notice, send <code>notice</code> and an optional <code>notice_tr</code> in the same event. Each subscriber sees the matching text. The browser displays the default notice when a translation is missing.</p>
+      <p>The HTTPS gateway selects English or Turkish for sign-in before the application receives the request. Its messages are separate from the application dictionary. Set your browser language before signing in. Reload open pages after a language change.</p>
+      <p>The default setup covers these two languages and integer counts. Currency, dates, time zones and translations of saved content need application code.</p>
+    </article>
     <article id="assets">
       <h1>Assets</h1>
       <p>Put trusted stylesheets, scripts, images and fonts under <code>app/assets</code>. Leaves includes a fingerprint in each URL. The fingerprint is a SHA-256 digest of the final file contents. A change to an image also changes the URLs of stylesheets that reference it.</p>
@@ -877,6 +912,7 @@ X-Leaves-Envelope-To: tasks+1@inbox.example.invalid</pre>
     <article id="examples">
       <h1>Example projects</h1>
       <p>Install the CLI from <a href="#start">Getting started</a>. Each example has its own database. Load the seed data once.</p>
+      <p>Set Turkish as the first browser language. Look for <strong>Yazı yaz</strong> on the journal page and <strong>Proje panosu</strong> on the board. See <a href="#localization">Languages and translations</a>.</p>
       <p>Follow a label or note back to its parent. The examples use <a href="#route-helpers">polymorphic routes</a> to select the link from the associated record.</p>
       <p>With the <a href="#development">development server</a> running, change a color in <code>app/assets/stylesheets/journal.css</code> or <code>app/assets/stylesheets/board.css</code>. Check the open page after the build.</p>
       <h2>Field journal</h2>
@@ -1225,6 +1261,9 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.30.0</h2>
+      <p>Serve <a href="#localization">English and Turkish pages</a> from one application. Journal and Board translate controls, validation messages and live notices. The gateway uses the browser language for sign-in.</p>
+      <p>Back up your application. Generate a fresh project and port your changes. Update the language files, page signatures, views, router and browser assets together. Rebuild the application and gateway. Keep your database and migrations. This release adds no migrations to 0.29.</p>
       <h2>0.29.0</h2>
       <p>Use <a href="#through">shared records</a> to link several posts to a topic or several projects to a member. Replace the links in one form or JSON request. Load related records in batches from either direction.</p>
       <p>Back up your database. Test the upgrade on a copy. Generate a new application and port your custom changes. Preserve the old migrations. Rebuild the application and gateway. Run <code>leaves db:migrate</code> and <code>leaves db:verify</code>. Skip seeds on an existing database.</p>

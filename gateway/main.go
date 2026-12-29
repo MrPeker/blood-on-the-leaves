@@ -253,7 +253,12 @@ func (g *gateway) serve(w http.ResponseWriter, r *http.Request) {
 	if r.Method == "GET" && r.URL.Path == "/signin" {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
-		io.WriteString(w, loginPage)
+		language := signInLanguage(w, r)
+		if language == "tr" {
+			fmt.Fprintf(w, loginPage, language, "Giriş yap", "Kullanıcı adı", "Parola")
+		} else {
+			fmt.Fprintf(w, loginPage, language, "Sign in", "Username", "Password")
+		}
 		return
 	}
 	if r.URL.Path == "/session" && r.Method == "POST" {

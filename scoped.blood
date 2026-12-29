@@ -132,14 +132,14 @@ priv fn remove(id: i64, links: app.Links) needs { sql.Db } fails { sql.Error } {
             _ => return http.Response.status_json(405),
         }
     }
-    let input = read_form(pairs) ?? return editor(id, pairs, "Check the field types.", links)
-    if !valid(input) { return editor(id, pairs, "Complete all fields.", links) }
+    let input = read_form(pairs) ?? return editor(id, pairs, "@type_error", links)
+    if !valid(input) { return editor(id, pairs, "@missing_error", links) }
     let saved = try {
         persist(id, .Full { input }, app.form_collections("@name", pairs)?, links)?
     } catch {
-        http.Answered { .. } => return editor(id, pairs, "Check the related records.", links),
+        http.Answered { .. } => return editor(id, pairs, "@nested_error", links),
         sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint =>
-            return editor(id, pairs, "Check the unique values and related records.", links),
+            return editor(id, pairs, "@constraint_error", links),
         _ => ?,
     }
     app.redirect(if links.allows(.Show) { @saved_path } else { links.back() })
@@ -198,56 +198,61 @@ pub fn attributes(row: Record) -> Vec<(str, str)> {
 }
 
 priv fn listing(rows: Vec<Record>, term: str, links: app.Links) -> http.Response {
-    let body = "<header><h1>@name</h1>"
+    let locale = links.locale
+    let name = locale.t("models.@name", [], "@name")
+    let body = "<header><h1>${html.escape_text(name)}</h1>"
     if links.allows(.New) && links.allows(.Create) {
-        body.push("<a class='button' href='${links.new_path()}'>New record</a>")
+        body.push("<a class='button' href='${links.new_path()}'>${locale.text("records.new")}</a>")
     }
-    body.push("</header><form method='get' action='${links.base}'><label>Search<input type='search' name='q' value='${html.escape_attr(term)}'></label><button>Search</button></form>")
-    if rows.is_empty() { body.push("<p>No records yet.</p>") }
+    body.push("</header><form method='get' action='${links.base}'><label>${locale.text("search")}<input type='search' name='q' value='${html.escape_attr(term)}'></label><button>${locale.text("search")}</button></form>")
+    if rows.is_empty() { body.push("<p>${locale.text("records.empty")}</p>") }
     for row in rows {
         let first = attributes(row)[0].1.clone()
         let label = if links.allows(.Show) { "<a href='${links.member(row.id)}'>#${row.id}</a>" } else { "#${row.id}" }
         body.push("<article>$label<span>${html.escape_text(first)}</span></article>")
     }
-    app.layout(200, "@name", body)
+    app.layout(200, name, body, locale)
 }
 
 priv fn detail(row: Record, links: app.Links@live_param) -> http.Response {
     let path = links.member(row.id)
-    let body = "<header@live_attr><h1>@name #${row.id}</h1>"
+    let locale = links.locale
+    let name = locale.t("models.@name", [], "@name")
+    let body = "<header@live_attr><h1>${html.escape_text(name)} #${row.id}</h1>"
     if links.allows(.Edit) && links.allows(.Update) {
-        body.push("<a class='button' href='${links.edit_path(row.id)}'>Edit</a>")
+        body.push("<a class='button' href='${links.edit_path(row.id)}'>${locale.text("edit")}</a>")
     }
     body.push("</header><dl>")
     for pair in attributes(row) {
         let value = if rich_fields().contains(pair.0) { app.rich_text(pair.1) } else { html.escape_text(pair.1) }
-        body.push("<dt>${pair.0.replace("_", " ")}</dt><dd>$value</dd>")
+        body.push("<dt>${html.escape_text(locale.label(pair.0))}</dt><dd>$value</dd>")
     }
     body.push("</dl><footer>")
-    if links.allows(.Index) { body.push("<a href='${links.base}'>Back to @name</a>") }
+    if links.allows(.Index) { body.push("<a href='${links.base}'>${locale.text("records.back", [("name", name.clone())])}</a>") }
     if links.allows(.Destroy) {
-        body.push("<form method='post' action='$path'>@record_guard<button class='danger' name='_method' value='delete'>Delete</button></form>")
+        body.push("<form method='post' action='$path'>@record_guard<button class='danger' name='_method' value='delete'>${locale.text("delete")}</button></form>")
     }
     body.push("</footer>")
-    app.layout(200, "@name #${row.id}", body)
+    app.layout(200, "$name #${row.id}", body, locale)
 }
 
 priv fn editor(id: i64, pairs: [(str, str)], message: str, links: app.Links) -> http.Response@selector_db {
     let path = if id == 0 { links.base.clone() } else { links.member(id) }
-    let title = if id == 0 { "New record" } else { "Edit record #$id" }
-    let body = "<h1>$title</h1><form method='post' action='$path'>"
+    let locale = links.locale
+    let title = if id == 0 { locale.t("records.new") } else { locale.t("records.edit", [("id", "$id")]) }
+    let body = "<h1>${html.escape_text(title)}</h1><form method='post' action='$path'>"
     if id > 0 { body.push("<input type='hidden' name='_method' value='patch'>@edit_guard") }
-    if !message.is_empty() { body.push("<p role='alert'>${html.escape_text(message)}</p>") }
+    if !message.is_empty() { body.push("<p role='alert'>${locale.text(message)}</p>") }
     for field in form_fields() {
-        if @not_owner { body.push(app.control(field.0, field.1, pairs)) }
+        if @not_owner { body.push(app.control(field.0, field.1, pairs, "", locale)) }
     }
-    body.push(app.nested_forms("@name", pairs))
+    body.push(app.nested_forms("@name", pairs, locale))
 @selectors    let back = if id > 0 && links.allows(.Show) { path.clone() } else { links.back() }
     body.push("<footer>")
     if (id == 0 && links.allows(.Create)) || (id > 0 && links.allows(.Update)) {
-        body.push("<button>Save</button>")
+        body.push("<button>${locale.text("save")}</button>")
     }
-    body.push("<a href='$back'>Cancel</a></footer></form>")
-    app.layout(if message.is_empty() { 200 } else { 422 }, title, body)
+    body.push("<a href='$back'>${locale.text("cancel")}</a></footer></form>")
+    app.layout(if message.is_empty() { 200 } else { 422 }, title, body, locale)
 }
 "###

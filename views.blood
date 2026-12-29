@@ -29,38 +29,48 @@ pub fn rich_text(text: str) -> str {
     std.text.join(lines, "<br>")
 }
 
-pub fn layout(status: u16, title: str, content: str) -> http.Response {
+priv fn browser_messages(locale: Locale) -> str {
+    let items: Vec<Vec<str>> = []
+    for key in ["session.saved", "session.exit", "action.saving", "action.long", "action.failed", "action.200", "action.403", "action.404", "action.409", "action.422", "action.429"] {
+        items.push([key.clone(), locale.t(key)])
+    }
+    html.escape_attr(std.json.encode(items))
+}
+
+pub fn layout(status: u16, title: str, content: str, locale: Locale = DEFAULT_LOCALE) -> http.Response {
     let extra = javascript_include_tag("application.js") ?? ""
     let icon = if asset_path("favicon.svg") is .Some(path) { "<link rel='icon' href='$path'>" } else { "" }
-    let page = "<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'><title>${html.escape_text(title)}</title><link rel='stylesheet' href='$CSS_PATH'>$icon<script defer src='$CLIENT_PATH'></script>$extra</head><body><nav><a href='/'>Home</a></nav><main>$content</main></body></html>"
+    let page = "<!doctype html><html lang='${locale.code()}'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'><title>${html.escape_text(title)}</title><link rel='stylesheet' href='$CSS_PATH'>$icon<script defer src='$CLIENT_PATH'></script>$extra</head><body data-messages='${browser_messages(locale)}'><nav><a href='/'>${locale.text("home")}</a></nav><main>$content</main></body></html>"
     http.Response.text(status, page).with_content_type("text/html; charset=utf-8")
+        .with_header("Content-Language", locale.code())
+        .with_header("Vary", "Accept, Accept-Language")
         .with_header("Content-Security-Policy", "default-src 'none'; style-src 'self'; img-src 'self' data:; font-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 }
 
-priv fn home(paths: Vec<str>) -> http.Response {
-    let body = "<h1>Home</h1>"
+priv fn home(paths: Vec<str>, locale: Locale) -> http.Response {
+    let body = "<h1>${locale.text("home")}</h1>"
     for path in paths { body.push("<article><a href='$path'>$path</a></article>") }
-    layout(200, "Home", body)
+    layout(200, locale.t("home"), body, locale)
 }
 
-priv fn error_page(status: u16) -> http.Response {
-    let message = if status == 404 { "Record not found" } else { "Could not complete the request" }
-    layout(status, message, "<h1>$message</h1>")
+priv fn error_page(status: u16, locale: Locale) -> http.Response {
+    let message = locale.t(if status == 404 { "errors.not_found" } else { "errors.failed" })
+    layout(status, message, "<h1>${html.escape_text(message)}</h1>", locale)
 }
 
-pub fn control(key: str, kind: str, pairs: [(str, str)], prefix: str = "") -> str {
+pub fn control(key: str, kind: str, pairs: [(str, str)], prefix: str = "", locale: Locale = DEFAULT_LOCALE) -> str {
     let name = if prefix.is_empty() { key.clone() } else { "${prefix}[$key]" }
     let raw = http.Form.get_cloned(pairs, key) ?? ""
     let value = html.escape_attr(raw)
-    let label = key.replace("_", " ")
+    let label = html.escape_text(locale.label(key))
     let optional = kind.starts_with("optional_choice:")
     if optional || kind.starts_with("choice:") {
-        let select = if optional { "<label>$label<select name='$name' data-optional><option value=''>Unassigned</option>" }
-            else { "<label>$label<select name='$name' required><option value=''>Select</option>" }
+        let select = if optional { "<label>$label<select name='$name' data-optional><option value=''>${locale.text("unassigned")}</option>" }
+            else { "<label>$label<select name='$name' required><option value=''>${locale.text("select")}</option>" }
         let start: u64 = if optional { 16 } else { 7 }
         for choice in kind[start..kind.len()].clone().split(",") {
             let selected = if raw == choice { " selected" } else { "" }
-            select.push("<option value='${html.escape_attr(choice)}'$selected>${html.escape_text(choice)}</option>")
+            select.push("<option value='${html.escape_attr(choice)}'$selected>${locale.text("types.$choice", [], choice)}</option>")
         }
         select.push("</select></label>")
         return select
@@ -68,9 +78,9 @@ pub fn control(key: str, kind: str, pairs: [(str, str)], prefix: str = "") -> st
     let field = match kind {
         "boolean" => {
             let selected = if raw == "true" { " selected" } else { "" }
-            "<select name='$name'><option value='false'>No</option><option value='true'$selected>Yes</option></select>"
+            "<select name='$name'><option value='false'>${locale.text("no")}</option><option value='true'$selected>${locale.text("yes")}</option></select>"
         },
-        "rich_text" => "<textarea required name='$name' aria-describedby='hint-$name'>${html.escape_text(raw)}</textarea><small id='hint-$name'>Use **bold** or `code`.</small>",
+        "rich_text" => "<textarea required name='$name' aria-describedby='hint-$name'>${html.escape_text(raw)}</textarea><small id='hint-$name'>${locale.text("hint.rich")}</small>",
         "text" => "<textarea required name='$name'>${html.escape_text(raw)}</textarea>",
         "string" => "<input required name='$name' value='$value'>",
         "optional_reference" => "<input data-optional name='$name' type='number' min='1' step='1' value='$value'>",

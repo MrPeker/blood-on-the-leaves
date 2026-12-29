@@ -16,12 +16,17 @@ priv struct Change {
     task_id: str,
     done: bool,
     notice: str,
+    notice_tr: str,
 }
 
 priv fn save_state(mut tx: app.Transaction, id: i64, done: bool) -> str needs { sql.Db } fails { sql.Error } {
     let saved = app.resource_tasks.patch_in(mut tx, id, app.resource_tasks.Patch { done: .Set(done) })?
-    let notice = if saved.done { "Task #$id completed." } else { "Task #$id reopened." }
-    let change = std.json.encode(Change { task_id: "$id", done: saved.done, notice })
+    let en: app.Locale = .En
+    let tr: app.Locale = .Tr
+    let key = if saved.done { "task.finished" } else { "task.reopened" }
+    let notice = en.t(key, [("id", "$id")])
+    let notice_tr = tr.t(key, [("id", "$id")])
+    let change = std.json.encode(Change { task_id: "$id", done: saved.done, notice, notice_tr })
     let _ = tx.publish("TasksChannel", change)?
     let _ = tx.publish("TasksChannel", change, id)?
     std.json.encode(State { done: saved.done })
@@ -39,10 +44,10 @@ pub fn move_task(mut tx: app.Transaction, event: app.ChannelAction) -> str needs
     save_state(mut tx, id, input.done)?
 }
 
-pub fn control(task: app.resource_tasks.Record, detail: bool) -> str {
+pub fn control(task: app.resource_tasks.Record, detail: bool, locale: app.Locale) -> str {
     let action = if detail { "set_done" } else { "move_task" }
     let owner = if detail { "" } else { "<input type='hidden' name='task_id' value='${task.id}'>" }
-    let caption = if task.done { "Reopen" } else { "Mark done" }
+    let caption = locale.t(if task.done { "task.reopen" } else { "task.finish" })
     let value = !task.done
-    "<form hidden method='post' data-channel='TasksChannel' data-live-action='$action'>$owner<input type='hidden' name='done' data-boolean value='$value'><button aria-label='$caption · ${html.escape_attr(task.title)}'>$caption</button><span role='status'></span></form>"
+    "<form hidden method='post' data-channel='TasksChannel' data-live-action='$action'>$owner<input type='hidden' name='done' data-boolean value='$value'><button aria-label='${html.escape_attr(caption)} · ${html.escape_attr(task.title)}'>${html.escape_text(caption)}</button><span role='status'></span></form>"
 }

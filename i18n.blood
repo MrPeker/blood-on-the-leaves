@@ -1,0 +1,232 @@
+namespace leaves
+
+priv const LOCALE_CONFIG: str = r###"namespace app
+
+@derive(Copy, Eq)
+pub enum Locale { En, Tr }
+
+pub const DEFAULT_LOCALE: Locale = .En
+
+priv fn languages() -> Vec<Locale> { [.En, .Tr] }
+
+pub fn Locale.code(locale: Locale) -> str {
+    match locale { .En => "en", .Tr => "tr" }
+}
+
+pub fn Locale.group_separator(locale: Locale) -> str {
+    match locale { .En => ",", .Tr => "." }
+}
+
+pub fn Locale.category(locale: Locale, count: i64) -> str {
+    match locale {
+        .En | .Tr => if count == 1 { "one" } else { "other" },
+    }
+}
+"###
+
+priv const TRANSLATIONS: str = r###"namespace app
+
+// Application translations override the built-in messages.
+priv fn application_message(locale: Locale, key: str) -> Option<str> {
+    .None
+}
+"###
+
+priv const I18N: str = r###"namespace app
+
+priv fn builtin_message(locale: Locale, key: str) -> Option<str> {
+    let pair = match key {
+        "home" => ("Home", "Ana sayfa"),
+        "errors.not_found" => ("Record not found", "Kayıt bulunamadı"),
+        "errors.failed" => ("Could not complete the request", "İstek tamamlanamadı"),
+        "errors.types" => ("Check the field types.", "Alan türlerini kontrol edin."),
+        "errors.required" => ("Complete all fields.", "Tüm alanları doldurun."),
+        "errors.related" => ("Check the related records.", "İlişkili kayıtları kontrol edin."),
+        "errors.unique" => ("Check the unique values and related records.", "Benzersiz değerleri ve ilişkili kayıtları kontrol edin."),
+        "records.new" => ("New record", "Yeni kayıt"),
+        "records.edit" => ("Edit record #%{id}", "%{id} numaralı kaydı düzenle"),
+        "records.empty" => ("No records yet.", "Henüz kayıt yok."),
+        "records.back" => ("Back to %{name}", "%{name} listesine dön"),
+        "search" => ("Search", "Ara"),
+        "edit" => ("Edit", "Düzenle"),
+        "delete" => ("Delete", "Sil"),
+        "cancel" => ("Cancel", "İptal"),
+        "save" => ("Save", "Kaydet"),
+        "select" => ("Select", "Seçin"),
+        "unassigned" => ("Unassigned", "Atanmamış"),
+        "yes" => ("Yes", "Evet"),
+        "no" => ("No", "Hayır"),
+        "hint.rich" => ("Use **bold** or `code`.", "**Kalın yazı** veya `kod` kullanın."),
+        "nested.new" => ("New %{name}", "Yeni %{name}"),
+        "nested.edit" => ("Edit %{name}", "Düzenle · %{name}"),
+        "nested.add" => ("Add %{name}", "Ekle · %{name}"),
+        "nested.remove" => ("Remove", "Kaldır"),
+        "nested.delete" => ("Delete %{name}", "Sil · %{name}"),
+        "nested.replace" => ("Replace %{name} and delete the old record", "Eski kaydı sil ve yeni bir %{name} oluştur"),
+        "links.manage" => ("Manage %{name} from", "%{name} bağlantılarını yönet"),
+        "links.stale" => ("The linked %{name} changed. Reload the form before saving.", "Bağlı kayıtlar değişti. Kaydetmeden önce formu yenileyin."),
+        "links.empty" => ("No %{name} available.", "Kullanılabilir %{name} yok."),
+        "records.one" => ("%{count} record", "%{count} kayıt"),
+        "records.other" => ("%{count} records", "%{count} kayıt"),
+        "session.saved" => ("Changes saved.", "Değişiklikler kaydedildi."),
+        "session.exit" => ("Sign out", "Çıkış"),
+        "action.saving" => ("Saving…", "Kaydediliyor…"),
+        "action.long" => ("Shorten the message and try again.", "Mesajı kısaltıp yeniden deneyin."),
+        "action.failed" => ("Check the saved record before trying again.", "Yeniden denemeden önce kayıtlı verileri kontrol edin."),
+        "action.200" => ("Saved.", "Kaydedildi."),
+        "action.403" => ("You cannot make this change.", "Bu değişiklik için yetkiniz yok."),
+        "action.404" => ("This item is no longer available.", "Bu kayıt artık mevcut değil."),
+        "action.409" => ("The change conflicts with a saved record.", "Değişiklik kayıtlı verilerle çakışıyor."),
+        "action.422" => ("Check the values and try again.", "Değerleri kontrol edip yeniden deneyin."),
+        "action.429" => ("Wait a minute before trying again.", "Yeniden denemeden önce bir dakika bekleyin."),
+        "fields.title" => ("title", "başlık"),
+        "fields.name" => ("name", "ad"),
+        "fields.body" => ("body", "metin"),
+        "fields.author" => ("author", "yazar"),
+        "fields.done" => ("done", "tamamlandı"),
+        "fields.summary" => ("summary", "özet"),
+        "fields.description" => ("description", "açıklama"),
+        _ => return .None,
+    }
+    .Some(match locale { .En => pair.0.clone(), .Tr => pair.1.clone() })
+}
+
+priv fn weight(raw: str) -> i64 {
+    let n = raw.trim()
+    if n == "1" { return 1000 }
+    if n == "0" { return 0 }
+    if n.len() > 5 || (!n.starts_with("0.") && !n.starts_with("1.")) { return -1 }
+    let digits = n[2..n.len()]
+    for c in digits.chars() {
+        if c < '0' || c > '9' { return -1 }
+    }
+    let padded = "${digits}000"
+    let value = std.num.parse_i64(padded[0..3]) ?? return -1
+    if n.starts_with("1.") { return if value == 0 { 1000 } else { -1 } }
+    value
+}
+
+priv fn primary(tag: str) -> str {
+    let parts = tag.split("-")
+    for i in 0..parts.len() {
+        if parts[i].is_empty() || parts[i].len() > 8 { return "" }
+        for c in parts[i].chars() {
+            if c >= 'a' && c <= 'z' { continue }
+            if i == 0 || c < '0' || c > '9' { return "" }
+        }
+    }
+    parts[0].clone()
+}
+
+// Select from configured languages only. Never store a request's locale globally.
+pub fn negotiate_language(header: str) -> Locale {
+    if header.is_empty() || header.len() > 4096 { return DEFAULT_LOCALE }
+    let choices = std.text.ascii_lower_str(header).split(",")
+    let best = DEFAULT_LOCALE
+    let score: i64 = 0
+    let position = choices.len()
+    for locale in languages() {
+        let explicit = false
+        let rank: i64 = -1
+        let index = choices.len()
+        for i in 0..choices.len() {
+            let parts = choices[i].split(";")
+            let tag = parts[0].trim()
+            let exact = tag != "*"
+            if exact && primary(tag) != locale.code() { continue }
+            if !exact && explicit { continue }
+            let quality: i64 = 1000
+            if parts.len() > 1 {
+                let param = parts[1].trim()
+                if parts.len() > 2 || !param.starts_with("q=") { continue }
+                quality = weight(param[2..param.len()])
+                if quality < 0 { continue }
+            }
+            if (exact && !explicit) || quality > rank {
+                rank = quality
+                index = i
+                explicit = exact
+            }
+        }
+        if rank > 0 && (rank > score || (rank == score && index < position)) {
+            best = locale
+            score = rank
+            position = index
+        }
+    }
+    best
+}
+
+pub fn locale_for(req: http.Request) -> Locale {
+    negotiate_language(req.header("Accept-Language") ?? "")
+}
+
+priv fn Locale.lookup(locale: Locale, key: str) -> Option<str> {
+    if application_message(locale, key) is .Some(value) { return .Some(value) }
+    if builtin_message(locale, key) is .Some(value) { return .Some(value) }
+    if locale != DEFAULT_LOCALE {
+        if application_message(DEFAULT_LOCALE, key) is .Some(value) { return .Some(value) }
+        return builtin_message(DEFAULT_LOCALE, key)
+    }
+    .None
+}
+
+// Scan the template once. Text supplied as a value is never another template.
+priv fn interpolate(pattern: str, vars: Vec<(str, str)>) -> str {
+    let result = ""
+    let start: u64 = 0
+    while start < pattern.len() {
+        let rest = pattern[start..pattern.len()]
+        let open = rest.find("%{") ?? break
+        let tail = rest[open+2..rest.len()]
+        let end = tail.find("}") ?? break
+        let key = tail[0..end]
+        result.push(rest[0..open])
+        let replacement = rest[open..open+3+end].clone()
+        for pair in vars {
+            if pair.0 == key { replacement = pair.1.clone(); break }
+        }
+        result.push(replacement)
+        start += open + 3 + end
+    }
+    result.push(pattern[start..pattern.len()])
+    result
+}
+
+pub fn Locale.t(locale: Locale, key: str, vars: Vec<(str, str)> = [], fallback: str = "") -> str {
+    let pattern = locale.lookup(key) ?? return if fallback.is_empty() { key.clone() } else { fallback.clone() }
+    if vars.is_empty() { return pattern }
+    interpolate(pattern, vars)
+}
+
+pub fn Locale.text(locale: Locale, key: str, vars: Vec<(str, str)> = [], fallback: str = "") -> str {
+    html.escape_text(locale.t(key, vars, fallback))
+}
+
+pub fn Locale.number(locale: Locale, value: i64) -> str {
+    let plain = "$value"
+    let grouped = ""
+    for i in 0..plain.len() {
+        if i > 0 && plain.byte(i-1) != '-' && (plain.len()-i)%3 == 0 { grouped.push(locale.group_separator()) }
+        grouped.push(plain[i..i+1])
+    }
+    grouped
+}
+
+pub fn Locale.plural(locale: Locale, key: str, count: i64, vars: Vec<(str, str)> = []) -> str {
+    let args: Vec<(str, str)> = [("count", locale.number(count))]
+    for pair in vars { args.push(pair.clone()) }
+    let category = locale.category(count)
+    if count == 0 && locale.lookup("$key.zero").is_some() { return locale.t("$key.zero", args) }
+    if category != "other" && locale.lookup("$key.$category").is_some() { return locale.t("$key.$category", args) }
+    locale.t("$key.other", args, key)
+}
+
+pub fn Locale.label(locale: Locale, name: str) -> str {
+    locale.t("fields.$name", [], name.replace("_", " "))
+}
+
+pub fn Locale.model(locale: Locale, name: str) -> str {
+    locale.t("models.$name", [], name.replace("_", " "))
+}
+"###

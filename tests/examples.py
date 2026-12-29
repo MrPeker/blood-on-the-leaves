@@ -27,6 +27,75 @@ def page(port, path):
         client.close()
 
 
+def check_locales(port, path, resource, english, turkish, stored):
+    def render(url, header="tr-TR", language="tr", status=200, form=None):
+        headers = {
+            "Accept": "text/html",
+            "Accept-Language": header,
+            "Origin": f"http://127.0.0.1:{port}",
+            "Content-Type": "application/x-www-form-urlencoded",
+        }
+        client = HTTPConnection("127.0.0.1", port, timeout=10)
+        try:
+            client.request(
+                "POST" if form else "GET",
+                url,
+                urlencode(form) if form else None,
+                headers,
+            )
+            response = client.getresponse()
+            html = response.read().decode()
+            assert response.status == status, (url, response.status)
+            assert response.getheader("Content-Language") == language, (url, header)
+            assert {"Accept", "Accept-Language"} <= set(
+                response.getheader("Vary").split(", ")
+            )
+            assert f"<html lang='{language}'>" in html
+            return html
+        finally:
+            client.close()
+
+    def check(header_language):
+        header, language = header_language
+        html = render(path, header, language)
+        assert stored in html
+        assert (turkish if language == "tr" else english) in html
+        assert (english if language == "tr" else turkish) not in html
+
+    choices = [
+        ("tr-TR, en;q=0.7", "tr"),
+        ("tr;q=0.4,en-GB;q=0.6", "en"),
+        ("de,TR;q=0.1", "tr"),
+        ("tr;q=0,*", "en"),
+        ("en;q=0, *;q=0.3", "tr"),
+        ("fr, tr;q=1.1, tr-;q=1", "en"),
+    ]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(check, choices * 2))
+    assert "Ana sayfa" in render("/")
+    assert "Yeni kayıt" in render(resource + "/new")
+    assert "Kayıt bulunamadı" in render(resource + "/999999", status=404)
+    assert "Düzenle" in render(resource + "/1")
+    edit = render(resource + "/1/edit")
+    assert ("Konular" if path == "/read" else "Üyeler") in edit
+    assert "Kaynak" in render("/clippings/new" if path == "/read" else "/ideas/new")
+    if path == "/read":
+        assert "value='Clipping'>Alıntı</option>" in render("/credits/new")
+    else:
+        assert "value='Idea'>Fikir</option>" in render("/contacts/new")
+    before = request(port, "GET", resource, 200)
+    if path == "/read":
+        invalid = render(resource, status=422, form={"title": "Çığ <test>", "body": ""})
+        assert "Tüm alanları doldurun." in invalid
+        assert "Çığ &lt;test&gt;" in invalid and "<test>" not in invalid
+    else:
+        assert "Açık (" in render(path)
+        assert "Tüm alanları doldurun." in render(
+            resource, status=422, form={"name": ""}
+        )
+    assert request(port, "GET", resource, 200, **{"Accept-Language": "tr"}) == before
+
+
 def comment_routes(port):
     collection = "/posts/2/comments"
     other = "/posts/1/comments"
@@ -1492,6 +1561,9 @@ def verify(base, databases=None):
         check_journal_metrics(base / "journal", journal_options)
     with server(base / "journal", **journal_options) as port:
         verify_assets(port, base / "journal", "/read")
+        check_locales(
+            port, "/read", "/posts", "Write an entry", "Yazı yaz", "The first frost"
+        )
         polymorphic(port, "Post", "Comment", "labels", "name", "/read")
         masthead(port)
         singular_location(port)
@@ -1551,6 +1623,9 @@ def verify(base, databases=None):
     singular_paths(board, options, "/projects/:project_id/brief")
     with server(board, **options) as port:
         verify_assets(port, board, "/board")
+        check_locales(
+            port, "/board", "/projects", "Project board", "Proje panosu", "Proofread"
+        )
         polymorphic(port, "Project", "Task", "notes", "body", "/board")
         singular_brief(port)
         assert "Proofread" in page(port, "/board").split("<h3>Done")[0]

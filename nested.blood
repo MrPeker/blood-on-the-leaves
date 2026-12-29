@@ -14,7 +14,7 @@ pub fn edit_pairs(parent: str, id: i64, pairs: Vec<(str, str)>) -> Vec<(str, str
     return values
 }
 
-pub fn selection_forms(parent: str, id: i64, pairs: [(str, str)]) -> str fails { sql.Error } {
+pub fn selection_forms(parent: str, id: i64, pairs: [(str, str)], locale: Locale = DEFAULT_LOCALE) -> str fails { sql.Error } {
     if id < 0 { fail .NotFound }
     let out = ""
     return out
@@ -474,43 +474,43 @@ pub fn form_collections(parent: str, pairs: [(str, str)]) -> Vec<Collection> fai
     groups
 }
 
-priv fn child_fields(rel: Relation, index: str, pairs: [(str, str)]) -> str {
+priv fn child_fields(rel: Relation, index: str, pairs: [(str, str)], locale: Locale) -> str {
     let prefix = if rel.single { rel.name.clone() } else { "${rel.name}[$index]" }
-    let label = rel.label.replace("_", " ")
+    let label: Vec<(str, str)> = [("name", locale.model(rel.label))]
     let id = http.Form.get_cloned(pairs, "id") ?? ""
     let out = "<fieldset>"
     if id.is_empty() {
-        out.push("<legend>New $label</legend><input type='hidden' name='${prefix}[_new]' value='1'>")
+        out.push("<legend>${locale.text("nested.new", label)}</legend><input type='hidden' name='${prefix}[_new]' value='1'>")
     } else {
-        out.push("<legend>Edit $label</legend><input type='hidden' name='${prefix}[id]' value='${html.escape_attr(id)}'>")
+        out.push("<legend>${locale.text("nested.edit", label)}</legend><input type='hidden' name='${prefix}[id]' value='${html.escape_attr(id)}'>")
     }
     for field in rel.fields {
-        if field.0 != rel.owner && field.0 != rel.type_key { out.push(control(field.0, field.1, pairs, prefix)) }
+        if field.0 != rel.owner && field.0 != rel.type_key { out.push(control(field.0, field.1, pairs, prefix, locale)) }
     }
     if id.is_empty() {
-        out.push("<button type='button' class='danger' data-remove>Remove</button>")
+        out.push("<button type='button' class='danger' data-remove>${locale.text("nested.remove")}</button>")
     } else if rel.replace {
         let checked = if (http.Form.get_cloned(pairs, "_replace") ?? "") == "true" { " checked" } else { "" }
-        out.push("<label><input data-replace type='checkbox' name='${prefix}[_replace]' value='true'$checked> Replace $label and delete the old record</label>")
+        out.push("<label><input data-replace type='checkbox' name='${prefix}[_replace]' value='true'$checked> ${locale.text("nested.replace", label)}</label>")
     }
     if !id.is_empty() && rel.destroy {
         let checked = if (http.Form.get_cloned(pairs, "_destroy") ?? "") == "true" { " checked" } else { "" }
-        out.push("<label><input data-destroy type='checkbox' name='${prefix}[_destroy]' value='true'$checked> Delete $label</label>")
+        out.push("<label><input data-destroy type='checkbox' name='${prefix}[_destroy]' value='true'$checked> ${locale.text("nested.delete", label)}</label>")
     }
     out.push("</fieldset>")
     out
 }
 
-pub fn nested_forms(parent: str, pairs: [(str, str)]) -> str {
+pub fn nested_forms(parent: str, pairs: [(str, str)], locale: Locale = DEFAULT_LOCALE) -> str {
     let out = ""
     for rel in relations(parent) {
         if rel.ids { continue }
         out.push(if rel.single { "<div data-collection data-single>" } else { "<div data-collection>" })
         for row in form_rows(rel, pairs) ?? [] {
-            out.push(child_fields(rel, row.index, row.pairs))
+            out.push(child_fields(rel, row.index, row.pairs, locale))
         }
-        out.push("<template>${child_fields(rel, "__index__", [])}</template>")
-        out.push("<button type='button' data-add hidden>Add ${rel.label.replace("_", " ")}</button></div>")
+        out.push("<template>${child_fields(rel, "__index__", [], locale)}</template>")
+        out.push("<button type='button' data-add hidden>${locale.text("nested.add", [("name", locale.model(rel.label))])}</button></div>")
     }
     out
 }

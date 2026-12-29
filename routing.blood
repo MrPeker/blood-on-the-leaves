@@ -184,6 +184,7 @@ pub struct Links {
     pub route: Mount,
     pub parent_id: i64,
     pub base: str,
+    pub locale: Locale = DEFAULT_LOCALE,
 }
 
 priv fn Mount.collection(route: Mount, id: str) -> str {
@@ -317,10 +318,14 @@ pub fn links_for(req: http.Request, resource: str) -> Links fails { sql.Error } 
     let slot = ((req.route_id-3)/ACTIONS).to_u64()
     let count = paths().len()
     let route = if slot < count { standard(resource) } else { mounts()[slot-count].clone() }
-    if route.owner.is_empty() { return route.links(0) }
-    let id = std.num.parse_i64(req.param(0) ?? "") ?? fail .NotFound
-    if id <= 0 { fail .NotFound }
-    route.links(id)
+    let id: i64 = 0
+    if !route.owner.is_empty() {
+        id = std.num.parse_i64(req.param(0) ?? "") ?? fail .NotFound
+        if id <= 0 { fail .NotFound }
+    }
+    let links = route.links(id)
+    if wants_html(req) || media(req) == "application/x-www-form-urlencoded" { links.locale = locale_for(req) }
+    links
 }
 
 pub fn scoped_json<T: std.Json>(req: http.Request, links: Links, partial: bool) -> T fails { http.Answered } {

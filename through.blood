@@ -77,7 +77,7 @@ pub fn replace_@targets_for_@owner_in(mut tx: app.Transaction, id: i64, ids: Vec
 }
 "###
 
-priv const SELECTION_VIEW: str = r###"    let selections = app.selection_forms("@name", id, pairs) catch {
+priv const SELECTION_VIEW: str = r###"    let selections = app.selection_forms("@name", id, pairs@language) catch {
         err => return http.Response.status_json(app.error_status(err)),
     }
     body.push(selections)
@@ -87,7 +87,7 @@ priv const SELECTION: str = r###"    if parent == "@owners" {
         let options = resource_@targets.scope().order("@label")?.page(101)?.load()?
         let links = resource_@join.where("@owner_id", sql.int(id), 101)?
         if options.len() > 100 || links.len() > 100 {
-            out.push("<p>Manage @title from <a href='/@join'>@join</a>.</p>")
+            out.push("<p>@manage <a href='/@join'>@join_label</a>.</p>")
         } else {
             let original = http.Form.get_cloned(pairs, "@target_ids[original]")
             let current = resource_@join.@targets_stamp(links.view_of())
@@ -100,9 +100,9 @@ priv const SELECTION: str = r###"    if parent == "@owners" {
             } else {
                 for link in links { selected.push("${link.@target_id}") }
             }
-            out.push("<fieldset><legend>@title</legend><input type='hidden' name='@target_ids[original]' value='${html.escape_attr(stamp)}'>")
-            if stamp != current { out.push("<p role='alert'>The linked @title changed. Reload the form before saving.</p>") }
-            if options.is_empty() { out.push("<p>No @title available.</p>") }
+            out.push("<fieldset><legend>@caption</legend><input type='hidden' name='@target_ids[original]' value='${html.escape_attr(stamp)}'>")
+            if stamp != current { out.push("<p role='alert'>@stale</p>") }
+            if options.is_empty() { out.push("<p>@empty</p>") }
             for item in options {
                 let checked = if selected.contains("${item.id}") { " checked" } else { "" }
                 out.push("<label><input type='checkbox' data-link name='@target_ids[]' value='${item.id}'$checked> ${html.escape_text(item.r#@label)} (#${item.id})</label>")
@@ -138,13 +138,21 @@ priv fn register_selection(args: Vec<str>, model: str, config: str, marker: str)
         std.sys.Stdio.eprintln("Cannot register $owners.$key. Check the parent scaffold and config/nested.blood.")
         return 1
     }
-    let controls = SELECTION.replace("@owners", owners).replace("@targets", targets)
+    let localized = config.contains("locale: Locale")
+    let controls = SELECTION
+        .replace("@manage", if localized { r#"${locale.text("links.manage", [("name", locale.model("@targets"))])}"# } else { "Manage @title from" })
+        .replace("@join_label", if localized { r#"${html.escape_text(locale.model("@join"))}"# } else { "@join" })
+        .replace("@caption", if localized { r#"${html.escape_text(locale.model("@targets"))}"# } else { "@title" })
+        .replace("@stale", if localized { r#"${locale.text("links.stale", [("name", locale.model("@targets"))])}"# } else { "The linked @title changed. Reload the form before saving." })
+        .replace("@empty", if localized { r#"${locale.text("links.empty", [("name", locale.model("@targets"))])}"# } else { "No @title available." })
+        .replace("@owners", owners).replace("@targets", targets)
         .replace("@title", targets.replace("_", " ")).replace("@label", label)
         .replace("@target", target).replace("@owner", owner).replace("@join", join)
     let rule = "                \"$owners.$key\" => resource_$join.replace_${targets}_for_${owner}_in(mut tx, id, selected_ids(group)?, group.original)?,\n"
     let form = "    if parent == \"$owners\" { forms.push(Relation { name: \"$key\", label: \"$join\", owner: \"${owner}_id\", fields: [], ids: true }) }\n"
     let updated = config.replace(marker, "$rule$marker")
         .replace("pairs: [(str, str)]) -> str fails { sql.Error }", "pairs: [(str, str)]) -> str needs { sql.Db } fails { sql.Error }")
+        .replace("locale: Locale = DEFAULT_LOCALE) -> str fails { sql.Error }", "locale: Locale = DEFAULT_LOCALE) -> str needs { sql.Db } fails { sql.Error }")
         .replace("    return out", "${controls}    return out")
         .replace("    return forms", "${form}    return forms")
         .replace("groups: [Collection]) fails { http.Answered }", "groups: [Collection]) needs { sql.Db } fails { sql.Error, http.Answered }")

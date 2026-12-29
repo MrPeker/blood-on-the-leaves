@@ -22,7 +22,7 @@ priv fn snake(name: str) -> str {
     std.text.ascii_lower_str(out)
 }
 
-priv fn routes(resources: Vec<str>, pages: Vec<str>, changes: Vec<str>, jobs: Vec<str>) -> str {
+priv fn routes(resources: Vec<str>, pages: Vec<str>, changes: Vec<str>, jobs: Vec<str>, localized: bool = false) -> str {
     let paths: Vec<str> = []
     let cases = ""
     let history = ""
@@ -32,7 +32,8 @@ priv fn routes(resources: Vec<str>, pages: Vec<str>, changes: Vec<str>, jobs: Ve
         cases.push("        $i => resource_$name.handle(req)?,\n")
     }
     for name in pages {
-        cases.push("        ${paths.len()} => page_$name.index(),\n")
+        let context = if localized { "locale_for(req)" } else { "" }
+        cases.push("        ${paths.len()} => page_$name.index($context),\n")
         paths.push("\"/$name\"")
     }
     for name in changes { history.push("        $name(),\n") }
@@ -95,7 +96,8 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
     let pages = files("app/controllers", "_page.blood")?
     let jobs = files("app/jobs", "_job.blood")?
     let changes = files("db/migrate", ".blood")?
-    if std.sys.Fs.read_text("config/routes.blood")? != callback_registry(routes(resources, pages, changes, jobs), models, callbacks) {
+    let localized = std.sys.Fs.exists("app/i18n.blood")?
+    if std.sys.Fs.read_text("config/routes.blood")? != callback_registry(routes(resources, pages, changes, jobs, localized), models, callbacks) {
         std.sys.Stdio.eprintln("The generated route index differs from the project. Restore it before generating files.")
         return 1
     }
@@ -128,7 +130,9 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
         if args.len() != 3 { fail std.Malformed { at: 0 } }
         pages.push(name.clone())
         pages.sort()
-        pending.push(("app/controllers/${name}_page.blood", PAGE.replace("@name", name)))
+        pending.push(("app/controllers/${name}_page.blood", PAGE.replace("@name", name)
+            .replace("@context", if localized { "locale: app.Locale" } else { "" })
+            .replace("@language", if localized { ", locale" } else { "" })))
     } else if mode == "migration" {
         if args.len() != 5 || args[3].trim().is_empty() || args[4].trim().is_empty() { fail std.Malformed { at: 0 } }
         up = args[3].clone()
@@ -204,7 +208,7 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
         }
         let record_streams = routing && std.sys.Fs.exists("app/channels.blood")? && std.sys.Fs.read_text("app/channels.blood")?.contains("pub fn record_attributes(")
         let code = render(name, fields, Features {
-            nested: nested_writes, routing, callbacks, singles, singular_routes, singleton, record_streams, join,
+            nested: nested_writes, routing, callbacks, singles, singular_routes, singleton, record_streams, join, localized,
             selectors: singles && std.sys.Fs.read_text("config/nested.blood")?.contains("pub fn selection_forms("),
             replacement: singles && callbacks && std.sys.Fs.read_text("app/nested.blood")?.contains("pub enum Replacement"),
             routable: std.sys.Fs.exists("app/route_helpers.blood")?,
@@ -266,7 +270,7 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
         changes.push(key.clone())
         pending.push(("db/migrate/$key.blood", link_migration(key, version, name, field)))
     }
-    install(pending, callback_registry(routes(resources, pages, changes, jobs), models, callbacks))?
+    install(pending, callback_registry(routes(resources, pages, changes, jobs, localized), models, callbacks))?
     for item in pending { std.sys.Stdio.eprintln("Created ${item.0}") }
     0
 }

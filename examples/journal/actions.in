@@ -11,6 +11,7 @@ priv struct CommentAdded {
     post_id: str,
     comment_id: str,
     notice: str,
+    notice_tr: str,
 }
 
 pub fn reply(mut tx: app.Transaction, event: app.ChannelAction) -> str needs { sql.Db } fails { sql.Error, http.Answered } {
@@ -21,8 +22,12 @@ pub fn reply(mut tx: app.Transaction, event: app.ChannelAction) -> str needs { s
     let row = app.resource_comments.create_in(mut tx, app.resource_comments.Input {
         post_id: id, author: event.user.clone(), body: input.body.trim().clone(),
     })?
+    let en: app.Locale = .En
+    let tr: app.Locale = .Tr
     let _ = tx.publish("CommentsChannel", std.json.encode(CommentAdded {
-        post_id: "$id", comment_id: "${row.id}", notice: "${row.author} replied to entry #$id.",
+        post_id: "$id", comment_id: "${row.id}",
+        notice: en.t("journal.replied", [("author", row.author.clone()), ("id", "$id")]),
+        notice_tr: tr.t("journal.replied", [("author", row.author.clone()), ("id", "$id")]),
     }))?
     std.json.encode(row)
 }

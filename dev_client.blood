@@ -29,7 +29,7 @@ priv fn development_asset(id: u32, revision: str) -> http.Response {
 // must remain visible and must never be replayed by the browser.
 priv fn development_page(move response: http.Response, revision: str) -> http.Response {
     if response.status != 200 || !response.content_type.starts_with("text/html") { return move response }
-    if response.body is .Text(page) && page.starts_with("<!doctype html><html lang='en'><head>") {
+    if response.body is .Text(page) && page.starts_with("<!doctype html><html lang='") {
         let index = page.find("</head>") ?? return move response
         let script = "<script defer data-leaves-build='$revision' src='/_leaves/development.js'></script>"
         let updated = "${page[0..index]}$script${page[index..page.len()]}"

@@ -328,6 +328,7 @@ priv struct Features {
     singleton: bool = false,
     join: bool = false,
     selectors: bool = false,
+    localized: bool = false,
 }
 
 priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) -> Code {
@@ -537,6 +538,7 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
     }
     let source = if features.join { MODEL.replace("@derive(std.Json", "@derive(Copy, std.Json") } else { MODEL.clone() }
     let snapshot_copy = if features.join { "" } else { ".clone()" }
+    let scoped_view = if features.localized { SCOPED_VIEW } else { LEGACY_SCOPED_VIEW }
     let model = transaction_code(source.replace("@associations", associations), callbacks)
         .replace("@owner_check", owner_check)
         .replace("@writes", writes)
@@ -568,6 +570,10 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
         model: "${model.trim()}\n",
         controller: if routing {
             transaction_code(SCOPED_CONTROLLER, callbacks)
+                .replace("@type_error", if features.localized { "errors.types" } else { "Check the field types." })
+                .replace("@missing_error", if features.localized { "errors.required" } else { "Complete all fields." })
+                .replace("@nested_error", if features.localized { "errors.related" } else { "Check the related records." })
+                .replace("@constraint_error", if features.localized { "errors.unique" } else { "Check the unique values and related records." })
                 .replace("@copy_submission", if features.join { "@derive(Copy)\n" } else { "" })
                 .replace("@owned", if features.routable { "app.Routable.matches_route(row, links)" } else { LEGACY_OWNED })
                 .replace("@saved_path", if features.routable { "links.path_for(saved, .Show)?" } else { "links.member(saved.id)" })
@@ -592,8 +598,9 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
             .replace("@name", name).replace("@form", form).replace("@keys", std.text.join(keys, ", "))
         },
         view: if routing {
-            SCOPED_VIEW.replace("@selector_db", if features.selectors { " needs { sql.Db }" } else { "" })
+            scoped_view.replace("@selector_db", if features.selectors { " needs { sql.Db }" } else { "" })
                 .replace("@selectors", if features.selectors { SELECTION_VIEW } else { "" })
+                .replace("@language", if features.localized { ", locale" } else { "" })
                 .replace("@name", name)
                 .replace("@live_param", if features.record_streams { ", live: str" } else { "" })
                 .replace("@live_attr", if features.record_streams { "$$live" } else { "" })
