@@ -415,6 +415,46 @@ def exercise(directory, **options):
             request(port, "DELETE", f"/posts/{row['id']}", 204)
         assert request(port, "GET", "/posts", 200) == []
     print("Savepoint release, rollback, callbacks, cache expiration and restart passed")
+    with server(directory, **options) as port:
+        original = [
+            request(
+                port,
+                "POST",
+                "/posts",
+                201,
+                {"title": f"Bulk {n}", "published": False, "views": n},
+            )
+            for n in range(31, 36)
+        ]
+        events, outcomes = cached("events"), cached("outcomes")
+        request(port, "POST", "/bulk/duplicate", 409)
+        assert request(port, "GET", "/posts", 200) == original
+        assert request(port, "POST", "/bulk/update", 200) == 2
+        expected = [
+            {**r, "published": True, "views": 13} if r["views"] in (33, 34) else r
+            for r in original
+        ]
+        assert request(port, "GET", "/posts", 200) == expected
+        assert request(port, "POST", "/bulk/delete-page", 200) == 1
+        del expected[1]
+        assert request(port, "GET", "/posts", 200) == expected
+        assert cached("events") == events and cached("outcomes") == outcomes
+        request(port, "POST", "/bulk/reject", 409)
+        assert request(port, "GET", "/posts", 200) == expected
+        assert cached("events") == events
+        assert cached("outcomes") == outcomes + " rollback-destroy-31"
+    with server(directory, **options) as port:
+        assert request(port, "GET", "/posts", 200) == expected
+        assert request(port, "POST", "/bulk/destroy", 200) == expected[2:0:-1]
+        assert cached("events") == events + " destroy destroyed destroy destroyed"
+        assert (
+            cached("outcomes")
+            == outcomes + " rollback-destroy-31 commit-destroy-13 commit-destroy-13"
+        )
+        assert request(port, "POST", "/bulk/clear", 200) == 2
+        assert request(port, "POST", "/bulk/clear", 200) == 0
+        assert request(port, "GET", "/posts", 200) == []
+    print("Scoped updates, direct deletes, callback order and atomic rollback passed")
     if "LEAVES_DATABASE_URL" not in options:
         check_actions(directory, options)
 
@@ -1397,6 +1437,7 @@ pub fn receive(mut tx: app.Transaction, event: app.ChannelAction) -> str needs {
     app.cache_write("events", "$previous $event", 3600)?
     if phase == .AfterUpdate { app.broadcast("ManualChannel")? }
     if phase == .AfterUpdate && row.views == 13 { fail .Constraint }
+    if phase == .BeforeDestroy && row.title == "Bulk 35" { fail .Constraint }
     if phase == .AfterCreate && row.id <= 0 { fail .Constraint }
 """
     model.write_text(
@@ -1449,7 +1490,34 @@ pub fn receive(mut tx: app.Transaction, event: app.ChannelAction) -> str needs {
         for i, path in enumerate(endpoints, 1)
     )
     additions += '        Endpoint { method: .Get, path: "/reply-links/{id}", id: CUSTOM_BASE + 6 },\n'
-    batch += """    if req.route_id == CUSTOM_BASE + 6 {
+    for i, name in enumerate(
+        ("update", "delete-page", "reject", "destroy", "duplicate", "clear"), 7
+    ):
+        additions += f'        Endpoint {{ method: .Post, path: "/bulk/{name}", id: CUSTOM_BASE + {i} }},\n'
+    batch += """    if req.route_id == CUSTOM_BASE + 7 {
+        let q = resource_posts.scope().filter("published", sql.bool(false))?.order("views", true)?.page(2, 1)?
+        return http.Response.json(200, q.update_all(.{ published: .Set(true), views: .Set(13) })?)
+    }
+    if req.route_id == CUSTOM_BASE + 8 {
+        let q = resource_posts.scope().filter("published", sql.bool(false))?.order("views", true)?.page(1, 1)?
+        return http.Response.json(200, q.delete_all()?)
+    }
+    if req.route_id == CUSTOM_BASE + 9 {
+        let q = resource_posts.scope().filter("published", sql.bool(false))?
+        return http.Response.json(200, q.destroy_all()?)
+    }
+    if req.route_id == CUSTOM_BASE + 10 {
+        let q = resource_posts.scope().filter("published", sql.bool(true))?.order("id", true)?
+        return http.Response.json(200, q.destroy_all()?)
+    }
+    if req.route_id == CUSTOM_BASE + 11 {
+        return http.Response.json(200, resource_posts.scope().update_all(.{ title: .Set("Duplicate") })?)
+    }
+    if req.route_id == CUSTOM_BASE + 12 {
+        let q = resource_posts.scope().filter("published", sql.bool(false))?
+        return http.Response.json(200, q.delete_all()?)
+    }
+    if req.route_id == CUSTOM_BASE + 6 {
         return reply_links(std.num.parse_i64(req.param(0) ?? "") ?? fail .NotFound)?
     }
     if req.route_id >= CUSTOM_BASE + 3 {

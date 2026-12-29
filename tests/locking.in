@@ -34,3 +34,33 @@ test "model writes require the version that the caller read" {
         assert resource_invoices.count()? == 0
     }
 }
+
+test "scoped writes invalidate old versions and cancel failed transactions" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
+        let _ = migrate()?
+        let first = resource_invoices.create(.{ number: 1 })?
+        let second = resource_invoices.create(.{ number: 2 })?
+        let q = resource_invoices.scope().filter("lock_version", sql.int(0))?
+        assert q.clone().page(1, 1)?.update_all(.{ number: .Set(3) })? == 1
+        let changed = resource_invoices.find(second.id)?
+        assert changed.lock_version == 1 && changed.number == 3
+        let stale = resource_invoices.patch(second.id, .{ number: .Set(4) }, 0) catch {
+            StaleRecord { .. } => first,
+            _ => ?,
+        }
+        assert stale.id == first.id && resource_invoices.find(second.id)?.number == 3
+        assert resource_invoices.find(first.id)?.lock_version == 0
+        assert (try q.update_all(.{})).is_err()
+        assert (try q.update_all(.{ number: .Clear })).is_err()
+        let aborted = try transaction(|mut tx: Transaction| -> i64 {
+            let _ = q.update_all_in(mut tx, .{ number: .Set(10) })?
+            let _ = (try q.update_all_in(mut tx, .{})).ok()
+            resource_invoices.scope().delete_all_in(mut tx)?
+        })
+        assert aborted.is_err() && resource_invoices.find(first.id)?.number == 1
+        let destroyed = q.destroy_all()?
+        assert destroyed.len() == 1 && destroyed[0].id == first.id
+        assert resource_invoices.scope().delete_all()? == 1
+        assert resource_invoices.count()? == 0
+    }
+}

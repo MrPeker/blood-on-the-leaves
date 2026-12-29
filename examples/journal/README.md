@@ -1,6 +1,6 @@
 # Field journal
 
-An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.56 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
+An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.57 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
 Run these commands from this directory. Seed a new database once.
 
@@ -25,6 +25,18 @@ Select **Open recent comment** to view a comment that someone recently saved. Th
 The [model callback](https://leaves.mrpeker.com/docs#callbacks) in `app/models/comments.blood` stores the ID after the transaction commits. A rejected edit keeps the previous link. Direct SQL and seed data skip the callback.
 
 Use local test data only in development. The server listens on loopback. The default configuration lets any local client change data.
+
+## Assign clippings
+
+Open [the home page](http://127.0.0.1:3000/read). Select **Assign clippings**. Choose up to 100 unassigned clippings and a post. Select **Assign selected** to open the destination list. Each record keeps its source.
+
+To try the [same operation](https://leaves.mrpeker.com/docs#bulk) with JSON, run this command once on a fresh database.
+
+```sh
+curl -H 'Content-Type: application/json' -d '{"post_id":1,"ids":[1]}' http://127.0.0.1:3000/assign-clippings
+```
+
+The response shows `{"assigned":1}`. Check [the destination list](http://127.0.0.1:3000/posts/1/clippings). A repeated request returns HTTP 409. If another user assigned one record first, no other record in the request changes.
 
 ## Read records in batches
 
@@ -683,7 +695,7 @@ The browser resumes the same subscription within the same session. The database 
 
 ### Upgrade the application
 
-Stop workers. Back up the database. Update the application, launcher and gateway together to 0.56. Keep existing migrations. The schema stays the same from 0.54. Rebuild the application and run `./app-server db:verify` before restart.
+Stop workers. Back up the database. Update the application, launcher and gateway together to 0.57. Keep existing migrations. The schema stays the same from 0.54. Rebuild the application and run `./app-server db:verify` before restart.
 
 Version 0.54 adds two migrations to create `outings` and its lock version. Run `./app-server db:migrate` and `./app-server db:verify` on every writer. Skip the seed step. Add a record from the home page to test the new report.
 

@@ -1,0 +1,95 @@
+namespace app.resource_@items
+
+@derive(std.Json)
+priv struct Assignment {
+    @key: i64,
+    ids: Vec<i64>,
+}
+
+@derive(Copy, std.Json)
+priv struct AssignmentResult { assigned: i64 }
+
+pub fn assignments(req: http.Request) -> http.Response needs { sql.Db } fails { sql.Error, http.Answered } {
+    let locale = app.locale_for(req)
+    let query = app.query(req)?
+    if query.len() > 1 || (query.len() == 1 && query[0].0 != "after") { fail app.reject(400) }
+    let after = app.page_number(query, "after", 0)?
+    let batches = app.resource_@items.scope().filter("@key", sql.null())?.find_in_batches(101, .None, .None, .Some(after))?
+    let rows = batches.next()? ?? []
+    let more = rows.len() > 100
+    if more { let _ = rows.pop() ?? fail sql.Error.Internal }
+    let title = locale.text("bulk.title")
+    let body = "<header><h1>$title</h1></header>"
+    if rows.is_empty() {
+        body.push("<p>${locale.text("@items.none")}</p>")
+    } else {
+        body.push("<form method='post' action='/assign-@items' class='assign-list'><fieldset><legend>${locale.text("@items.header")}</legend>")
+        for row in rows {
+            body.push("<label><input type='checkbox' name='ids' value='${row.id}'><span>${html.escape_text(row.@text)} (#${row.id})</span></label>")
+        }
+        body.push("</fieldset>${assignment([], locale, true)?}<button>${locale.text("bulk.save")}</button></form>")
+    }
+    if more { body.push("<p><a rel='next' href='/assign-@items?after=${rows[99].id}'>${locale.text("records.next")}</a></p>") }
+    body.push("<p><a href='@home'>${locale.text("bulk.back")}</a></p>")
+    app.layout(200, title, body, locale)
+}
+
+priv fn read_assignment(req: http.Request, form: bool) -> Assignment fails { http.Answered } {
+    if form {
+        let pairs = app.form_data(req)?
+        let parent: Option<i64> = .None
+        let ids: Vec<i64> = []
+        for pair in pairs {
+            let n = std.num.parse_i64(pair.1) ?? fail app.reject(422)
+            if pair.0 == "@key" && parent.is_none() { parent = .Some(n) }
+            else if pair.0 == "ids" && ids.len() < 100 { ids.push(n) }
+            else { fail app.reject(422) }
+        }
+        return Assignment { @key: parent ?? fail app.reject(422), ids: move ids }
+    }
+    if app.media(req) != "application/json" { fail app.reject(415) }
+    let value = req.json<std.json.Value>()?
+    let .Object { keys, .. } = value.clone() else { fail app.reject(422) }
+    if keys.len() != 2 || keys.get(0) == keys.get(1) { fail app.reject(422) }
+    for i in 0..keys.len() {
+        if keys.get(i) != "@key" && keys.get(i) != "ids" { fail app.reject(422) }
+    }
+    std.json.decode<Assignment>(std.json.encode(value)) ?? fail app.reject(422)
+}
+
+priv fn apply_assignment(input: Assignment) -> i64 needs { sql.Db } fails { sql.Error, http.Answered } {
+    if input.@key <= 0 || input.ids.is_empty() || input.ids.len() > 100 { fail app.reject(422) }
+    let selected: Vec<i64> = []
+    for id in input.ids {
+        if id <= 0 || selected.contains(id) { fail app.reject(422) }
+        selected.push(id)
+    }
+    let q = app.resource_@items.scope().filter("@key", sql.null())?.with_ids("id", selected)?
+    app.transaction(|mut tx: app.Transaction| -> i64 {
+        let count = q.update_all_in(mut tx, Patch { @key: .Set(input.@key) })?
+        if count != selected.len().to_i64() { fail app.reject(409) }
+        count
+    })?
+}
+
+pub fn assign_selected(req: http.Request) -> http.Response needs { sql.Db } fails { sql.Error } {
+    let form = app.media(req) == "application/x-www-form-urlencoded"
+    try {
+        let input = read_assignment(req, form)?
+        let count = apply_assignment(input) catch {
+            sql.Error.ForeignKeyViolation => fail app.reject(409),
+            _ => ?,
+        }
+        if form { return app.redirect(app.route_@owner_@items(input.@key).base) }
+        http.Response.json(200, AssignmentResult { assigned: count })
+    } catch {
+        http.Answered { answer } => {
+            if !form || (answer.status != 409 && answer.status != 422) { return answer }
+            let locale = app.locale_for(req)
+            let title = locale.text("bulk.title")
+            let reason = locale.text(if answer.status == 409 { "bulk.stale" } else { "bulk.invalid" })
+            app.layout(answer.status, title, "<h1>$title</h1><p role='alert'>$reason</p><a href='/assign-@items'>${locale.text("bulk.retry")}</a>", locale)
+        },
+        _ => ?,
+    }
+}

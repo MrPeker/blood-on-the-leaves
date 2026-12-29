@@ -907,6 +907,109 @@ def check_time_zones(app, options):
         assert request(port, "GET", path, 200) == [seed]
 
 
+def check_assignment(app, options):
+    if app.name == "journal":
+        home, parent, child, key, text, source = (
+            "/read",
+            "posts",
+            "clippings",
+            "post_id",
+            "body",
+            "Comment",
+        )
+        title = "Alıntıları ata"
+    else:
+        home, parent, child, key, text, source = (
+            "/board",
+            "projects",
+            "ideas",
+            "project_id",
+            "title",
+            "Task",
+        )
+        title = "Fikirleri ata"
+    path = "/assign-" + child
+    table = "/" + child
+    assigned = f"/{parent}/1/{child}"
+
+    def submit(port, pairs, status, origin=True):
+        headers = {
+            "Content-Type": "application/x-www-form-urlencoded",
+            "Accept": "text/html",
+        }
+        if origin:
+            headers["Origin"] = f"http://127.0.0.1:{port}"
+        client = HTTPConnection("127.0.0.1", port, timeout=5)
+        try:
+            client.request("POST", path, urlencode(pairs), headers)
+            response = client.getresponse()
+            body = response.read().decode()
+            assert response.status == status, (status, response.status, body)
+            if status == 303:
+                assert response.getheader("Location") == assigned
+            return body
+        finally:
+            client.close()
+
+    with server(app, **options) as port:
+        assert path in page(port, home) and title in page(port, path, "tr")
+        saved = [
+            request(
+                port,
+                "POST",
+                table,
+                201,
+                {text: f"Bulk <{i}> & test", "source_type": source, "source_id": 1},
+            )
+            for i in range(4)
+        ]
+        a, b, c, d = [row["id"] for row in saved]
+        payload = {key: 1, "ids": [a, b]}
+        markup = page(port, path)
+        assert (
+            "Bulk &lt;0&gt; &amp; test" in markup and f"name='{key}' required" in markup
+        )
+        for invalid in [
+            {},
+            {key: 1},
+            {"ids": [a]},
+            {key: 0, "ids": [a]},
+            {**payload, "extra": 1},
+            *[
+                {key: 1, "ids": ids}
+                for ids in ([], [a, a], [0], [-1], ["1"], list(range(1, 102)))
+            ],
+        ]:
+            request(port, "POST", path, 422, invalid)
+        request(port, "POST", path, 415, payload, "text/plain")
+        request(port, "POST", path, 409, {key: 999999, "ids": [a, b]})
+        request(port, "POST", path, 409, {key: 1, "ids": [a, 999999]})
+        request(port, "GET", path + "?after=-1", 400)
+        submit(port, [(key, 1), ("ids", a)], 403, False)
+        assert "role='alert'" in submit(port, [(key, 1)], 422)
+        submit(port, [(key, 1), (key, 1), ("ids", a)], 422)
+        assert request(port, "GET", table + f"/{a}", 200) == saved[0]
+        assert request(port, "POST", path, 200, payload) == {"assigned": 2}
+        request(port, "POST", path, 409, {key: 1, "ids": [c, b]})
+        assert "No records were assigned" in submit(
+            port, [(key, 1), ("ids", c), ("ids", b)], 409
+        )
+        assert request(port, "GET", table + f"/{c}", 200) == saved[2]
+        assert "Bulk &lt;0&gt;" not in page(port, path)
+        submit(port, [(key, 1), ("ids", c), ("ids", d)], 303)
+    with server(app, **options) as port:
+        assert request(port, "GET", assigned + "?q=Bulk", 200) == [
+            {**row, key: 1} for row in saved
+        ]
+        assert "Bulk &lt;" not in page(port, path)
+        for row in saved:
+            request(port, "DELETE", table + f"/{row['id']}", 204)
+    print(
+        app.name,
+        "assignment forms and JSON, conflict rollback, sources and restart passed",
+    )
+
+
 def check_batches(app, options):
     journal = app.name == "journal"
     if journal:
@@ -2557,10 +2660,18 @@ def verify_assets(port, app, route):
         if name == "application.css":
             imports = [
                 "/assets/" + manifest[f]
-                for f in ("base.css", app.name + ".css", "spending.css")
+                for f in (
+                    "base.css",
+                    app.name + ".css",
+                    "spending.css",
+                    "assignment.css",
+                )
             ]
             assert (
-                data.index(imports[0]) < data.index(imports[1]) < data.index(imports[2])
+                data.index(imports[0])
+                < data.index(imports[1])
+                < data.index(imports[2])
+                < data.index(imports[3])
             )
 
 
@@ -3238,6 +3349,8 @@ def verify_mailbox(app, options, prefix, channel):
 def verify(base, databases=None):
     journal_options = databases["journal"] if databases else {}
     options = databases["board"] if databases else {}
+    check_assignment(base / "journal", journal_options)
+    check_assignment(base / "board", options)
     check_batches(base / "journal", journal_options)
     check_batches(base / "board", options)
     check_projections(base / "journal", journal_options)

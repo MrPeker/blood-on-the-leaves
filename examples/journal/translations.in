@@ -2,6 +2,13 @@ namespace app
 
 priv fn application_message(locale: Locale, key: str) -> Option<str> {
     let pair = match key {
+        "bulk.title" => ("Assign clippings", "Alıntıları ata"),
+        "bulk.choose" => ("Choose a post", "Yazı seçin"),
+        "bulk.save" => ("Assign selected", "Seçilenleri ata"),
+        "bulk.invalid" => ("Select clippings and a post.", "Alıntıları ve bir yazı seçin."),
+        "bulk.stale" => ("The selection changed. No records were assigned.", "Seçim değişti. Hiçbir kayıt atanmadı."),
+        "bulk.retry" => ("Review the current list", "Güncel listeyi inceleyin"),
+        "bulk.back" => ("Back to journal", "Günlüğe dön"),
         "fields.minutes" => ("Minutes", "Dakika"),
         "duration.min" => ("Minimum total minutes", "En az toplam dakika"),
         "duration.max" => ("Maximum total minutes", "En fazla toplam dakika"),

@@ -2,7 +2,7 @@
 
 Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite by default. You can generate a PostgreSQL application for development and testing.
 
-[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.56.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.56.0/leaves-0.56.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
+[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.57.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.57.0/leaves-0.57.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
 
 ## Run a blog
 
@@ -66,6 +66,21 @@ let stats = app.resource_readings.scope().order("elevation")?.page(10)?.decimal_
 ```
 
 For rows you already loaded, call `app.resource_readings.decimal_stats(rows.view_of(), "elevation")?`. Use `app.Decimal` for individual calculations. Division and rounding require an explicit rounding mode for inexact results.
+
+## Update or delete a group of records
+
+Use a [scoped write](https://leaves.mrpeker.com/docs#bulk) to change matching records. An unfiltered scope selects the entire table.
+
+In Board, close the open tasks for project 1.
+
+```blood
+let open = app.resource_tasks.scope()
+    .filter("project_id", sql.int(1))?
+    .filter("done", sql.bool(false))?
+let changed = open.update_all(app.resource_tasks.Patch { done: .Set(true) })?
+```
+
+`update_all` and `delete_all` return affected counts. Both skip model validations and callbacks. Database constraints and triggers still apply. Use `destroy_all` to run destroy callbacks and return the deleted records. A failed destroy callback rolls back the group. Use `in_batches` to process a large selection in smaller transactions.
 
 ## Read records in batches
 
@@ -738,7 +753,9 @@ Leaves and the two examples use the [MIT + No Capture License, version 1.1](LICE
 
 ## Upgrading
 
-Install 0.56 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
+Install 0.57 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
+
+Version 0.57 keeps the 0.56 schema. Copy `app/bulk.blood` from a fresh application. Merge the generated scope methods into the models. Review validation, access checks and callbacks before you use direct writes. Rebuild and run `./app-server db:verify`.
 
 Version 0.56 keeps the 0.55 schema. Copy `app/batches.blood` from a fresh project. Merge the model helpers, collection handlers, list views and the `records.next` translation. Keep your access checks. Check existing uses of `batch`, `after`, `start` and `finish` in collection requests. Rebuild and run `./app-server db:verify`.
 
@@ -804,7 +821,7 @@ The design draws on the [Rails guides](https://guides.rubyonrails.org/). Leaves 
 
 | Area | Available now | Remaining work |
 | --- | --- | --- |
-| Models | Typed CRUD, optimistic locking, filters, association preloading, read-only association chains, many-to-many links with extra fields and ID lists, optional links with deletion rules, polymorphic references with one or many children, one-to-one and collection writes, optional child replacement, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination, field selection, scoped counts, first and last records, decimal arithmetic, filtered decimal summaries, grouped counts, grouped statistics, independent sum filters and ordering, and constraints | Adding parent types without a schema change, cross-database associations, vertical partitioning and multiple replicas per primary |
+| Models | Typed CRUD, optimistic locking, filters, association preloading, read-only association chains, many-to-many links with extra fields and ID lists, optional links with deletion rules, polymorphic references with one or many children, one-to-one and collection writes, optional child replacement, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination, ID batches, scoped updates and deletions, field selection, scoped counts, first and last records, decimal arithmetic, filtered decimal summaries, grouped counts, grouped statistics, independent sum filters and ordering, and constraints | Adding parent types without a schema change, cross-database associations, vertical partitioning and multiple replicas per primary |
 | Controllers and views | Singular, multi-level nested and shallow resource routes, host and subdomain rules, prefixes, action filters, named paths, polymorphic paths and URLs, standalone pages, HTML forms, JSON, PATCH, custom routes, local and shared HTTPS sessions, origin checks, one-time notices, English and Turkish pages, calendar dates, UTC timestamps with application and account time zones, exact decimals with configurable precision and scale, fixed-currency amounts, translation helpers and development page refresh | Mounted engines and code reload within a running process |
 | Operations | SQLite and PostgreSQL migrations, pooled PostgreSQL connections with verified TLS, host-based sharding across independent clusters and optional standby reads, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery, a service launcher, JSON access logs, health checks and local Prometheus metrics | Multi-node orchestration, distributed tracing, alerts and disaster recovery drills at scale |
 | Other Rails components | Shared layout, fingerprinted assets, automatic stylesheet updates, CSS and script references, binary attachments, inbound mailboxes, named mailers, action callbacks, editable layouts and development previews, plain text and HTML mail, multiple To, Cc and Bcc recipients, attachments and inline images, SMTP and sendmail delivery, preview and delivery interceptors, delivery observers, before, around and after delivery callbacks, optional mailbox receipts, cache, inline formatting, named and per-record WebSocket subscriptions, ordered JSON broadcasts, reconnects with bounded replay, transactional channel actions and reader/editor roles | Provider-specific mail APIs, visual editor, durable consumer acknowledgments and long-term event storage, account recovery, per-record permissions |

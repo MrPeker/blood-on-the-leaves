@@ -108,6 +108,7 @@ priv fn render(locale: app.Locale, zone: app.Zone) -> http.Response needs { sql.
         body.push("<p><a href='${app.polymorphic_path(item)?}'>${html.escape_text(item.title)}</a></p>")
     }
     if loose.is_empty() { body.push("<p>${locale.text("ideas.none")}</p>") }
+    else { body.push("<p><a href='/assign-ideas'>${locale.text("bulk.title")}</a></p>") }
     body.push("<a href='/ideas'>${locale.text("ideas.all")}</a></section>")
     app.layout(200, locale.t("board.title"), "$header$shortcut$body", locale)
 }

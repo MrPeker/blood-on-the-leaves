@@ -1,0 +1,12 @@
+.assign-list fieldset { margin: 1.5rem 0; min-width: 0; }
+.assign-list fieldset label {
+  display: flex;
+  align-items: baseline;
+  gap: .75rem;
+  padding: .5rem 0;
+  overflow-wrap: anywhere;
+  text-transform: none;
+  font-weight: normal;
+}
+.assign-list input[type=checkbox] { flex: none; width: 1rem; height: 1rem; margin: 0; }
+.assign-list select { max-width: 100%; }

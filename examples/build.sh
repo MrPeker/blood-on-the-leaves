@@ -95,6 +95,7 @@ case "$1" in
     leaves g nested Project Note --via=subject --allow-destroy
     leaves g nested Task Note --via=subject
     leaves g job CloseProject 'UPDATE tasks SET done=TRUE WHERE project_id=CAST(? AS BIGINT)'
+    cp "$src/close_project.in" app/jobs/close_project_job.blood
     leaves g scaffold Idea title:string project:references:optional:nullify source:polymorphic:Task,Brief:optional:nullify
     leaves g routes Project Idea
     leaves g nested Project Idea
@@ -244,6 +245,10 @@ defaults = """
     } else {
         for pair in data { pairs.push(pair.clone()) }
     }"""
+assign = Path(sys.argv[2]).with_name("assign_selected.in").read_text()
+Path("app/controllers/assign_selected.blood").write_text(
+    assign.replace("@items", optional).replace("@owner", parent[:-1]).replace("@key", key)
+          .replace("@text", text).replace("@home", "/read" if name == "comments" else "/board"))
 assignment = Path(sys.argv[2]).with_name("assignment.in").read_text()
 sources = Path(sys.argv[2]).with_name("source.in").read_text()
 source = (source.replace(editor + " {", editor.replace("pairs:", "data:") + " {" + defaults)
@@ -412,13 +417,17 @@ routes = f"""
         Endpoint {{ method: .Get, path: "/review", id: CUSTOM_BASE + 2, replica: true, rule: HostRule {{ host: "localhost" }} }},
         Endpoint {{ method: .Get, path: "/review", id: CUSTOM_BASE + 3, replica: true, rule: HostRule {{ host: "desk.localhost" }} }},
         Endpoint {{ method: .Get, path: "/spending", id: CUSTOM_BASE + 4, replica: true }},
-        Endpoint {{ method: .Get, path: "{totals}", id: CUSTOM_BASE + 5, replica: true }},"""
+        Endpoint {{ method: .Get, path: "{totals}", id: CUSTOM_BASE + 5, replica: true }},
+        Endpoint {{ method: .Get, path: "/assign-{optional}", id: CUSTOM_BASE + 6, replica: true }},
+        Endpoint {{ method: .Post, path: "/assign-{optional}", id: CUSTOM_BASE + 7 }},"""
 handlers = """    if req.route_id == CUSTOM_BASE + 1 { return import_rows(req)? }
     if req.route_id == CUSTOM_BASE + 2 { return review_index(req, false)? }
     if req.route_id == CUSTOM_BASE + 3 { return review_index(req, true)? }
     if req.route_id == CUSTOM_BASE + 4 { return report_index(req, false)? }
     if req.route_id == CUSTOM_BASE + 5 { return report_index(req, true)? }
-    fail .NotFound"""
+    if req.route_id == CUSTOM_BASE + 6 { return resource_@items.assignments(req)? }
+    if req.route_id == CUSTOM_BASE + 7 { return resource_@items.assign_selected(req)? }
+    fail .NotFound""".replace("@items", optional)
 config.write_text(
     custom.replace(line, line + routes)
     .replace("fails { sql.Error }", "fails { sql.Error, http.Answered }")
@@ -460,7 +469,7 @@ cp "$src/favicon.svg" app/assets/images/
 styles=app/assets/stylesheets
 mv "$styles/application.css" "$styles/base.css"
 cp "$src/style.css" "$styles/$1.css"
-cp "$root/examples/spending.css" "$styles/"
-printf '@import "base.css";\n@import "%s.css";\n@import "spending.css";\n' "$1" > "$styles/application.css"
+cp "$root/examples/spending.css" "$root/examples/assignment.css" "$styles/"
+printf '@import "base.css";\n@import "%s.css";\n@import "spending.css";\n@import "assignment.css";\n' "$1" > "$styles/application.css"
 leaves assets:precompile
 leaves check

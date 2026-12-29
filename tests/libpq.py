@@ -871,6 +871,28 @@ def verify_service(base, options):
         imported = call("POST", "/imports/projects", 200, editor, batch)
         assert [item["status"] for item in imported] == [409, 201]
         imported_id = imported[1]["id"]
+        unassigned = [
+            call("POST", "/ideas", 201, editor, {"title": "Group " + str(i)})
+            for i in range(3)
+        ]
+        one, two, three = [x["id"] for x in unassigned]
+        assignment = {"project_id": imported_id, "ids": [one, two]}
+        call("POST", "/assign-ideas", 401)
+        call("POST", "/assign-ideas", 403, reader, assignment)
+        assert call("POST", "/assign-ideas", 200, editor, assignment) == {"assigned": 2}
+        call(
+            "POST",
+            "/assign-ideas",
+            409,
+            editor,
+            {"project_id": saved["id"], "ids": [three, two]},
+        )
+        assert call("GET", f"/ideas/{three}", 200, reader) == unassigned[-1]
+        assert call("GET", f"/projects/{imported_id}/ideas", 200, reader) == [
+            {**item, "project_id": imported_id} for item in unassigned[:2]
+        ]
+        for item in unassigned:
+            call("DELETE", f"/ideas/{item['id']}", 204, editor)
         verify_relay(app, monitored, ctx, port, call, editor, reader, saved["id"])
         task("jobs:enqueue", "close_project", str(saved["id"]))
         for _ in range(100):

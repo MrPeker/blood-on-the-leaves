@@ -4,9 +4,11 @@ priv fn option_value(row: sql.Record) -> (i64, str) fails { sql.Error } {
     (id, label.clone())
 }
 
-priv fn assignment(pairs: [(str, str)], locale: app.Locale) -> str needs { sql.Db } fails { sql.Error } {
+priv fn assignment(pairs: [(str, str)], locale: app.Locale, required: bool = false) -> str needs { sql.Db } fails { sql.Error } {
     let value = http.Form.get_cloned(pairs, "@key") ?? ""
-    let select = "<label>${locale.text("types.@label")}<select name='@key'><option value=''>${locale.text("unassigned")}</option>"
+    let constraint = if required { " required" } else { "" }
+    let prompt = locale.text(if required { "bulk.choose" } else { "unassigned" })
+    let select = "<label>${locale.text("types.@label")}<select name='@key'$constraint><option value=''>$prompt</option>"
     let found = value.is_empty()
     for item in app.resource_@parent.scope().order("@field")?.pluck(["id", "@field"])? {
         let (id, label) = option_value(item)?

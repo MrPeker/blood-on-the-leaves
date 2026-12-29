@@ -1,0 +1,8 @@
+namespace app.job_close_project
+
+pub fn perform(payload: str) needs { sql.Db } fails { sql.Error } {
+    let project = std.num.parse_i64(payload) ?? fail sql.Error.Usage
+    if project <= 0 { fail .Usage }
+    let open = app.resource_tasks.scope().filter("project_id", sql.int(project))?.filter("done", sql.bool(false))?
+    let _ = open.update_all(app.resource_tasks.Patch { done: .Set(true) })?
+}

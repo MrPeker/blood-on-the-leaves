@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.56.0/leaves-0.56.0.zip">Leaves 0.56.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.56.0.zip
-cd leaves-0.56.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.57.0/leaves-0.57.0.zip">Leaves 0.57.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.57.0.zip
+cd leaves-0.57.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -511,6 +511,7 @@ let saved = app.resource_invoices.patch(row.id, changes, row.lock_version)?</pre
       <tr><td>Create</td><td>BeforeSave → BeforeCreate → AfterCreate → AfterSave</td></tr>
       <tr><td>Replace or patch</td><td>BeforeSave → BeforeUpdate → AfterUpdate → AfterSave</td></tr>
       <tr><td>Delete</td><td>BeforeDestroy → AfterDestroy</td></tr></table>
+      <p><a href="#bulk">Direct writes</a> with <code>update_all</code> and <code>delete_all</code> skip these callbacks. Use <code>destroy_all</code> to run destroy callbacks for each selected record.</p>
       <p>The draft has ID zero before insertion. The after callbacks receive the saved record. Destroy callbacks receive the record that the model selected before deletion. An empty PATCH returns the record without callbacks.</p>
       <h2>Update a cache entry</h2>
       <p>Open <code>app/models/posts.blood</code>. Add <code>needs { sql.Db }</code> before <code>fails</code> in the signature of <code>on_change</code>. Keep the existing validation. Add these statements inside the function.</p>
@@ -1196,6 +1197,32 @@ let value = minutes.to_field("decimal:8:2") ?? fail sql.Error.Decode</pre>
 let rounded = third.round(2, .Ceiling)?</pre>
       <p>Use <code>.HalfEven</code>, <code>.HalfAwayFromZero</code> or <code>.HalfTowardZero</code> for the nearest value. Use <code>.Floor</code>, <code>.Ceiling</code>, <code>.TowardZero</code> or <code>.AwayFromZero</code> for a fixed direction.</p>
       <p>Parsing accepts up to 1,024 bytes and 1,000 decimal places. Products can have up to 2,000 decimal places. Round once at the required scale before you store a result.</p>
+    </article>
+    <article id="bulk">
+      <h1>Update or delete a group of records</h1>
+      <p>A scope selects the records for one operation. Start with a filter. An unfiltered scope includes the entire table. Use <a href="#projections"><code>ids()</code></a> to inspect the selection before a destructive operation.</p>
+      <h2>Close open tasks</h2>
+      <p>In Board, the <code>close_project</code> job selects unfinished tasks for one project. To try the same operation with project 1, run this code inside a function that needs <code>sql.Db</code> and can fail with <code>sql.Error</code>.</p>
+      <pre>let open = app.resource_tasks.scope()
+    .filter("project_id", sql.int(1))?
+    .filter("done", sql.bool(false))?
+let changed = open.update_all(app.resource_tasks.Patch { done: .Set(true) })?</pre>
+      <p>The sample project has one open task. The first run changes one row. A second run changes zero rows. The job uses the same transaction as the worker.</p>
+      <h2>Choose a write method</h2>
+      <table><tr><th>Method</th><th>Result</th><th>Model callbacks</th></tr>
+      <tr><td><code>update_all(patch)</code></td><td>Number of rows updated</td><td>None</td></tr>
+      <tr><td><code>delete_all()</code></td><td>Number of rows deleted</td><td>None</td></tr>
+      <tr><td><code>destroy_all()</code></td><td>Deleted records in query order</td><td>Destroy and transaction callbacks</td></tr></table>
+      <p>Direct updates and deletes use one SQL statement. They skip model validation, cache callbacks and custom cleanup. Database constraints and triggers still apply. Use a typed patch from trusted code. Validate external input before you construct it. An empty patch fails. Use <code>.Clear</code> only for nullable fields.</p>
+      <p>On a <a href="#locking">versioned model</a>, <code>update_all</code> increments the lock version of each matching record. Add a filter on <code>lock_version</code> to require an expected version. Check the affected count inside the transaction. A version mismatch excludes the record.</p>
+      <p>Use <code>destroy_all</code> when deletion requires <a href="#callbacks">model callbacks</a>. It loads the selected records and deletes them in one transaction. If a destroy callback fails, the transaction rolls back. An error after commit cannot undo a committed deletion.</p>
+      <p>Use <code>update_all_in(mut tx, patch)</code>, <code>delete_all_in(mut tx)</code> or <code>destroy_all_in(mut tx)</code> in an application transaction. A failed write cancels that transaction. To restrict the affected rows, use <code>order</code> and <code>page</code> or a scope from <a href="#batches"><code>in_batches</code></a>.</p>
+      <h2>Assign several records together</h2>
+      <p>On the Journal home page, select <strong>Assign clippings</strong>. In Board, select <strong>Assign ideas</strong>. Check the records, choose a post or project, then select <strong>Assign selected</strong>. The destination list opens after the change.</p>
+      <p>Try the following requests on separate, freshly seeded <a href="#examples">example projects</a>. Each command changes one unassigned record.</p>
+      <pre>curl -H 'Content-Type: application/json' -d '{"post_id":1,"ids":[1]}' http://127.0.0.1:3000/assign-clippings</pre>
+      <pre>curl -H 'Content-Type: application/json' -d '{"project_id":1,"ids":[1]}' http://127.0.0.1:3000/assign-ideas</pre>
+      <p>Send 1 through 100 distinct positive IDs. A successful request returns <code>{"assigned":1}</code> for one record. An invalid selection returns HTTP 422. If any record is missing or already assigned, the entire request rolls back with HTTP 409. Refresh the list before you try again. The source of each record stays unchanged.</p>
     </article>
     <article id="batches">
       <h1>Read records in batches</h1>
@@ -2348,6 +2375,9 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.57.0</h2>
+      <p><a href="#bulk">Update or delete a group of records</a>. Journal and Board can now assign several records together. The Board worker updates open tasks for the selected project.</p>
+      <p>The schema stays the same from 0.56. Generate a project with the same adapter. Copy <code>app/bulk.blood</code>. Merge the generated scope methods into your models. Keep access checks and callbacks. Rebuild and run <code>./app-server db:verify</code> before you restart the application and workers.</p>
       <h2>0.56.0</h2>
       <p><a href="#batches">Read records in batches</a> by ID. Journal and Board now link to paged lists of posts and tasks.</p>
       <p>The schema stays the same from 0.55. Generate a fresh app with the same adapter. Copy <code>app/batches.blood</code>. Merge the generated models, collection controllers, list views and the <code>records.next</code> translation. Keep custom access checks. Check existing uses of <code>batch</code>, <code>after</code>, <code>start</code> and <code>finish</code> before you rebuild. Run <code>./app-server db:verify</code> before restart.</p>

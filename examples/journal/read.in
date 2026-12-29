@@ -102,6 +102,7 @@ priv fn render(locale: app.Locale, zone: app.Zone) -> http.Response needs { sql.
         body.push("<p><a href='${app.polymorphic_path(item)?}'>${html.escape_text(item.body)}</a></p>")
     }
     if loose.is_empty() { body.push("<p>${locale.text("clippings.none")}</p>") }
+    else { body.push("<p><a href='/assign-clippings'>${locale.text("bulk.title")}</a></p>") }
     body.push("<a href='/clippings'>${locale.text("clippings.all")}</a></section>")
     app.layout(200, locale.t("journal.title"), "$header$shortcut$body", locale)
 }

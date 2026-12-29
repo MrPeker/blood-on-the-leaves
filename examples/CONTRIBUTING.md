@@ -12,6 +12,7 @@ The [framework repository](https://github.com/MrPeker/blood-on-the-leaves/tree/m
 
 - For the journal, edit `examples/journal/read.in`, the stylesheet, seed data or README.
 - For the board, edit `examples/board/board.in`, the stylesheet, seed data or README.
+- Edit `examples/assign_selected.in` for [group assignments](https://leaves.mrpeker.com/docs#bulk). Assign one record in a second browser before you submit. Check that the conflict leaves the other records unchanged.
 - Check [batch reads](https://leaves.mrpeker.com/docs#batches) with `batch=1`. Delete the last record on a page. Follow the next link and check the search and parent record.
 - Edit `examples/review.in` to change the review list. Compare the order and fields with the [query guide](https://leaves.mrpeker.com/docs#projections). Try a page with no records.
 - Edit `examples/assignment.in` to change the parent selector. Check assignment, clearing, deletion of the parent and the unassigned list after a restart.

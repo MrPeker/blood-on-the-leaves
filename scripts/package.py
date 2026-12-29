@@ -56,6 +56,8 @@ paths = [
     "examples/spending.in",
     "examples/spending.css",
     "examples/assignment.in",
+    "examples/assign_selected.in",
+    "examples/assignment.css",
     "examples/source.in",
     ".gitignore",
 ]

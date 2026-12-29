@@ -1,0 +1,90 @@
+namespace leaves
+
+priv const BULK: str = r###"namespace app
+
+pub fn bulk_value<T: sql.ToVal>(field: std.FieldPatch<T>, nullable: bool = false) -> Option<sql.Val> fails { sql.Error } {
+    match field {
+        .Unchanged => .None,
+        .Clear => if nullable { .Some(sql.null()) } else { fail .Constraint },
+        .Set(value) => .Some(sql.ToVal.to_val(value)?),
+    }
+}
+"###
+
+priv const BULK_MODEL: str = r###"priv fn scope_lock() -> str needs { sql.Db } {
+    if sql.Db.dialect() is .Postgres { " FOR UPDATE" } else { "" }
+}
+
+priv fn write_scope(mut q: Scope, change: str, values: [sql.Val]) -> i64 needs { sql.Db } fails { sql.Error } {
+    let predicate = where_clause(q)
+    if q.size >= 0 || q.skip != 0 {
+        let selected = select_page(mut q, "id")
+        predicate = "WHERE id IN ($selected${scope_lock()})"
+    }
+    // Search reuses parameter 1. SET values precede all filter parameters.
+    if values.len > 0 { predicate = predicate.replace("?1", "?${values.len + 1}") }
+    let params: Vec<sql.Val> = []
+    for value in values { params.push(value.clone()) }
+    for value in q.params { params.push(value.clone()) }
+    sql.exec("$change $predicate", params)?
+}
+
+pub fn Scope.update_all(q: Scope, input: Patch) -> i64 needs { sql.Db } fails { sql.Error } {
+    let sets: Vec<str> = []
+    let values: Vec<sql.Val> = []
+@bulk_fields    if sets.is_empty() { fail .Usage }
+@bulk_version    let statement = "UPDATE \"@name\" SET ${std.text.join(sets, ", ")}"
+    let target = q.clone()
+    write_scope(mut target, statement, values.view_of())?
+}
+
+pub fn Scope.update_all_in(q: Scope, mut tx: app.Transaction, input: Patch) -> i64 needs { sql.Db } fails { sql.Error } {
+    errdefer { tx.cancel() }
+    provide { sql.InTx(tx.id()) } { q.update_all(input)? }
+}
+
+pub fn Scope.delete_all(q: Scope) -> i64 needs { sql.Db } fails { sql.Error } {
+    let target = q.clone()
+    write_scope(mut target, "DELETE FROM \"@name\"", [])?
+}
+
+pub fn Scope.delete_all_in(q: Scope, mut tx: app.Transaction) -> i64 needs { sql.Db } fails { sql.Error } {
+    errdefer { tx.cancel() }
+    provide { sql.InTx(tx.id()) } { q.delete_all()? }
+}
+
+pub fn Scope.destroy_all(q: Scope) -> Vec<Record> needs { sql.Db } fails { sql.Error@bulk_stale } {
+    app.transaction(|mut tx: app.Transaction| -> Vec<Record> { q.destroy_all_in(mut tx)? })?
+}
+
+pub fn Scope.destroy_all_in(q: Scope, mut tx: app.Transaction) -> Vec<Record> needs { sql.Db } fails { sql.Error@bulk_stale } {
+    errdefer { tx.cancel() }
+    let target = q.clone()
+    provide { sql.InTx(tx.id()) } {
+        let selected = select_page(mut target, "id, @columns")
+        let rows = sql.query_as<Record>("$selected${scope_lock()}", target.params)?
+        for row in rows { remove_row(mut tx, row.id@bulk_expected)? }
+        move rows
+    }
+}
+
+"###
+
+priv fn bulk_methods(fields: Vec<Field>, versioned: bool) -> str {
+    let bindings = ""
+    for field in fields {
+        let key = field.key
+        let nullable = if field.optional { ", true" } else { "" }
+        if field.precision > 0 {
+            bindings.push("    if input.r#$key is .Clear { fail .Constraint }\n")
+            bindings.push("    if input.r#$key is .Set(text) {\n        let value = sql.text(app.parse_decimal(text, \"${field.widget}\") ?? fail sql.Error.Constraint)\n")
+        } else {
+            bindings.push("    if app.bulk_value(input.r#$key$nullable)? is .Some(value) {\n")
+        }
+        bindings.push("        sets.push(\"\\\"$key\\\" = ?\")\n        values.push(value)\n    }\n")
+    }
+    BULK_MODEL.replace("@bulk_fields", bindings)
+        .replace("@bulk_version", if versioned { "    sets.push(\"lock_version = lock_version + 1\")\n" } else { "" })
+        .replace("@bulk_stale", if versioned { ", app.StaleRecord" } else { "" })
+        .replace("@bulk_expected", if versioned { ", row.lock_version" } else { "" })
+}
