@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.47.0/leaves-0.47.0.zip">Leaves 0.47.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.47.0.zip
-cd leaves-0.47.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.48.0/leaves-0.48.0.zip">Leaves 0.48.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.48.0.zip
+cd leaves-0.48.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -139,7 +139,7 @@ for post in posts {
       <h1>Optional references</h1>
       <p>An idea can exist before it belongs to a project. An optional reference stores a database NULL until you assign a project. A foreign key checks every assigned ID.</p>
       <h2>Create an unassigned idea</h2>
-      <p>Use Leaves 0.47 in a new directory. Generate the parent first. This example keeps the idea when a project is deleted.</p>
+      <p>Use Leaves 0.48 in a new directory. Generate the parent first. This example keeps the idea when a project is deleted.</p>
       <pre>leaves new planning
 cd planning
 leaves g scaffold Project name:string
@@ -315,7 +315,7 @@ assert first.len() == topics.len()</pre>
       <p>Use <code>posts_for_topic(id)</code> or <code>preload_posts_for_topic(rows)</code> for the reverse direction. Results use ascending target IDs. The map omits owners with no links.</p>
       <p>Call <code>app.resource_taggings.replace_topics_for_post(1, [1, 2])?</code> to set both links. Inside an existing transaction, use <code>replace_topics_for_post_in(mut tx, 1, [1, 2])?</code>. The writer preserves unchanged links. It runs model callbacks for created and deleted links.</p>
       <h2>Store a value on a link</h2>
-      <p>One topic can be the main subject of a post and a related subject of another post. Store that context on each tagging. Stop the server in the notes project. Back up the database. Run these commands with Leaves 0.47.</p>
+      <p>One topic can be the main subject of a post and a related subject of another post. Store that context on each tagging. Stop the server in the notes project. Back up the database. Run these commands with Leaves 0.48.</p>
       <pre>leaves g join_fields Tagging post:references topic:references context:string:default=Related
 leaves db:migrate
 leaves db:verify
@@ -389,7 +389,7 @@ leaves db:migrate</pre>
       <h1>Nested writes</h1>
       <p>Save a post and its comments in one transaction. If any change fails, the database rolls back the entire request.</p>
       <h2>Enable a collection</h2>
-      <p>Start in a new directory with Leaves 0.47. Generate the parent first. The child needs a reference to the parent.</p>
+      <p>Start in a new directory with Leaves 0.48. Generate the parent first. The child needs a reference to the parent.</p>
       <pre>leaves new notebook
 cd notebook
 leaves g scaffold Post title:string body:text
@@ -474,7 +474,7 @@ curl http://127.0.0.1:3200/projects/1/brief</pre>
       <h1>Optimistic locking</h1>
       <p>Two people open the same invoice. The first person saves a change. The second person still sees the old invoice. Optimistic locking checks the version at save time. It keeps the first change and gives the second person a chance to review it.</p>
       <h2>Try two edits</h2>
-      <p>Use Leaves 0.47 in a new directory. Put <code>--lock</code> last.</p>
+      <p>Use Leaves 0.48 in a new directory. Put <code>--lock</code> last.</p>
       <pre>leaves new billing
 cd billing
 leaves g scaffold Invoice number:integer --lock
@@ -1085,7 +1085,7 @@ leaves server</pre>
       <h1>Dates and currency</h1>
       <p>A visit has a calendar date and a cost. An expense has a date and an amount. Change your browser language to change the display. The saved date, amount and currency stay the same.</p>
       <h2>Save an expense</h2>
-      <p>Start in a new directory with Leaves 0.47. Generate an expense form with a US dollar amount.</p>
+      <p>Start in a new directory with Leaves 0.48. Generate an expense form with a US dollar amount.</p>
       <pre>leaves new ledger
 cd ledger
 leaves g scaffold Expense spent_on:date amount:money:USD description:string
@@ -1300,7 +1300,7 @@ let totals = selected.order("_sum", true)?.page(10)?.stats("amount")?</pre>
       <h1>Time zones</h1>
       <p>Use <code>datetime</code> to record an instant, such as a deadline. Forms show the time in the application zone. JSON and the database use Coordinated Universal Time (UTC). Use <a href="#formats">date</a> for a calendar day that stays the same in every zone.</p>
       <h2>Set the application time zone</h2>
-      <p>Install the host time zone data for named zones. For example, use the <code>tzdata</code> package on Linux. Start in a new directory with Leaves 0.47.</p>
+      <p>Install the host time zone data for named zones. For example, use the <code>tzdata</code> package on Linux. Start in a new directory with Leaves 0.48.</p>
       <pre>leaves new agenda
 cd agenda
 leaves g scaffold Event starts_at:datetime title:string --lock
@@ -1468,7 +1468,7 @@ rm "$jar"</pre>
       <h2>Inspect outgoing messages</h2>
       <pre>leaves mail:queue reader@example.invalid "New entry" "Open the journal."
 leaves mail:export</pre>
-      <p>Read the exported messages under <code>tmp/mail</code>. Export keeps the messages in the database. Remove old exports when you finish. The queue accepts one simple ASCII address, a subject of 1 to 45 bytes and a plain text body. Command arguments can appear in shell history. Use test data.</p>
+      <p>Read the exported messages under <code>tmp/mail</code>. Export keeps the messages in the database. Remove old exports when you finish. The queue accepts one simple ASCII address, a subject of 1 to 45 bytes and a plain text body. You can add <a href="#multipart">HTML and attachments</a>. Command arguments can appear in shell history. Use test data.</p>
       <pre>app.mail("reader@example.invalid", "New entry", "Open the journal.")?</pre>
       <p>Use <a href="#smtp">SMTP delivery</a> to submit mail directly to a server. To use sendmail instead, follow the instructions below. Choose one adapter for each worker.</p>
       <p>To deliver all queued messages, set <code>LEAVES_SENDMAIL</code> to the absolute path of a trusted, configured sendmail executable. Run <code>leaves mail:deliver</code>. The adapter writes the message to standard input with <code>-i -t</code>. Exit code zero means the adapter accepted the message. A failed command keeps it in the queue.</p>
@@ -1478,6 +1478,46 @@ leaves mail:export</pre>
 let value = app.cache_read("intro")? ?? "Expired"
 app.cache_delete("intro")?</pre>
       <p>Call these functions from a database handler. The lifetime is in seconds. Expired entries return no value. Use <code>leaves cache:write intro Welcome 60</code>, <code>leaves cache:read intro</code> or <code>leaves cache:delete intro</code> from the command line. Clear the table with <code>leaves cache:clear</code>. Use a separate key for each user when content differs.</p>
+    </article>
+    <article id="multipart">
+      <h1>HTML mail and attachments</h1>
+      <p>Give readers a plain text message and an HTML version. A mail client can choose which one to show. Attach files to the same message or display an image inside the HTML.</p>
+      <h2>Inspect a message locally</h2>
+      <p>Use a new application and a test database. Keep delivery workers off. Run these commands in the application directory.</p>
+      <pre>leaves db:migrate
+mkdir -p tmp
+printf '%s\n' '&lt;p&gt;You have &lt;strong&gt;2&lt;/strong&gt; tasks.&lt;/p&gt;' &gt; tmp/tasks.html
+printf 'state,count\r\nopen,2\r\n' &gt; tmp/tasks.csv
+leaves mail:queue ada@example.invalid "Task report" "You have 2 tasks." \
+  --html=tmp/tasks.html --attach=tmp/tasks.csv
+leaves mail:export</pre>
+      <p>Open <code>tmp/mail/1.eml</code> in a mail client. Check both versions and open the CSV file. The queue stores the file contents when you run the command. Editing the file later has no effect on a retry. Export leaves the message in the queue.</p>
+      <h2>Compose mail in a handler</h2>
+      <p>Call <code>app.mail</code> in a handler with database access. Supply trusted HTML. Escape each value from a user with <code>html.escape_text</code> before you put it in HTML text.</p>
+      <pre>let report = app.MailAttachment {
+    name: "tasks.csv",
+    data: std.bytes.of_str("state,count\r\nopen,2\r\n"),
+}
+let parts = app.MailParts {
+    html_body: "&lt;p&gt;You have &lt;strong&gt;2&lt;/strong&gt; tasks.&lt;/p&gt;",
+    attachments: [report],
+}
+app.mail("ada@example.invalid", "Task report", "You have 2 tasks.", parts)?</pre>
+      <p>Use a byte vector for a binary file. Omit <code>html_body</code> for text and attachments only. For <a href="#mailboxes">mailbox receipts</a>, pass the same options as the last argument to <code>app.reply_in</code>.</p>
+      <h2>Display an image in the message</h2>
+      <p>Put your own PNG file at <code>tmp/logo.png</code>. Use the exact filename and <code>@leaves.invalid</code> after <code>cid:</code>. This identifies the image in the message. The reader needs no remote image server.</p>
+      <pre>printf '%s\n' '&lt;p&gt;Task report&lt;/p&gt;&lt;img src="cid:logo.png@leaves.invalid" alt="Logo"&gt;' &gt; tmp/logo.html
+leaves mail:queue ada@example.invalid "Task report" "Task report" \
+  --html=tmp/logo.html --inline=tmp/logo.png
+leaves mail:export</pre>
+      <p>In application code, set <code>inline_image: true</code> on the attachment. Use PNG, JPEG, GIF or WebP. Leaves uses the extension to select the media type. Check the contents of files you accept from users.</p>
+      <h2>Check the limits</h2>
+      <ul>
+        <li>Use one HTML file. Repeat <code>--attach</code> or <code>--inline</code> for up to 16 files in total. Use regular files. Leaves rejects a symbolic link at the end of a path.</li>
+        <li>Use unique filenames of up to 96 ASCII characters. Use letters, digits, hyphens, underscores and single dots. Avoid a leading or trailing dot. Use spaces only inside names of ordinary attachments. Names that differ only by case count as duplicates.</li>
+        <li>The stored message can use up to 8 MiB, including headers and base64 encoding. A 6 MiB file exceeds this limit after encoding. An invalid option or file prevents the entire insert.</li>
+      </ul>
+      <p>Protect the database, exports and backups. Delete test exports after inspection. Configure <a href="#smtp">SMTP</a> or <a href="#services">sendmail</a> separately for delivery.</p>
     </article>
     <article id="smtp">
       <h1>Send mail with SMTP</h1>
@@ -1498,7 +1538,7 @@ export LEAVES_SMTP_PASSWORD_FILE=/run/secrets/smtp-password
 "$LEAVES_SMTP_GATEWAY" smtp-check</pre>
       <p>Use absolute paths. Leave <code>LEAVES_SENDMAIL</code> unset. The check reads the settings and password file without contacting the server. Omit both account settings for a relay that requires no authentication. Leaves supports AUTH PLAIN only over verified TLS.</p>
       <p>The default <code>starttls</code> mode requires an encrypted upgrade. Use <code>implicit</code> for TLS from the first byte, typically on port 465. Leaves checks the server name and certificate. For a private certificate authority, set <code>LEAVES_SMTP_CA_FILE</code> to its PEM file. This replaces the system trust roots for SMTP.</p>
-      <p>Use one plain ASCII address with a domain such as <code>reader@example.invalid</code>. The SMTP adapter accepts queued messages up to 8 MiB before encoding. It adds the date, sender and message ID.</p>
+      <p>Use one plain ASCII address with a domain such as <code>reader@example.invalid</code>. The SMTP adapter accepts stored messages up to 8 MiB, including encoded attachments. It adds the date, sender and message ID.</p>
       <h2>Run the worker</h2>
       <p>Run <code>./app-server mail:deliver</code> to deliver pending messages until the first error. To attempt up to 100 pending messages and continue after errors, run <code>./app-server mail:work</code>. Both commands return an error if a submission fails.</p>
       <p>For regular delivery, add <code>--mail-seconds 60</code> to your <a href="#deployment">service command</a>. Add <code>--mailbox-seconds 5</code> for inbound messages. With <a href="#shards">shards</a>, set delivery options in each host profile. For manual commands, set <code>LEAVES_SHARD</code> and the matching delivery options.</p>
@@ -1550,7 +1590,7 @@ leaves db:migrate</pre>
       </ul>
       <p>For the journal, the registration command is <code>leaves g mailbox comments Comment post_id:route author:sender body:body</code>. Edit the handler to add record permissions or change validation. Rebuild after changes.</p>
       <h2>Queue a receipt</h2>
-      <p>Journal and Board include a receipt handler. For a new mailbox, add <code>--receipt</code> at the end of the generator command. For an existing handler, call <code>app.reply_in</code> after saving the record.</p>
+      <p>Journal and Board include a receipt handler. For a new mailbox, add <code>--receipt</code> at the end of the generator command. Edit the plain text and HTML in <code>app/mailers/tasks_receipt.blood</code> or <code>app/mailers/comments_receipt.blood</code>. See <a href="#multipart">HTML mail and attachments</a>. For an existing handler, call <code>app.reply_in</code> after saving the record.</p>
       <pre>app.reply_in(tx, message, "Task saved", "We saved your task.")?</pre>
       <p>Set <code>LEAVES_MAILBOX_RECEIPTS=1</code> on the receiving gateway or local receive command before accepting the message. Leave it unset to keep replies off. Changing this setting does not change mail already queued.</p>
       <p>The worker saves the receipt and the record together. A rollback keeps neither. A duplicate does not create a second receipt. The reply goes to the verified envelope sender. The gateway ignores <code>Reply-To</code> and suppresses receipts for automated messages, lists, bounces and senders in the mailbox domain.</p>
@@ -1991,6 +2031,9 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.48.0</h2>
+      <p>Queue <a href="#multipart">HTML mail and attachments</a> with a plain text version. The journal and board now generate both versions for optional receipts. New exports restrict file access to the owner on POSIX systems.</p>
+      <p>Stop the workers. Back up the database. Merge <code>app/delivery.blood</code> and <code>app/inbound.blood</code> from a new project. Add <code>app/mail_parts.blood</code>. Rebuild the application and gateway before you queue multipart messages. Version 0.47 needs no database migration. Existing handlers can keep their plain text calls.</p>
       <h2>0.47.0</h2>
       <p>Submit queued mail through <a href="#smtp">SMTP</a>. Journal and Board can queue a receipt when a mailbox saves a record. Both features require explicit configuration.</p>
       <p>Stop workers and back up the database. Copy <code>app/delivery.blood</code>, <code>app/inbound.blood</code> and <code>app/monitoring.blood</code> from a new project. Update the launcher and rebuild the gateway and application together. Version 0.46 databases need no schema change. Existing pending messages stay in the queue. Check them before enabling delivery.</p>

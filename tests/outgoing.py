@@ -167,6 +167,129 @@ def relay(env, *, mode="starttls", result="ok", sender=FROM):
         future.result(timeout=20)
 
 
+def verify_receipt(receipt, model, record):
+    assert receipt.get_content_type() == "multipart/alternative"
+    plain, html = receipt.iter_parts()
+    assert plain.get_content_type() == "text/plain"
+    assert html.get_content_type() == "text/html"
+    assert plain.get_content() == f"We saved your {model} as #{record}."
+    assert (
+        html.get_content()
+        == f"<p>We saved your {model} as <strong>#{record}</strong>.</p>"
+    )
+    assert all(not part.defects for part in receipt.walk())
+
+
+def verify_parts(run, status, app, folder, config):
+    html, image, file, empty = [
+        folder / x for x in ("body.html", "dot.png", "sample data.bin", "empty.txt")
+    ]
+    text = "İstanbul\n--=_Leaves_mixed\n.\nPrivate body"
+    content = '<p>İstanbul</p><img src="cid:dot.png@leaves.invalid">'
+    pixel = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    )
+    data = bytes(range(256)) * 800
+    html.write_text(content)
+    image.write_bytes(pixel)
+    file.write_bytes(data)
+    empty.touch()
+    dangerous = folder / "bad\nname.pdf"
+    dangerous.write_bytes(b"test")
+    bad = folder / "bad.html"
+    bad.write_bytes(b"\xff")
+    alias = folder / "other.bin"
+    alias.symlink_to(file)
+    huge = folder / "large.dat"
+    with huge.open("wb") as output:
+        output.truncate(6 << 20)
+    queue = ("mail:queue", TO, "Çay", text)
+    for flags in [
+        ["--extra=yes"],
+        [f"--html={bad}"],
+        [f"--html={empty}"],
+        [f"--html={html}", f"--html={html}"],
+        [f"--inline={image}"],
+        [f"--html={html}", f"--inline={file}"],
+        [f"--attach={file}", f"--attach={file}"],
+        [f"--attach={dangerous}"],
+        [f"--attach={alias}"],
+        [f"--attach={folder}"],
+        [f"--attach={huge}"],
+        [f"--attach={folder / 'missing'}"],
+    ]:
+        run(*queue, *flags, ok=False)
+    status("2 held", "3 failed")
+    run(
+        *queue,
+        f"--inline={image}",
+        f"--attach={file}",
+        f"--html={html}",
+        f"--attach={empty}",
+    )
+    status("2 held", "3 failed", "5 pending")
+    file.write_bytes(b"changed")
+    image.unlink()
+    html.unlink()
+    empty.unlink()
+
+    def check(msg):
+        assert msg["To"] == TO and msg["Subject"] == "Çay"
+        assert msg.get_content_type() == "multipart/mixed"
+        alt, binary, blank = msg.iter_parts()
+        assert alt.get_content_type() == "multipart/alternative"
+        plain, related = alt.iter_parts()
+        assert plain.get_content_type() == "text/plain" and plain.get_content() == text
+        assert (
+            related.get_content_type() == "multipart/related"
+            and related.get_param("type") == "text/html"
+        )
+        page, inline = related.iter_parts()
+        assert page.get_content_type() == "text/html" and page.get_content() == content
+        assert (
+            inline.get_content_type() == "image/png"
+            and inline.get_content_disposition() == "inline"
+        )
+        assert (
+            inline["Content-ID"] == "<dot.png@leaves.invalid>"
+            and inline.get_payload(decode=True) == pixel
+        )
+        assert (
+            binary.get_content_type() == "application/octet-stream"
+            and binary.get_filename() == file.name
+        )
+        assert (
+            binary.get_content_disposition() == "attachment"
+            and binary.get_payload(decode=True) == data
+        )
+        assert (
+            blank.get_filename() == empty.name and blank.get_payload(decode=True) == b""
+        )
+        for part in msg.walk():
+            assert not part.defects
+            if not part.is_multipart():
+                assert part["Content-Transfer-Encoding"] == "base64"
+                assert all(len(line) <= 76 for line in part.get_payload().splitlines())
+
+    run("mail:export")
+    check(
+        BytesParser(policy=policy.default).parsebytes(
+            (app / "tmp/mail/5.eml").read_bytes()
+        )
+    )
+    with relay(config, result="later") as (env, letters):
+        run("mail:work", env=env, ok=False)
+    status("2 held", "3 failed", "5 pending")
+    check(letters[0])
+    with relay(config, mode="implicit") as (env, letters):
+        run("mail:deliver", env=env)
+    check(letters[0])
+    status("2 held", "3 failed")
+    print(
+        "Multipart export, inline image, binary files, size checks and retry from stored bytes passed"
+    )
+
+
 def verify(app, folder):
     password = secrets.token_hex(20)
     secret = folder / "password"
@@ -360,7 +483,7 @@ def verify(app, folder):
     (receipt,) = letters
     assert receipt["Auto-Submitted"] == "auto-replied"
     assert receipt["To"] == TO and receipt["In-Reply-To"] == "<1@example.invalid>"
-    assert receipt.get_content().strip() == "We saved your task as #1."
+    verify_receipt(receipt, "task", 1)
     with sqlite3.connect(database) as db:
         assert db.execute("SELECT title FROM tasks ORDER BY id").fetchall() == [
             ("Title 1",),
@@ -370,6 +493,7 @@ def verify(app, folder):
             "SELECT state FROM leaves_inbound ORDER BY id"
         ).fetchall() == [("delivered",), ("delivered",), ("rejected",)]
     status("2 held", "3 failed")
+    verify_parts(run, status, app, folder, config)
     run("mail:confirm", "2")
     run("mail:confirm", "2", ok=False)
     run("mail:retry", "3")

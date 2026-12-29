@@ -10,11 +10,14 @@ import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from email import policy
+from email.parser import BytesParser
 from http.client import HTTPConnection, HTTPSConnection
 from pathlib import Path
 from urllib.parse import urlencode
 
 from integration import CLI, ENV, build_app, request, server
+from outgoing import verify_receipt
 from postgres import cluster, verify_blog
 
 import examples
@@ -397,7 +400,11 @@ def verify_relay(app, env, ctx, port, call, editor, reader, project):
     receipt = psql(env, "SELECT message FROM leaves_mail WHERE claimed=0")
     assert receipt.count("Auto-Submitted: auto-replied") == 1
     assert "In-Reply-To: <relay@example.invalid>" in receipt
-    assert f"We saved your task as #{task['id']}." in receipt
+    verify_receipt(
+        BytesParser(policy=policy.default).parsebytes(receipt.encode()),
+        "task",
+        task["id"],
+    )
     assert "Sensitive note" not in receipt
     assert (
         subprocess.check_output(

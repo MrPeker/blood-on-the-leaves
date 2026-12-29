@@ -98,3 +98,41 @@ func TestSMTPConfig(t *testing.T) {
 		})
 	}
 }
+
+func TestSMTPMultipart(t *testing.T) {
+	c := smtpSettings{from: "sender@example.invalid"}
+	header, _, _ := strings.Cut(testLetter, "Content-Type:")
+	alternative := "Content-Type: " + mailAlternative + "\r\n\r\n"
+	plain := "--=_Leaves_alt\r\nContent-Type: " + mailPlain + "\r\nContent-Transfer-Encoding: base64\r\n\r\nSGk=\r\n"
+	html := "--=_Leaves_alt\r\nContent-Type: " + mailHTML + "\r\nContent-Transfer-Encoding: base64\r\n\r\nPHA+SGk8L3A+\r\n"
+	message := alternative + plain + html + "--=_Leaves_alt--\r\n"
+	receipt := "Auto-Submitted: auto-replied\r\nX-Auto-Response-Suppress: All\r\n"
+	file := "--=_Leaves_mixed\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=\"saved.pdf\"\r\nContent-Transfer-Encoding: base64\r\n\r\nAP8=\r\n"
+	mixed := "Content-Type: " + mailMixed + "\r\n\r\n--=_Leaves_mixed\r\n" + message + file + "--=_Leaves_mixed--\r\n"
+	for _, content := range []string{message, mixed} {
+		for _, extra := range []string{"", receipt} {
+			got, err := c.letter(strings.NewReader(header + extra + content))
+			if err != nil || !bytes.HasSuffix(got.data, []byte(content)) || (got.from == "") != (extra != "") {
+				t.Fatal("changed MIME data or incorrect envelope", err)
+			}
+		}
+	}
+	for i, bad := range []string{
+		"In-Reply-To: <x@example.invalid>\r\n" + message,
+		"Auto-Submitted: auto-replied\r\n" + message,
+		"Content-Transfer-Encoding: 8bit\r\n" + message,
+		message + "trailer", strings.Replace(message, plain, "preamble\r\n"+plain, 1),
+		strings.Replace(message, html, "", 1), strings.Replace(message, html, html+html, 1),
+		strings.Replace(message, "SGk=", "/w==", 1), strings.Replace(message, "SGk=", "SGk!", 1),
+		strings.Replace(message, mailHTML, mailHTML+"\r\nBcc: extra@example.invalid", 1),
+		strings.Replace(message, mailHTML, mailPlain, 1), strings.Replace(message, "--=_Leaves_alt--", "--=_Leaves_alt", 1),
+		strings.Replace(mixed, "saved.pdf", "../saved.pdf", 1),
+		strings.Replace(mixed, "attachment;", "inline;", 1),
+		strings.Replace(mixed, file, file+strings.Replace(file, "saved.pdf", "Saved.PDF", 1), 1),
+		strings.Replace(mixed, "application/pdf", "message/rfc822", 1),
+	} {
+		if _, err := c.letter(strings.NewReader(header + bad)); err == nil {
+			t.Errorf("accepted malformed message %d", i)
+		}
+	}
+}

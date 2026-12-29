@@ -10,6 +10,8 @@ import subprocess
 import tempfile
 import time
 from contextlib import contextmanager
+from email import policy
+from email.parser import BytesParser
 from http.client import HTTPConnection
 from pathlib import Path
 from urllib.parse import urlencode
@@ -583,7 +585,7 @@ def check_reply_routes(port):
         client.close()
 
 
-def verify_tasks(app):
+def verify_tasks(app, project):
     def run(*args, success=True, **options):
         result = subprocess.run(
             ["./app-server", *args],
@@ -616,6 +618,40 @@ def verify_tasks(app):
     assert (app / "received.eml").read_bytes() == message
     with sqlite3.connect(app / "development.sqlite3") as db:
         assert db.execute("SELECT count(*) FROM leaves_mail").fetchone()[0] == 0
+    report = app / "counts.csv"
+    report.write_bytes(b"count\r\n12\r\n")
+    subprocess.run(
+        [
+            CLI,
+            "mail:queue",
+            "a@example.invalid",
+            "Counts",
+            "Count 12",
+            f"--attach={report}",
+        ],
+        cwd=project,
+        env={**ENV, "LEAVES_DATABASE": str(app / "development.sqlite3")},
+        check=True,
+    )
+    run("mail:export")
+    exported = app / "tmp/mail/2.eml"
+    assert exported.stat().st_mode & 0o077 == 0
+    exported.chmod(0o644)
+    run("mail:export")
+    assert exported.stat().st_mode & 0o077 == 0
+    queued = exported.read_bytes()
+    run("mail:deliver", LEAVES_SENDMAIL=str(spool))
+    assert (app / "received.eml").read_bytes() == queued
+    mail = BytesParser(policy=policy.default).parsebytes(queued)
+    assert mail.get_content_type() == "multipart/mixed"
+    plain, attached = mail.iter_parts()
+    assert plain.get_content() == "Count 12"
+    assert (
+        attached.get_content_type() == "text/csv"
+        and attached.get_filename() == report.name
+    )
+    assert attached.get_payload(decode=True) == report.read_bytes()
+    assert run("mail:status").strip() == "ID State"
     routes = run("routes")
     assert routes.count("GET /up\n") == 1
     assert "POST /savepoints/cancel" in routes
@@ -1506,5 +1542,5 @@ if __name__ == "__main__":
             tasks = Path(task_dir)
             (tasks / "db").mkdir()
             (tasks / "app-server").symlink_to(app / "app-server")
-            verify_tasks(tasks)
+            verify_tasks(tasks, app)
         print("Integration checks passed")

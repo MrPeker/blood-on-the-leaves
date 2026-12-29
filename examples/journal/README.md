@@ -1,6 +1,6 @@
 # Field journal
 
-An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.47 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
+An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.48 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
 Run these commands from this directory. Seed a new database once.
 
@@ -300,9 +300,26 @@ MAIL
 ./app-server mail:export
 ```
 
-Open the corresponding file in `tmp/mail`. Check the sender’s address in `To` and the new comment number in the body. Repeat the commands with the same Message-ID. The second run must create no new comment or receipt.
+Open the exported message under `tmp/mail` in a mail client. Check the sender’s address in `To` and the new comment number in both plain text and HTML. Repeat the commands with the same Message-ID. The second run must create no new comment or receipt.
+
+The receipt omits the original message. Edit `app/mailers/comments_receipt.blood` to change both versions. Rebuild the application before testing a new message.
 
 The handler in `app/mailboxes/comments.blood` queues the receipt in the transaction that creates the comment. By default the gateway leaves replies off. Set `LEAVES_MAILBOX_RECEIPTS=1` on a trusted receiving gateway to enable them for new messages. Configure [outgoing mail](https://leaves.mrpeker.com/docs#smtp) separately. Keep test mail out of the production queue.
+
+### Export a comment report with an attachment
+
+Use a separate test database without a delivery worker. Run these commands after the seed step. The report uses the current comment IDs from the SQLite database.
+
+```sh
+mkdir -p tmp
+sqlite3 -csv -header "${LEAVES_DATABASE:-development.sqlite3}" 'SELECT id FROM comments ORDER BY id' > tmp/comments.csv
+printf '%s\n' '<p>See the attached comment IDs.</p>' > tmp/comments.html
+./app-server mail:queue ada@example.invalid "Saved comments" "See the attached comment IDs." \
+  --html=tmp/comments.html --attach=tmp/comments.csv
+./app-server mail:export
+```
+
+Open the new message under `tmp/mail`. Check the CSV file against the database. See [HTML mail and attachments](https://leaves.mrpeker.com/docs#multipart) for limits and inline images.
 
 ## Styles and browser assets
 
@@ -524,7 +541,7 @@ The browser resumes the same subscription within the same session. The database 
 
 ### Upgrade the application
 
-Back up the database. Update the application, launcher and gateway together to 0.47. Keep existing migrations. Version 0.47 adds optional mail delivery and receipts. Review pending messages with `./app-server mail:status` before enabling delivery. Version 0.46 adds message recovery and uses the 0.45 schema. Rebuild assets before you restart. Version 0.45 adds the daily report and uses the 0.44 schema. Version 0.44 adds grouped queries and uses the 0.43 schema. Version 0.43 adds decimal calculations and uses the 0.42 schema. Version 0.42 adds two migrations for `readings`. Version 0.41 adds an account settings table during migration. Version 0.40 adds two migrations for `observations`. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
+Back up the database. Update the application, launcher and gateway together to 0.48. Keep existing migrations. Version 0.48 adds multipart receipts and uses the 0.47 schema. Version 0.47 adds optional mail delivery and receipts. Review pending messages with `./app-server mail:status` before enabling delivery. Version 0.46 adds message recovery and uses the 0.45 schema. Rebuild assets before you restart. Version 0.45 adds the daily report and uses the 0.44 schema. Version 0.44 adds grouped queries and uses the 0.43 schema. Version 0.43 adds decimal calculations and uses the 0.42 schema. Version 0.42 adds two migrations for `readings`. Version 0.41 adds an account settings table during migration. Version 0.40 adds two migrations for `observations`. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
 
 Open `/read` over HTTPS. Run `./app-server broadcast JournalChannel` in the same database environment to refresh connected pages. Run `./app-server broadcast ReviewChannel` to notify subscribers to the editor-only channel. The feed does not subscribe to that channel.
 

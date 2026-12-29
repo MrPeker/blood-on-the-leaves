@@ -339,8 +339,21 @@ test "mailbox generation checks model fields and preserves existing routes and h
         assert add_mailbox(args)? == 1
         assert std.sys.Fs.read_text("config/mailboxes.blood")? == config
         assert std.sys.Fs.read_text("app/mailboxes/notes.blood")? == "edited"
-        assert add_mailbox(["g", "mailbox", "desk", "Note", "title:subject", "done:false", "--receipt"])? == 0
-        assert std.sys.Fs.read_text("app/mailboxes/desk.blood")?.contains("app.reply_in(tx, message,")
+        let desk: Vec<str> = ["g", "mailbox", "desk", "Note", "title:subject", "done:false", "--receipt"]
+        assert add_mailbox(desk)? == 1
+        std.sys.write_text("app/mail_parts.blood", MAIL_PARTS)?
+        std.sys.Fs.make_dir_all("app/mailers")?
+        std.sys.write_text("app/mailers/desk_receipt.blood", "edited")?
+        let collision: Option<u8> = try add_mailbox(desk)
+        assert collision.is_none()
+        assert std.sys.Fs.read_text("app/mailers/desk_receipt.blood")? == "edited"
+        assert !std.sys.Fs.exists("app/mailboxes/desk.blood")?
+        assert std.sys.Fs.read_text("config/mailboxes.blood")? == config
+        std.sys.Fs.remove("app/mailers/desk_receipt.blood")?
+        assert add_mailbox(desk)? == 0
+        assert std.sys.Fs.read_text("app/mailboxes/desk.blood")?.contains("app.desk_receipt.deliver(tx, message, row.id)")
+        assert std.sys.Fs.read_text("app/mailers/desk_receipt.blood")?.contains("app.reply_in(tx, message,")
+        assert !std.sys.Fs.exists("app/mailers/notes_receipt.blood")?
     }
 }
 

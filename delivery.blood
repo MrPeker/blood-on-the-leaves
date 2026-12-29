@@ -30,11 +30,11 @@ pub fn cache_delete(key: str) needs { sql.Db } fails { sql.Error } {
     let _ = sql.exec("DELETE FROM leaves_cache WHERE key=?", [sql.text(key)])?
 }
 
-pub fn mail(to: str, subject: str, body: str) needs { sql.Db } fails { sql.Error } {
-    queue_letter(to, subject, body, .None)?
+pub fn mail(to: str, subject: str, body: str, parts: MailParts = MailParts {}) needs { sql.Db } fails { sql.Error } {
+    queue_letter(to, subject, body, .None, parts)?
 }
 
-priv fn queue_letter(to: str, subject: str, body: str, extra: Option<str>) needs { sql.Db } fails { sql.Error } {
+priv fn queue_letter(to: str, subject: str, body: str, extra: Option<str>, parts: MailParts) needs { sql.Db } fails { sql.Error } {
     if to.split("@").len() != 2 || to.starts_with("@") || to.ends_with("@") || subject.trim().is_empty() { fail .Usage }
     for i in 0..to.len() {
         let c = to.byte(i)
@@ -44,7 +44,9 @@ priv fn queue_letter(to: str, subject: str, body: str, extra: Option<str>) needs
     if subject.contains("\0") || subject.contains("\n") || subject.contains("\r") || to.len() > 254 || subject.len() > 45 { fail .Usage }
     let headers = extra ?? ""
     let title = std.enc.base64_str(subject, .Standard)
-    let message = "To: $to\r\nSubject: =?UTF-8?B?$title?=\r\n${headers}MIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n$body\r\n"
+    let message = "To: $to\r\nSubject: =?UTF-8?B?$title?=\r\n${headers}MIME-Version: 1.0\r\n"
+    mail_content(mut message, body, parts)?
+    if message.len() > MAIL_LIMIT { fail .Usage }
     let _ = sql.exec("INSERT INTO leaves_mail(message) VALUES (?)", [sql.text(message)])?
 }
 
@@ -133,11 +135,25 @@ priv fn service_task(action: str) needs { sql.Db, std.sys.Env, std.sys.Stdio, st
         "cache:clear" => {
             let _ = sql.exec("DELETE FROM leaves_cache", [])?
         },
-        "mail:queue" => mail(std.sys.Env.arg(1) ?? "", std.sys.Env.arg(2) ?? "", std.sys.Env.arg(3) ?? "")?,
+        "mail:queue" => {
+            let args = std.os.args()
+            let parts = mail_options(args)?
+            mail(args[1], args[2], args[3], parts)?
+        },
         "mail:export" => {
-            std.sys.Fs.make_dir_all("tmp/mail")?
-            for row in sql.query_as<Letter>("SELECT id, message FROM leaves_mail ORDER BY id", [])? {
-                std.sys.Fs.write_atomic("tmp/mail/${row.id}.eml", row.message)?
+            std.sys.Fs.make_dir_all("tmp")?
+            if std.sys.Fs.stat("tmp")?.kind != .Dir { fail .Usage }
+            if !std.sys.Fs.exists("tmp/mail")? { std.sys.Fs.create_dir_mode("tmp/mail", 0o700)? }
+            if std.sys.Fs.stat("tmp/mail")?.kind != .Dir { fail .Usage }
+            // Load one payload at a time, even when many messages have large files.
+            for state in sql.query_as<LetterState>("SELECT id, claimed FROM leaves_mail ORDER BY id", [])? {
+                let .Some(row) = sql.query_opt<Letter>("SELECT id, message FROM leaves_mail WHERE id=?", [sql.int(state.id)])? else { continue }
+                let file = std.sys.AtomicFile.create("tmp/mail/${row.id}.eml", 0o600)?
+                {
+                    errdefer std.sys.AtomicFile.abort(move file)
+                    file.write_all(row.message)?
+                }
+                std.sys.AtomicFile.commit(move file)?
             }
         },
         "mail:status" => {

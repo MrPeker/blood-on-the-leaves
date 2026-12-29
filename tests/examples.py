@@ -11,11 +11,14 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from decimal import ROUND_HALF_EVEN, Decimal
+from email import policy
+from email.parser import BytesParser
 from http.client import HTTPConnection
 from pathlib import Path
 from urllib.parse import urlencode
 
 from integration import CLI, ENV, channel_revisions, record_revision, request, server
+from outgoing import verify_receipt
 
 
 def page(port, path, language="en"):
@@ -2677,7 +2680,11 @@ def verify_mailbox(app, options, prefix, channel):
     with server(app, **options) as port:
         rows = request(port, "GET", path, 200)
         (new,) = [row for row in rows if row not in before]
-        assert f"We saved your {prefix[:-1]} as #{new['id']}.".encode() in receipt
+        verify_receipt(
+            BytesParser(policy=policy.default).parsebytes(receipt),
+            prefix[:-1],
+            new["id"],
+        )
         if prefix == "tasks":
             assert (
                 new["title"] == "New task"

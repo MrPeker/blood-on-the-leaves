@@ -1,0 +1,136 @@
+namespace leaves
+
+priv const MAIL_PARTS: str = r###"namespace app
+
+pub struct MailAttachment {
+    pub name: str,
+    pub data: Vec<u8>,
+    pub inline_image: bool = false,
+}
+
+pub struct MailParts {
+    pub html_body: str = "",
+    pub attachments: Vec<MailAttachment> = [],
+}
+
+priv const MAIL_LIMIT: u64 = 8388608
+
+priv fn mail_media(name: str) -> str {
+    if name.ends_with(".png") { return "image/png" }
+    if name.ends_with(".jpg") || name.ends_with(".jpeg") { return "image/jpeg" }
+    if name.ends_with(".gif") { return "image/gif" }
+    if name.ends_with(".webp") { return "image/webp" }
+    if name.ends_with(".txt") { return "text/plain" }
+    if name.ends_with(".csv") { return "text/csv" }
+    if name.ends_with(".json") { return "application/json" }
+    if name.ends_with(".pdf") { return "application/pdf" }
+    "application/octet-stream"
+}
+
+priv fn mail_filename(name: str) -> bool {
+    if name.is_empty() || name.len() > 96 || name.starts_with(".") || name.ends_with(".")
+        || name.contains("..") || name.trim() != name { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if c >= 128 || !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || " ._-".contains(name[i..i+1])) { return false }
+    }
+    true
+}
+
+// All payloads use base64. No encoded line can start with a boundary delimiter.
+priv fn mail_payload(mut out: str, encoded: str) {
+    out.push("Content-Transfer-Encoding: base64\r\n\r\n")
+    let start: u64 = 0
+    while start < encoded.len() {
+        let stop = if start + 76 < encoded.len() { start + 76 } else { encoded.len() }
+        out.push(encoded[start..stop])
+        out.push("\r\n")
+        start = stop
+    }
+    if encoded.is_empty() { out.push("\r\n") }
+}
+
+priv fn mail_files(mut out: str, parts: MailParts, inline_image: bool, boundary: str) {
+    for item in parts.attachments {
+        if item.inline_image != inline_image { continue }
+        let name = item.name
+        let media = mail_media(std.text.ascii_lower_str(name))
+        let kind = if inline_image { "inline" } else { "attachment" }
+        out.push("--$boundary\r\nContent-Type: $media\r\nContent-Disposition: $kind; filename=\"$name\"\r\n")
+        if inline_image { out.push("Content-ID: <$name@leaves.invalid>\r\n") }
+        mail_payload(mut out, std.enc.base64_str(item.data, .Standard))
+    }
+    out.push("--$boundary--\r\n")
+}
+
+priv fn mail_content(mut out: str, body: str, parts: MailParts) fails { sql.Error } {
+    let total = body.len() + parts.html_body.len()
+    if total > MAIL_LIMIT || parts.attachments.len() > 16 || body.contains("\0") || parts.html_body.contains("\0") { fail .Usage }
+    let html_body = !parts.html_body.is_empty()
+    if !html_body && parts.attachments.is_empty() {
+        out.push("Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n$body\r\n")
+        return
+    }
+    let mixed = false
+    let related = false
+    let names: Vec<str> = []
+    for item in parts.attachments {
+        total += item.data.len()
+        if total > MAIL_LIMIT || !mail_filename(item.name) { fail .Usage }
+        let name = std.text.ascii_lower_str(item.name)
+        if names.contains(name) { fail .Usage }
+        if item.inline_image {
+            if name.contains(" ") || !mail_media(name).starts_with("image/") || !parts.html_body.contains("cid:${item.name}@leaves.invalid") { fail .Usage }
+            related = true
+        } else { mixed = true }
+        names.push(name.clone())
+    }
+    if mixed {
+        out.push("Content-Type: multipart/mixed; boundary=\"=_Leaves_mixed\"\r\n\r\n--=_Leaves_mixed\r\n")
+    }
+    if html_body {
+        out.push("Content-Type: multipart/alternative; boundary=\"=_Leaves_alt\"\r\n\r\n--=_Leaves_alt\r\n")
+    }
+    out.push("Content-Type: text/plain; charset=utf-8\r\n")
+    mail_payload(mut out, std.enc.base64_str(body, .Standard))
+    if html_body {
+        out.push("--=_Leaves_alt\r\n")
+        if related {
+            out.push("Content-Type: multipart/related; type=\"text/html\"; boundary=\"=_Leaves_related\"\r\n\r\n--=_Leaves_related\r\n")
+        }
+        out.push("Content-Type: text/html; charset=utf-8\r\n")
+        mail_payload(mut out, std.enc.base64_str(parts.html_body, .Standard))
+        if related { mail_files(mut out, parts, true, "=_Leaves_related") }
+        out.push("--=_Leaves_alt--\r\n")
+    }
+    if mixed { mail_files(mut out, parts, false, "=_Leaves_mixed") }
+}
+
+priv fn mail_options(args: Vec<str>) -> MailParts needs { std.sys.Fs } fails { std.sys.IoError, sql.Error, std.Malformed } {
+    if args.len() < 4 || args.len() > 21 { fail .Usage }
+    let parts = MailParts {}
+    let total = args[3].len()
+    if total > MAIL_LIMIT { fail .Usage }
+    for option in args[4..args.len()] {
+        let html_body = option.starts_with("--html=")
+        let inline_image = option.starts_with("--inline=")
+        if !html_body && !inline_image && !option.starts_with("--attach=") { fail .Usage }
+        let start: u64 = if html_body { 7 } else { 9 }
+        let path = option[start..option.len()].clone()
+        let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, MAIL_LIMIT - total)?
+        total += bytes.len()
+        if html_body {
+            if !parts.html_body.is_empty() { fail .Usage }
+            parts.html_body = std.bytes.Bytes.into_str(move bytes)?
+            if parts.html_body.trim().is_empty() { fail .Usage }
+        } else {
+            if parts.attachments.len() >= 16 { fail .Usage }
+            let segments = path.split("/")
+            let name = segments[segments.len()-1].clone()
+            let data = std.bytes.Bytes.into_vec(move bytes)
+            parts.attachments.push(MailAttachment { name, data, inline_image })
+        }
+    }
+    move parts
+}
+"###

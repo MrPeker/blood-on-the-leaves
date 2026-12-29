@@ -1,6 +1,6 @@
 namespace leaves
 
-priv const USAGE: str = r#"Blood on the Leaves 0.47.0
+priv const USAGE: str = r#"Blood on the Leaves 0.48.0
   leaves new DIRECTORY [--database=postgresql|libpq]
   leaves generate scaffold Post title:string body:text published:boolean
   leaves generate scaffold Invoice amount:money:USD --lock
@@ -39,7 +39,8 @@ priv const USAGE: str = r#"Blood on the Leaves 0.47.0
   leaves dev [-p PORT] | routes | test | check | build | about
   leaves generate mailbox comments Comment post_id:route author:sender body:body [--receipt]
   leaves mailbox:work | mailbox:status | mailbox:retry ID | mailbox:source ID | mailbox:purge
-  leaves mail:queue TO SUBJECT BODY | mail:export | mail:deliver | mail:work
+  leaves mail:queue TO SUBJECT BODY [--html=FILE] [--attach=FILE] [--inline=FILE]
+  leaves mail:export | mail:deliver | mail:work
   leaves mail:status | mail:retry ID | mail:confirm ID | cache:clear
   leaves cache:write KEY VALUE SECONDS | cache:read KEY | cache:delete KEY
   leaves dbconsole | assets:precompile | assets:clean | assets:clobber
@@ -109,6 +110,7 @@ priv fn create(dir: str, adapter: str) needs { std.sys.Fs, std.sys.Stdio } fails
     std.sys.write_text("$dir/config/nested.blood", NESTED_CONFIG)?
     std.sys.write_text("$dir/app/attachments.blood", ATTACHMENTS)?
     std.sys.write_text("$dir/app/delivery.blood", DELIVERY)?
+    std.sys.write_text("$dir/app/mail_parts.blood", MAIL_PARTS)?
     std.sys.write_text("$dir/app/inbound.blood", INBOUND)?
     std.sys.write_text("$dir/config/mailboxes.blood", MAILBOX_CONFIG)?
     std.sys.write_text("$dir/app/routing.blood", "$ROUTING$HOST_ROUTING")?
@@ -166,7 +168,7 @@ priv fn execute(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
     }
     let action = args[0]
     if action == "--version" || action == "-v" {
-        std.sys.Stdio.write_out("Leaves 0.47.0\n")?
+        std.sys.Stdio.write_out("Leaves 0.48.0\n")?
         return 0
     }
     if action == "new" && (args.len() == 2 || args.len() == 3) {
@@ -232,7 +234,12 @@ priv fn execute(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
         }
     }
     let size: u64 = if action == "jobs:every" || action == "jobs:schedule" || action == "mail:queue" || action == "cache:write" { 4 } else if action == "jobs:enqueue" || targeted { 3 } else if action == "broadcast" || action == "sessions:revoke" || action == "jobs:cancel" || action == "cache:read" || action == "cache:delete" || action == "mail:retry" || action == "mail:confirm" || action == "mailbox:retry" || action == "mailbox:source" { 2 } else { 1 }
-    if action != "publish" && args.len() != size {
+    if action == "mail:queue" && args.len() > size {
+        if !std.sys.Fs.exists("app/mail_parts.blood")? {
+            std.sys.Stdio.eprintln("Update the application before using mail options.")
+            return 1
+        }
+    } else if action != "publish" && args.len() != size {
         std.sys.Stdio.eprintln(USAGE)
         return 2
     }
@@ -258,6 +265,9 @@ priv fn execute(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
             std.sys.Stdio.eprintln(USAGE)
             return 2
         },
+    }
+    if action == "mail:queue" {
+        for value in args[4..args.len()] { command.push(value.clone()) }
     }
     compile_assets(".", false)?
     if !std.sys.Fs.exists("package.lock")? {

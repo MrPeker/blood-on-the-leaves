@@ -118,31 +118,45 @@ func (c *smtpSettings) letter(src io.Reader) (*submission, error) {
 	to := h.Get("To")
 	subject, err := new(mime.WordDecoder).DecodeHeader(h.Get("Subject"))
 	if err != nil || !validAddress(to) || !cleanHeader(subject) || len(subject) > 45 || strings.TrimSpace(subject) == "" ||
-		h.Get("Mime-Version") != "1.0" || h.Get("Content-Type") != "text/plain; charset=utf-8" || h.Get("Content-Transfer-Encoding") != "8bit" {
+		h.Get("Mime-Version") != "1.0" {
 		return nil, invalidMessage
 	}
 	var b bytes.Buffer
 	_, domain, _ := strings.Cut(c.from, "@")
 	fmt.Fprintf(&b, "From: %s\r\nTo: %s\r\nDate: %s\r\nMessage-ID: <%s@%s>\r\nSubject: %s\r\n", c.from, to, time.Now().UTC().Format(time.RFC1123Z), rand.Text(), domain, mime.BEncoding.Encode("UTF-8", subject))
 	sender := c.from
-	if len(h) > 5 {
+	if h["Auto-Submitted"] != nil || h["X-Auto-Response-Suppress"] != nil || h["In-Reply-To"] != nil {
 		// A receipt must not elicit another reply or bounce.
 		sender = ""
 		if h.Get("Auto-Submitted") != "auto-replied" || h.Get("X-Auto-Response-Suppress") != "All" || strings.EqualFold(c.from, to) {
 			return nil, invalidMessage
 		}
 		b.WriteString("Auto-Submitted: auto-replied\r\nX-Auto-Response-Suppress: All\r\n")
-		if id := h.Get("In-Reply-To"); id != "" {
+		if id := h.Get("In-Reply-To"); h["In-Reply-To"] != nil {
 			if len(id) > 254 || !replyID.MatchString(id) {
 				return nil, invalidMessage
 			}
 			fmt.Fprintf(&b, "In-Reply-To: %s\r\n", id)
 		}
 	}
-	b.WriteString("MIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n")
-	w := quotedprintable.NewWriter(&b)
-	if _, err = io.Copy(w, m.Body); err != nil || w.Close() != nil {
-		return nil, invalidMessage
+	kind := h.Get("Content-Type")
+	b.WriteString("MIME-Version: 1.0\r\nContent-Type: " + kind + "\r\n")
+	if kind == mailPlain {
+		if h.Get("Content-Transfer-Encoding") != "8bit" {
+			return nil, invalidMessage
+		}
+		b.WriteString("Content-Transfer-Encoding: quoted-printable\r\n\r\n")
+		w := quotedprintable.NewWriter(&b)
+		if _, err = io.Copy(w, m.Body); err != nil || w.Close() != nil {
+			return nil, invalidMessage
+		}
+	} else {
+		body, err := io.ReadAll(m.Body)
+		if err != nil || h["Content-Transfer-Encoding"] != nil || !validMultipart(kind, body) {
+			return nil, invalidMessage
+		}
+		b.WriteString("\r\n")
+		b.Write(body)
 	}
 	return &submission{from: sender, to: to, data: b.Bytes()}, nil
 }
