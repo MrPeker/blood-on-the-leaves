@@ -1,6 +1,6 @@
 # Project board
 
-An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.28 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
+An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.29 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
 Run these commands from this directory. Seed a new database once.
 
@@ -26,6 +26,27 @@ Select **Open recent task** to view a task that someone recently saved. The link
 The [model callback](https://leaves.mrpeker.com/docs#callbacks) in `app/models/tasks.blood` stores the ID after the transaction commits. A rejected edit keeps the previous link. Direct SQL and seed data skip the callback.
 
 Use local test data only in development. The server listens on loopback. The default configuration lets any local client change data.
+
+## Share members across projects
+
+Open [the board](http://127.0.0.1:3000/board). Select **Ece Yilmaz** to see the linked projects. Select **Edit** to change the list.
+
+Select **Edit members** on a project. Select **Lina Park** and save. Open the project again to check the saved selection. Use **New member** to add another choice.
+
+A member is a project record. Adding a member gives no sign-in access or permissions.
+
+The following requests use the IDs from a new seeded database.
+
+```sh
+curl -X PATCH http://127.0.0.1:3000/projects/1 -H 'Content-Type: application/json' \
+  -d '{"member_ids":[1,2]}'
+curl http://127.0.0.1:3000/projects/1/memberships
+curl http://127.0.0.1:3000/members/2/memberships
+```
+
+Omit `member_ids` to keep the current links. Send an empty array to clear them. The members remain available. Remove all links before deleting a linked record. See [Shared records](https://leaves.mrpeker.com/docs#through).
+
+The upgrade from 0.28 adds the members table, the memberships table and a reverse index. Existing projects start without links. Skip seeds on an existing database.
 
 ## Manage a contact for a project or an idea
 
@@ -247,7 +268,7 @@ curl http://127.0.0.1:3000/imports/projects \
 
 The server returns HTTP 200 with one result per item in request order. The first item has status 201 and a new ID. The second has status 422. The blank child field cancels its parent and all children in that group. A duplicate unique value gives status 409.
 
-Send 1 to 100 parents and up to 100 children in total. Use new records only. Omit IDs and `_destroy`. If the database cannot finish the transaction, check the saved records before retrying. See `app/controllers/imports.blood` for the handler.
+Send 1 to 100 parents and up to 100 children in total. Create new projects and children. Omit child IDs and `_destroy`. Use `member_ids` for existing members. Each link counts as one child. An unknown member returns 409 for that row. If the database cannot finish the transaction, check the saved records before retrying. See `app/controllers/imports.blood` for the handler.
 
 ## HTTPS and live updates
 
@@ -276,7 +297,7 @@ The first notice appears on the board. The second appears only on the page for t
 
 A notice appears as plain text. It does not reload the page. New subscribers receive future messages only. The database retains up to 256 messages across all channels. Keep sensitive data out of messages and shell arguments. See [live updates](https://leaves.mrpeker.com/docs#access).
 
-Back up the database. Update the application and gateway together to 0.28. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
+Back up the database. Update the application and gateway together to 0.29. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
 
 Open `/board` over HTTPS. Run `./app-server broadcast BoardChannel` in the same database environment to refresh connected pages. Run `./app-server broadcast ReviewChannel` to notify subscribers to the editor-only channel. The board does not subscribe to that channel.
 

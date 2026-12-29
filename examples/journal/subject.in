@@ -1,5 +1,21 @@
 namespace app
 
+test "a shared topic stays linked to the other post after a replacement" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory, Web("", "") } {
+        let _ = migrate()?
+        let json = "Content-Type: application/json"
+        assert http.call(.Post, "/topics", json, r#"{"name":"Water"}"#).status == 201
+        assert http.call(.Post, "/posts", json, r#"{"title":"March","body":"River","topic_ids":[1]}"#).status == 201
+        assert http.call(.Post, "/posts", json, r#"{"title":"April","body":"Lake","topic_ids":[1]}"#).status == 201
+        assert http.call(.Patch, "/posts/1", json, r#"{"topic_ids":[1,1]}"#).status == 422
+        assert resource_taggings.posts_for_topic(1)?.len() == 2
+        assert http.call(.Patch, "/posts/1", json, r#"{"topic_ids":[]}"#).status == 200
+        let others = resource_taggings.posts_for_topic(1)?
+        assert others.len() == 1 && others[0].title == "April"
+        assert http.call(.Get, "/read").status == 200
+    }
+}
+
 test "a label resolves its own subject when two subjects share an ID" {
     provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
         let _ = migrate()?

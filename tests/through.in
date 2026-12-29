@@ -1,0 +1,31 @@
+namespace app
+
+test "shared topics load in both directions and replacement keeps existing links" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
+        let _ = migrate()?
+        let first = resource_posts.create(resource_posts.Input { title: "March", body: "River" })?
+        let second = resource_posts.create(resource_posts.Input { title: "April", body: "Lake" })?
+        let shared = resource_topics.create(resource_topics.Input { name: "Water" })?
+        let other = resource_topics.create(resource_topics.Input { name: "Spring" })?
+        resource_taggings.replace_posts_for_topic(shared.id, [second.id, first.id])?
+        let before = resource_taggings.for_post_id(first.id)?
+        resource_taggings.replace_topics_for_post(first.id, [other.id, shared.id])?
+        let links = resource_taggings.for_post_id(first.id)?
+        assert links.len() == 2 && links[0].id == before[0].id
+        let posts = resource_posts.all()?
+        let topics = resource_taggings.preload_topics_for_post(posts.view_of())?
+        let results = topics.remove(first.id) ?? []
+        assert results.len() == 2 && results[0].id == shared.id && results[1].id == other.id
+        assert (topics.remove(second.id) ?? [])[0].id == shared.id
+        let all_topics = resource_topics.all()?
+        let groups = resource_taggings.preload_posts_for_topic(all_topics.view_of())?
+        let owners = groups.remove(shared.id) ?? []
+        assert owners.len() == 2 && owners[0].id == first.id && owners[1].id == second.id
+        let missing = try resource_taggings.replace_topics_for_post(first.id, [999])
+        assert missing.ok().is_none()
+        assert resource_taggings.topics_for_post(first.id)?.len() == 2
+        resource_taggings.replace_topics_for_post(first.id, [])?
+        assert resource_taggings.posts_for_topic(shared.id)?[0].id == second.id
+        assert resource_topics.count()? == 2
+    }
+}

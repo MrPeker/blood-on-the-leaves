@@ -10,9 +10,11 @@ priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
     let streams = app.live_attributes(["BoardChannel", "TasksChannel"])?
     let recent = app.cache_read("recent-tasks")? ?? ""
     let header = "<header $streams><h1>Project board</h1><a class='button' href='/projects/new'>New project</a></header>"
+    header.push("<p><a href='/members'>All members</a> · <a href='/members/new'>New member</a></p>")
     let shortcut = ""
     let body = ""
     let projects = app.resource_projects.scope().order("name")?.load()?
+    let members = app.resource_memberships.preload_members_for_project(projects.view_of())?
     let briefs = app.resource_briefs.preload_one_project_id(projects.view_of())?
     let contacts = app.resource_contacts.preload_one_via_owner_project_id(projects.view_of())?
     let notes = app.resource_notes.preload_via_subject_project_id(projects.view_of())?
@@ -43,6 +45,11 @@ priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
             }
         }
         body.push("<section><header><h2><a data-read='${app.polymorphic_path(project)?}' href='${app.edit_polymorphic_path(project)?}'>${html.escape_text(project.name)}</a></h2><a href='${app.route_project_tasks(project.id).new_path()}'>Add task to project #${project.id}</a></header>")
+        body.push("<p>")
+        for member in members.remove(project.id) ?? [] {
+            body.push("<a href='${app.polymorphic_path(member)?}'>${html.escape_text(member.name)}</a> · ")
+        }
+        body.push("<a href='${app.edit_polymorphic_path(project)?}'>Edit members</a></p>")
         if contacts.remove(project.id) is .Some(contact) {
             body.push("<p><a href='${app.polymorphic_path(contact, parent)?}'>Contact · ${html.escape_text(contact.person)}</a></p>")
         } else {

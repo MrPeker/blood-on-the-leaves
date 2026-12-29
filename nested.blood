@@ -9,8 +9,15 @@ priv fn relations(parent: str) -> Vec<Relation> {
 }
 
 pub fn edit_pairs(parent: str, id: i64, pairs: Vec<(str, str)>) -> Vec<(str, str)> fails { sql.Error } {
+    if id <= 0 { fail .NotFound }
     let values = pairs.clone()
     return values
+}
+
+pub fn selection_forms(parent: str, id: i64, pairs: [(str, str)]) -> str fails { sql.Error } {
+    if id < 0 { fail .NotFound }
+    let out = ""
+    return out
 }
 
 pub fn write_children(mut tx: Transaction, parent: str, id: i64, groups: [Collection]) fails { http.Answered } {
@@ -32,7 +39,9 @@ priv fn nested(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails {
     let update_only = false
     let replacement = ""
     let via = ""
+    let selection = args.len() > 4 && args[4].starts_with("--ids=")
     for option in args[4..args.len()] {
+        if selection { break }
         if option == "--allow-destroy" && !destroy { destroy = true }
         else if option.starts_with("--via=") && via.is_empty() {
             via = option[6..option.len()].clone()
@@ -77,6 +86,13 @@ priv fn nested(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails {
     let config = std.sys.Fs.read_text(path)?.replace("    if groups.len > 0 { fail reject(422) }", NESTED_LOOP)
     let indent = if config.contains("provide { sql.InTx(tx.id()) }") { "                " } else { "            " }
     let marker = "${indent}_ => fail reject(422),"
+    if selection { return register_selection(args, model, config, marker)? }
+    for line in config.split("\n") {
+        if line.contains("parent == \"$parent\"") && line.contains("label: \"$child\",") && line.contains("ids: true") {
+            std.sys.Stdio.eprintln("This join already uses an ID list on $parent.")
+            return 1
+        }
+    }
     let linked = if via.is_empty() { reference_target(model, key, parent) } else { poly_target(model, key, parent) }
     if !model.contains("pub fn write_$key(") || !linked {
         if via.is_empty() { std.sys.Stdio.eprintln("The child scaffold needs a ${base}:references field.") }
@@ -138,6 +154,17 @@ pub struct Collection {
     pub name: str,
     pub items: Vec<std.json.Value>,
     pub from_form: bool = false,
+    pub original: Option<str> = .None,
+}
+
+priv fn selected_ids(group: Collection) -> Vec<i64> fails { http.Answered } {
+    let ids: Vec<i64> = []
+    for item in group.items {
+        let id = item.as_i64() ?? fail reject(422)
+        if id <= 0 || ids.contains(id) { fail reject(422) }
+        ids.push(id)
+    }
+    ids
 }
 
 pub fn collections(req: http.Request, parent: str, fields: Vec<str>) -> Vec<Collection> fails { http.Answered } {
@@ -151,7 +178,7 @@ pub fn nested_groups(root: std.json.Value, parent: str, fields: Vec<str>) -> Vec
     let total: u64 = 0
     for i in 0..keys.len() {
         let key = keys.get(i)
-        if !key.ends_with("_attributes") || fields.contains(key) { continue }
+        if (!key.ends_with("_attributes") && !key.ends_with("_ids")) || fields.contains(key) { continue }
         let allowed = false
         let single = false
         for rel in relations(parent) {
@@ -340,6 +367,7 @@ priv struct Relation {
     single: bool = false,
     destroy: bool = false,
     replace: bool = false,
+    ids: bool = false,
 }
 
 priv struct FormRow {
@@ -381,7 +409,7 @@ priv fn form_rows(rel: Relation, pairs: [(str, str)]) -> Vec<FormRow> fails { ht
 pub fn form_collections(parent: str, pairs: [(str, str)]) -> Vec<Collection> fails { http.Answered } {
     let forms = relations(parent)
     for pair in pairs {
-        if !pair.0.contains("_attributes[") { continue }
+        if !pair.0.contains("_attributes[") && !pair.0.contains("_ids[") { continue }
         let known = false
         for rel in forms {
             if pair.0.starts_with("${rel.name}[") { known = true }
@@ -392,6 +420,24 @@ pub fn form_collections(parent: str, pairs: [(str, str)]) -> Vec<Collection> fai
     let total: u64 = 0
     for rel in forms {
         let items: Vec<std.json.Value> = []
+        if rel.ids {
+            let original: Option<str> = .None
+            for pair in pairs {
+                if pair.0 == "${rel.name}[original]" {
+                    if original.is_some() { fail reject(422) }
+                    original = .Some(pair.1.clone())
+                } else if pair.0 == "${rel.name}[]" {
+                    total += 1
+                    if total > 100 { fail reject(422) }
+                    let id = std.num.parse_i64(pair.1) ?? fail reject(422)
+                    items.push(.Number { value: std.json.Number { text: "$id" } })
+                } else if pair.0 == rel.name || pair.0.starts_with("${rel.name}[") { fail reject(422) }
+            }
+            if original.is_some() {
+                groups.push(Collection { name: rel.name.clone(), items: move items, original, from_form: true })
+            } else if !items.is_empty() { fail reject(422) }
+            continue
+        }
         for row in form_rows(rel, pairs)? {
             total += 1
             if total > 100 { fail reject(422) }
@@ -458,6 +504,7 @@ priv fn child_fields(rel: Relation, index: str, pairs: [(str, str)]) -> str {
 pub fn nested_forms(parent: str, pairs: [(str, str)]) -> str {
     let out = ""
     for rel in relations(parent) {
+        if rel.ids { continue }
         out.push(if rel.single { "<div data-collection data-single>" } else { "<div data-collection>" })
         for row in form_rows(rel, pairs) ?? [] {
             out.push(child_fields(rel, row.index, row.pairs))

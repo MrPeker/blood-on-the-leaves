@@ -9,6 +9,7 @@ pub fn index() -> http.Response needs { sql.Db } {
 priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
     let streams = app.live_attributes(["JournalChannel", "CommentsChannel"])?
     let posts = app.resource_posts.scope().order("id", true)?.page(20)?.load()?
+    let topics = app.resource_taggings.preload_topics_for_post(posts.view_of())?
     let locations = app.resource_locations.preload_one_post_id(posts.view_of())?
     let credits = app.resource_credits.preload_one_via_owner_post_id(posts.view_of())?
     let labels = app.resource_labels.preload_via_subject_post_id(posts.view_of())?
@@ -20,6 +21,7 @@ priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
         .None => "<a href='${app.new_polymorphic_path(app.resource_mastheads.collection())?}'>Field journal</a>",
     }
     let header = "<header $streams><h1>$heading</h1><a class='button' href='/posts/new'>Write an entry</a></header>"
+    header.push("<p><a href='/topics'>All topics</a> · <a href='/topics/new'>New topic</a></p>")
     let shortcut = ""
     let body = ""
     if posts.is_empty() { body.push("<p>No entries yet.</p>") }
@@ -37,6 +39,10 @@ priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
             body.push("<small><a href='${app.new_polymorphic_path(app.resource_locations.collection(), parent)?}'>Add location</a></small>")
         }
         body.push("<p>${app.rich_text(post.body)}</p>")
+        for topic in topics.remove(post.id) ?? [] {
+            body.push("<a href='${app.polymorphic_path(topic)?}'>${html.escape_text(topic.name)}</a> ")
+        }
+        body.push("<a href='${app.edit_polymorphic_path(post)?}'>Edit topics</a>")
         for clipping in clippings.remove(post.id) ?? [] {
             body.push("<p><a href='${app.polymorphic_path(clipping)?}'>${html.escape_text(clipping.body)}</a></p>")
         }

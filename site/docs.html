@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.28.0/leaves-0.28.0.zip">Leaves 0.28.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.28.0.zip
-cd leaves-0.28.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.29.0/leaves-0.29.0.zip">Leaves 0.29.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.29.0.zip
+cd leaves-0.29.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -93,7 +93,7 @@ let found = app.resource_posts.exists(1)?</pre>
       <pre>leaves g scaffold Comment post:references body:text
 leaves db:migrate</pre>
       <p>Generate Post first. A comment requires <code>post_id</code>. Call <code>app.resource_comments.parent_post_id(comment)?</code> to fetch the post. Use <code>app.resource_comments.for_post_id(post.id)?</code> on comments for its replies. Delete the replies before deleting the post.</p>
-      <p>To create comments with a post, see <a href="#nested">Nested writes</a>.</p>
+      <p>To create comments with a post, see <a href="#nested">Nested writes</a>. For many-to-many associations, see <a href="#through">Shared records</a>.</p>
       <h2>One-to-one associations</h2>
       <p>Generate <code>Location post:references:unique place:string</code> as a scaffold. The database requires an existing post for each location. Each post can have zero or one location.</p>
       <p>Use <code>app.resource_locations.one_for_post_id(post.id)?</code> to get an optional record. The batch loader omits posts with no location.</p>
@@ -134,7 +134,7 @@ for post in posts {
       <h1>Optional references</h1>
       <p>An idea can exist before it belongs to a project. An optional reference stores a database NULL until you assign a project. A foreign key checks every assigned ID.</p>
       <h2>Create an unassigned idea</h2>
-      <p>Use Leaves 0.28 in a new directory. Generate the parent first. This example keeps the idea when a project is deleted.</p>
+      <p>Use Leaves 0.29 in a new directory. Generate the parent first. This example keeps the idea when a project is deleted.</p>
       <pre>leaves new planning
 cd planning
 leaves g scaffold Project name:string
@@ -265,11 +265,57 @@ for post in posts {
       <p>Journal uses <code>:optional:nullify</code>. Deleting an owner keeps the credit and clears its owner fields. To reassign it, use the edit form under <code>/credits</code>.</p>
       <p>Board uses <code>owner:polymorphic:Project,Idea:unique</code> for contacts. Each contact needs an owner. Remove the contact before deleting its project or idea. See <a href="#examples">Examples</a> for both projects.</p>
     </article>
+    <article id="through">
+      <h1>Shared records</h1>
+      <p>A post can cover several topics. A topic can appear on many posts. Each tagging links one post to one topic. This third model is a join model.</p>
+      <h2>Build the collection</h2>
+      <p>Start in a new directory. Generate the two models first. Use <code>--join</code> on a model or scaffold with exactly two required references to different tables.</p>
+      <pre>leaves new notes
+cd notes
+leaves g scaffold Post title:string
+leaves g scaffold Topic name:string:unique
+leaves g scaffold Tagging post:references topic:references --join
+leaves g routes Post Tagging
+leaves g routes Topic Tagging
+leaves g nested Post Tagging --ids=topic --label=name
+leaves g nested Topic Tagging --ids=post --label=title
+leaves db:migrate
+leaves db:verify
+leaves server</pre>
+      <p>The database enforces one link per pair of IDs. The second migration for the join model adds an index for the reverse lookup. Keep both migrations.</p>
+      <p>Use a scaffold for the join model if you need HTTP routes or forms. Register each direction separately. Use a required text field on the target as the label. Choose either an ID list or <a href="#nested">nested child rows</a> for the same join on one parent.</p>
+      <h2>Link existing topics</h2>
+      <p>In a second terminal, create two topics. These commands assume a new database.</p>
+      <pre>curl http://127.0.0.1:3000/topics -H 'Content-Type: application/json' -d '{"name":"Waterways"}'
+curl http://127.0.0.1:3000/topics -H 'Content-Type: application/json' -d '{"name":"Wildlife"}'
+curl http://127.0.0.1:3000/posts -H 'Content-Type: application/json' \
+  -d '{"title":"At the pond","topic_ids":[1,2]}'
+curl http://127.0.0.1:3000/posts/1/taggings
+curl http://127.0.0.1:3000/topics/2/taggings</pre>
+      <p>Open <a href="http://127.0.0.1:3000/posts/1/edit">the post form</a>. Both topics are selected. Keep this page open. Run the next command to remove the first link.</p>
+      <pre>curl -X PATCH http://127.0.0.1:3000/posts/1 -H 'Content-Type: application/json' \
+  -d '{"topic_ids":[2]}'</pre>
+      <p>Save the old form. The server rejects the change. Reload the form before you edit it again. Only Wildlife remains selected. You can also edit the list of posts from <a href="http://127.0.0.1:3000/topics/1/edit">the topic form</a>.</p>
+      <h2>Replace a collection</h2>
+      <p>Send the complete list of target IDs. Omit the field to keep the links. Send an empty array to remove them all. Removing a link keeps both records. Remove all links before deleting a post or topic.</p>
+      <p>Use positive integers. A duplicate ID in a list returns 422. A missing topic or a second JSON POST for an existing link returns 409. A failure rolls back the parent and all link changes. A JSON replacement uses the latest committed links when it gets the parent lock.</p>
+      <p>Each request accepts up to 100 nested items in total. Each ID counts as one item. When there are more than 100 choices, use the join routes to manage individual links. The form omits the checkboxes in this case.</p>
+      <h2>Read shared records in Blood</h2>
+      <p>Use the generated join model inside a function with <code>sql.Db</code> and <code>sql.Error</code>. The first call returns the topics for one post. The next calls load the links and topics in batches for a page of posts.</p>
+      <pre>let topics = app.resource_taggings.topics_for_post(1)?
+let posts = app.resource_posts.all(20)?
+let by_post = app.resource_taggings.preload_topics_for_post(posts.view_of())?
+let first = by_post.remove(1) ?? []
+assert first.len() == topics.len()</pre>
+      <p>Use <code>posts_for_topic(id)</code> or <code>preload_posts_for_topic(rows)</code> for the reverse direction. Results use ascending target IDs. The map omits owners with no links.</p>
+      <p>Call <code>app.resource_taggings.replace_topics_for_post(1, [1, 2])?</code> to set both links. Inside an existing transaction, use <code>replace_topics_for_post_in(mut tx, 1, [1, 2])?</code>. The writer preserves unchanged links. It runs model callbacks for created and deleted links.</p>
+      <p>See <a href="#examples">Journal and Board</a> for complete examples. The generator supports direct pairs. Join models with additional fields and chains across several join tables need custom code.</p>
+    </article>
     <article id="nested">
       <h1>Nested writes</h1>
       <p>Save a post and its comments in one transaction. If any change fails, the database rolls back the entire request.</p>
       <h2>Enable a collection</h2>
-      <p>Start in a new directory with Leaves 0.28. Generate the parent first. The child needs a reference to the parent.</p>
+      <p>Start in a new directory with Leaves 0.29. Generate the parent first. The child needs a reference to the parent.</p>
       <pre>leaves new notebook
 cd notebook
 leaves g scaffold Post title:string body:text
@@ -420,7 +466,7 @@ leaves db:migrate:status
 leaves db:migrate
 leaves db:schema:dump</pre>
       <p>Run <code>leaves dbconsole</code> to inspect the current database with the sqlite3 command-line tool for SQLite or <a href="#postgresql">psql for PostgreSQL</a>. The dump writes the current SQLite definitions to <code>db/schema.sql</code>. Update model and view code yourself when a custom migration changes fields.</p>
-      <p>Run <code>leaves db:verify</code> after migration. For new <a href="#one-owner">one-to-one polymorphic references</a>, this checks each generated owner column for a unique index. A partial index or an index with additional key columns cannot enforce this rule.</p>
+      <p>Run <code>leaves db:verify</code> after migration. For <a href="#through">join models</a>, this checks the unique index on the two references. For new <a href="#one-owner">one-to-one polymorphic references</a>, this checks each generated owner column for a unique index. A partial index or an index with additional key columns cannot enforce this rule.</p>
       <h2>Undo the last change</h2>
       <p>Stop the server and back up the database first. Rolling back a table creation drops its records. The next server start reapplies pending changes.</p>
       <pre>leaves db:rollback
@@ -853,6 +899,9 @@ leaves server -p 3200</pre>
       <p>Use <a href="#mailboxes">inbound mail</a> to add a comment or task. Both examples include a handler. The HTTPS relay stays off until you configure it.</p>
       <p>Try <a href="#optional">optional references</a>. Save a clipping or idea before choosing a post or project. Assign it later from the edit form. Use <a href="#sources">source links</a> to save text from another record.</p>
       <p>Open <strong>By Mira Tan</strong> in Journal or <strong>Contact · Mira Tan</strong> in Board. Then open the first clipping or idea. Each record has <a href="#one-owner">its own credit or contact</a>.</p>
+      <h2>Edit shared records</h2>
+      <p>In Journal, open <strong>Waterways</strong> to see both posts. Select <strong>Edit topics</strong> on a post. Select <strong>Wildlife</strong> and save. In Board, use <strong>Edit members</strong> to add <strong>Lina Park</strong> to the project. A project membership gives no sign-in permissions.</p>
+      <p>Both apps use <a href="#through">join models</a>. The links work in both directions. Open a topic or member and select <strong>Edit</strong> to change its linked posts or projects.</p>
       <h2>Import several records</h2>
       <p>Each example accepts a JSON array of new records. Each item has its own <a href="#callbacks">savepoint</a>. The first command imports a post with a credit, location, label and comment. The second imports a project with a note and rejects a second project with the same name.</p>
       <pre>curl http://127.0.0.1:3100/imports/posts \
@@ -862,8 +911,8 @@ leaves server -p 3200</pre>
 curl http://127.0.0.1:3200/imports/projects \
   -H 'Content-Type: application/json' \
   -d '[{"name":"Archive","contact_attributes":{"person":"Deniz Kaya"},"brief_attributes":{"summary":"Store the drafts"},"notes_attributes":[{"body":"Use recycled paper"}],"tasks_attributes":[{"title":"Pack","done":false}]},{"name":"Archive"}]'</pre>
-      <p>Send 1 to 100 parents and up to 100 children in total. Include credits, contacts, clippings and ideas in this count. Omit record IDs and <code>_destroy</code>. An empty array or an oversized batch returns HTTP 422 before any writes. Use the editor role with the HTTPS gateway.</p>
-      <p>After commit the server returns HTTP 200. Check each result in request order. Status 201 includes the new parent ID. Status 409 indicates a duplicate. Status 422 indicates invalid input. An invalid child cancels all writes for that parent. Check saved records before retrying after a connection or callback error.</p>
+      <p>Send 1 to 100 parents and up to 100 children in total. Include credits, contacts, clippings, ideas and links in this count. Omit child IDs and <code>_destroy</code>. Use <code>topic_ids</code> or <code>member_ids</code> to link existing records. Each ID counts as one child. An empty array or an oversized batch returns HTTP 422 before any writes. Use the editor role with the HTTPS gateway.</p>
+      <p>After commit the server returns HTTP 200. Check each result in request order. Status 201 includes the new parent ID. Status 409 indicates a duplicate or a missing link target. Status 422 indicates invalid input. An invalid child cancels all writes for that parent. Check saved records before retrying after a connection or callback error.</p>
       <p>To rebuild both projects from the <a href="https://github.com/MrPeker/blood-on-the-leaves">framework source</a>, see <code>examples/build.sh</code>.</p>
     </article>
     <article id="deployment">
@@ -1176,6 +1225,10 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.29.0</h2>
+      <p>Use <a href="#through">shared records</a> to link several posts to a topic or several projects to a member. Replace the links in one form or JSON request. Load related records in batches from either direction.</p>
+      <p>Back up your database. Test the upgrade on a copy. Generate a new application and port your custom changes. Preserve the old migrations. Rebuild the application and gateway. Run <code>leaves db:migrate</code> and <code>leaves db:verify</code>. Skip seeds on an existing database.</p>
+      <p>Each example adds three migrations. The first creates topics or members. The second creates the join table. The third adds the reverse index. Rolling back a table creation deletes its data.</p>
       <h2>0.28.0</h2>
       <p>Use <a href="#one-owner">one record per owner</a> to give a post or clipping a credit. On the board, assign a contact to a project or idea. The import limit now includes clippings and ideas.</p>
       <p>Back up your database and test on a copy. Generate a new application and port your changes. Keep existing migrations. Include the new database verification code. Rebuild the application and gateway. Run <code>leaves db:migrate</code> and <code>leaves db:verify</code>. Journal adds a credit table and an owner migration. Board adds a contact table. Existing owners start without a credit or contact. Skip the seed script.</p>

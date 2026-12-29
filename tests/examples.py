@@ -760,6 +760,111 @@ def check_sqlite(app):
                 verify(True)
 
 
+def check_join(app, options):
+    journal = app.name == "journal"
+    if journal:
+        owner, target, join = "post", "topic", "taggings"
+        primary, extra, listing = "title", {"body": "Rain"}, "/read"
+        channel, seed = "JournalChannel", "Waterways"
+    else:
+        owner, target, join = "project", "member", "memberships"
+        primary, extra, listing = "name", {}, "/board"
+        channel, seed = "BoardChannel", "Ece Yilmaz"
+    owners, targets = f"/{owner}s", f"/{target}s"
+    key, field, reverse = target + "_ids", target + "_id", owner + "_ids"
+    with server(app, **options) as port:
+
+        def get(path):
+            return request(port, "GET", path, 200)
+
+        assert seed in page(port, listing)
+        shared = request(port, "POST", targets, 201, {"name": "Shared <test>"})["id"]
+        item = {**extra, primary: "Linked <owner>"}
+        first = request(port, "POST", owners, 201, {**item, key: [1, shared]})
+        path = f"{owners}/{first['id']}"
+        related = path + "/" + join
+        target_path = f"{targets}/{shared}"
+        values = get(related)
+        assert [v[field] for v in values] == [1, shared]
+        assert "Shared &lt;test&gt;" in page(port, listing)
+        assert "Linked &lt;owner&gt;" in page(port, target_path)
+        assert page(port, path + "/edit").count(f"name='{key}[]'") == 3
+        original = ",".join(f"{v['id']}:{v[field]}" for v in values)
+        before = channel_revisions(port)
+        for invalid in [
+            None,
+            1,
+            {},
+            [1, 1],
+            [0],
+            [True],
+            ["1"],
+            [{}],
+            [-1],
+            [1.2],
+            list(range(1, 102)),
+        ]:
+            request(port, "PATCH", path, 422, {primary: "Invalid", key: invalid})
+        request(port, "PATCH", path, 422, {"other_ids": []})
+        request(port, "PATCH", path, 409, {primary: "Invalid", key: [2, 999999]})
+        request(port, "POST", related, 409, {field: shared})
+        request(port, "DELETE", target_path, 409)
+        request(port, "DELETE", path, 409)
+        assert get(path) == first and get(related) == values
+        assert channel_revisions(port) == before
+        request(port, "PATCH", path, 200, {primary: item[primary]})
+        assert get(related) == values
+        request(port, "PATCH", path, 200, {key: [shared, 2]})
+        kept, added = get(related)
+        assert kept == values[1] and added[field] == 2
+        form = {**item, "_method": "patch", key + "[original]": original, key + "[]": 1}
+        post_form(port, path, {**form, primary: "Stale"}, 422)
+        assert get(path) == first and get(related) == [kept, added]
+        form[key + "[original]"] = f"{kept['id']}:{shared},{added['id']}:2"
+        retry = post_form(port, path, {**form, primary: ""}, 422)
+        assert f"name='{key}[]' value='1' checked" in retry
+        post_form(port, path, [*form.items(), (key + "[]", shared)], 303, path)
+        assert {v[field] for v in get(related)} == {shared, 1}
+        old = channel_revisions(port)[channel]
+        request(port, "PATCH", target_path, 200, {reverse: [1, first["id"]]})
+        assert channel_revisions(port)[channel] > old
+        assert page(port, listing).count("Shared &lt;test&gt;") == 2
+        request(port, "PATCH", path, 200, {key: []})
+        assert get(related) == [] and get(target_path)["name"] == "Shared <test>"
+        assert page(port, listing).count("Shared &lt;test&gt;") == 1
+        request(
+            port,
+            "POST",
+            "/imports" + owners,
+            422,
+            [{**item, key: list(range(1, 101))}, {**item, key: [shared]}],
+        )
+        result = request(
+            port,
+            "POST",
+            "/imports" + owners,
+            200,
+            [
+                {**item, primary: "Unlinked", key: [1, 999999]},
+                {**item, primary: "Duplicate", key: [shared, shared]},
+                {**item, primary: "New link", key: [shared]},
+            ],
+        )
+        assert [r["status"] for r in result] == [409, 422, 201], result
+        imported = f"{owners}/{result[2]['id']}"
+        assert not get(owners + "?q=Unlinked")
+    with server(app, **options) as port:
+        assert get(imported + "/" + join)[0][field] == shared
+        assert len(get(target_path + "/" + join)) == 2
+        request(port, "PATCH", target_path, 200, {reverse: []})
+        assert get(imported + "/" + join) == [] and get(owners + "/1")["id"] == 1
+        for url in [target_path, imported, path]:
+            request(port, "DELETE", url, 204)
+    print(
+        f"{join} shared links, inverse forms, stale updates, imports and restart passed"
+    )
+
+
 def check_import(app, options, parent, child, primary, values, detail, page_path):
     url = f"/imports/{parent}"
     routes = subprocess.check_output(
@@ -1229,6 +1334,12 @@ def check_sources(app, options):
         assert (result.returncode == 0) == ok, (action, result.stderr)
         return result.stdout
 
+    target, join = (
+        ("topic", "taggings") if app.name == "journal" else ("member", "memberships")
+    )
+    assert f"index_{target}_id" in task("db:rollback")
+    assert f"create_{join}" in task("db:rollback")
+    assert f"create_{target}s" in task("db:rollback")
     if app.name == "journal":
         assert "add_owner_to_credits" in task("db:rollback")
         assert "create_credits" in task("db:rollback")
@@ -1236,7 +1347,7 @@ def check_sources(app, options):
         assert "create_contacts" in task("db:rollback")
     assert f"add_source_to_{child}" in task("db:rollback")
     task("db:verify", False)
-    count = 3 if app.name == "journal" else 2
+    count = 6 if app.name == "journal" else 5
     assert f"Applied {count} migration" in task("db:migrate")
     assert "Applied 0" in task("db:migrate")
     task("db:verify")
@@ -1530,6 +1641,8 @@ def verify(base, databases=None):
     check_optional_reference(board, options)
     check_singular_owner(base / "journal", journal_options)
     check_singular_owner(board, options)
+    check_join(base / "journal", journal_options)
+    check_join(board, options)
     check_sources(base / "journal", journal_options)
     check_sources(board, options)
     verify_mailbox(base / "journal", journal_options, "comments", "CommentsChannel")

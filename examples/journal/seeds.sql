@@ -9,4 +9,6 @@ INSERT INTO labels(subject_type, subject_id, name) SELECT 'Comment', id, 'Shore 
 INSERT INTO clippings(body) VALUES ('Look for tracks near the footbridge.');
 INSERT INTO credits(byline,owner_type,owner_id) SELECT 'Mira Tan','Post',id FROM posts WHERE title='The first frost';
 INSERT INTO credits(byline,owner_type,owner_id) SELECT 'Cem Kaya','Clipping',id FROM clippings WHERE body='Look for tracks near the footbridge.';
+INSERT INTO topics(name) VALUES ('Waterways'), ('Wildlife');
+INSERT INTO taggings(post_id,topic_id) SELECT p.id,t.id FROM posts p CROSS JOIN topics t WHERE p.title IN ('The first frost','After the rain') AND t.name='Waterways';
 COMMIT;

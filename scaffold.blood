@@ -136,8 +136,22 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
         label = name.clone()
     } else {
         let singleton = mode == "scaffold" && args[args.len()-1] == "--singleton"
-        let end = if singleton { args.len()-1 } else { args.len() }
+        let join = (mode == "scaffold" || mode == "model") && args[args.len()-1] == "--join"
+        let end = if singleton || join { args.len()-1 } else { args.len() }
         let fields = parse_fields(args[pos + 1..end])?
+        if join {
+            if !callbacks || !std.sys.Fs.read_text("db/database.blood")?.contains("unique_pairs:") {
+                std.sys.Stdio.eprintln("Generate a fresh application with join model support.")
+                return 1
+            }
+            if !join_fields(fields) {
+                std.sys.Stdio.eprintln("--join requires two distinct, required references without :unique.")
+                return 1
+            }
+            // The unique index starts with the first key. Index the other direction too.
+            indexes.push(fields[1].key.clone())
+            extra.push("        unique_pairs: [(\"$name\", \"${fields[0].key}\", \"${fields[1].key}\")],\n")
+        }
         for field in fields {
             for target in field.targets {
                 polymorphic = true
@@ -190,7 +204,8 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
         }
         let record_streams = routing && std.sys.Fs.exists("app/channels.blood")? && std.sys.Fs.read_text("app/channels.blood")?.contains("pub fn record_attributes(")
         let code = render(name, fields, Features {
-            nested: nested_writes, routing, callbacks, singles, singular_routes, singleton, record_streams,
+            nested: nested_writes, routing, callbacks, singles, singular_routes, singleton, record_streams, join,
+            selectors: singles && std.sys.Fs.read_text("config/nested.blood")?.contains("pub fn selection_forms("),
             replacement: singles && callbacks && std.sys.Fs.read_text("app/nested.blood")?.contains("pub enum Replacement"),
             routable: std.sys.Fs.exists("app/route_helpers.blood")?,
         })
@@ -208,7 +223,7 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
         up = code.schema.clone()
         if std.sys.Fs.exists("config/database")? {
             let pg_down = "DROP TABLE \"$name\""
-            extra = "        pg_up: ${literal(code.pg_schema)},\n        pg_down: ${literal(pg_down)},\n"
+            extra.push("        pg_up: ${literal(code.pg_schema)},\n        pg_down: ${literal(pg_down)},\n")
         }
         if !unique_links.is_empty() {
             extra.push("        unique_links: [${std.text.join(unique_links, ", ")}],\n")

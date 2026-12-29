@@ -2,7 +2,7 @@
 
 Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite by default. You can generate a PostgreSQL application for development and testing.
 
-[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.28.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.28.0/leaves-0.28.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
+[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.29.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.29.0/leaves-0.29.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
 
 ## Run a blog
 
@@ -36,6 +36,27 @@ Stop the server with Ctrl+C before running generators or changing the schema. Us
 Open [the comments form](http://127.0.0.1:3000/posts/1/comments/new) after creating post 1. Replace 1 with your post ID. The route sets the parent ID. A comment requested through a different post returns 404.
 
 Use `leaves routes` to inspect the paths. See [Resource routes](https://leaves.mrpeker.com/docs#routing) for named path helpers, prefixes, action filters and shallow routes.
+
+## Share topics across posts
+
+Use a join model for a many-to-many relationship. In the blog directory, stop the server and run the following commands.
+
+```sh
+leaves g scaffold Topic name:string:unique
+leaves g scaffold Tagging post:references topic:references --join
+leaves g routes Post Tagging
+leaves g routes Topic Tagging
+leaves g nested Post Tagging --ids=topic --label=name
+leaves g nested Topic Tagging --ids=post --label=title
+leaves db:migrate
+leaves db:verify
+leaves server
+```
+
+Create a [topic](http://127.0.0.1:3000/topics/new). Edit a post to select it. Edit the topic to change the linked posts.
+
+Send `{"topic_ids":[1,2]}` in a JSON PATCH to replace a post's links. Omit the key to keep the current links. Send `{"topic_ids":[]}` to remove all links. The topics remain available. See [Shared records](https://leaves.mrpeker.com/docs#through) for the model methods, batch loading and limits.
+
 
 ## Save related records
 
@@ -274,7 +295,7 @@ Run `leaves assets:precompile` to export the files and inspect `public/assets/.m
 - `make dist` rebuilds the downloadable source archive from the project. No local databases, executables or credentials are packaged.
 - Run `leaves test` and `leaves build` inside a generated application. The executable is named `app-server`.
 
-The CLI renders application files from the templates in models.blood, transactions.blood, nested.blood, routing.blood, route_helpers.blood, scoped.blood, controllers.blood, views.blood, jobs.blood, channels.blood, records.blood, actions.blood, messages.blood, live.blood, services.blood, delivery.blood, dev_client.blood, libpq.blood and server.blood. The original 0.1 generator remains available to existing projects through `leaves generate RESOURCE FIELD:TYPE ...`. Back up existing data before migrating manually. New applications reject blank text fields.
+The CLI renders application files from the templates in models.blood, through.blood, transactions.blood, nested.blood, routing.blood, route_helpers.blood, scoped.blood, controllers.blood, views.blood, jobs.blood, channels.blood, records.blood, actions.blood, messages.blood, live.blood, services.blood, delivery.blood, dev_client.blood, libpq.blood and server.blood. The original 0.1 generator remains available to existing projects through `leaves generate RESOURCE FIELD:TYPE ...`. Back up existing data before migrating manually. New applications reject blank text fields.
 
 ## Run behind HTTPS
 
@@ -391,9 +412,9 @@ Leaves and the two examples use the [MIT + No Capture License, version 1.1](LICE
 
 ## Upgrading
 
-Install 0.28 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
+Install 0.29 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged. Update the database and live update helpers, application controller, layout, nested forms and browser script together. Rebuild both the application and the gateway.
 
-Back up the database. Rehearse the upgrade on a copy. Move custom scripts to `app/assets/javascripts`. Run `leaves assets:precompile` and rebuild. Run `leaves db:migrate`. Journal adds two migrations for credits. Board adds one for contacts. Existing owners start without a credit or contact. Include the updated database helpers for unique index checks. Existing references retain their original constraints. Run `leaves db:verify` before starting the new server. Skip the seed script. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for earlier releases.
+Back up the database. Rehearse the upgrade on a copy. Move custom scripts to `app/assets/javascripts`. Run `leaves assets:precompile` and rebuild. Run `leaves db:migrate`. The upgrade from 0.28 adds three migrations per example. Journal adds topics and taggings. Board adds members and memberships. Each example adds a reverse index. Existing owners start without links. Include the updated database helpers for unique index checks. Existing references retain their original constraints. Run `leaves db:verify` before starting the new server. Skip the seed script. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for earlier releases.
 
 ## Scope and limits
 
@@ -403,7 +424,7 @@ The design draws on the [Rails guides](https://guides.rubyonrails.org/). Leaves 
 
 | Area | Available now | Remaining work |
 | --- | --- | --- |
-| Models | Typed CRUD, filters, association preloading, optional links with deletion rules, polymorphic references with one or many children, one-to-one and collection writes, optional child replacement, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination and constraints | Adding parent types without a schema change, associations through join models, routing across databases and replicas |
+| Models | Typed CRUD, filters, association preloading, many-to-many links with ID lists, optional links with deletion rules, polymorphic references with one or many children, one-to-one and collection writes, optional child replacement, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination and constraints | Adding parent types without a schema change, join models with extra fields and chained associations, routing across databases and replicas |
 | Controllers and views | Singular, nested and shallow resource routes, prefixes, action filters, named paths, polymorphic paths and URLs, standalone pages, HTML forms, JSON, PATCH, custom routes, local and shared HTTPS sessions, origin checks, one-time notices and development page refresh | Deeper nesting, mounted engines, host constraints, full localization and code reload within a running process |
 | Operations | SQLite and PostgreSQL migrations, pooled PostgreSQL connections with verified TLS, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery, a service launcher, JSON access logs, health checks and local Prometheus metrics | Multi-node orchestration, distributed tracing, alerts and disaster recovery drills at scale |
 | Other Rails components | Shared layout, fingerprinted assets, automatic stylesheet updates, CSS and script references, binary attachments, inbound mailboxes, outgoing mail queue, sendmail adapter, cache, inline formatting, named and per-record WebSocket subscriptions, ordered JSON broadcasts, transactional channel actions and reader/editor roles | Provider-specific mail adapters, automatic replies, visual editor, durable event delivery and replay, account recovery, per-record permissions |

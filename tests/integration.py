@@ -1111,6 +1111,23 @@ pub fn receive(mut tx: app.Transaction, event: app.ChannelAction) -> str needs {
     subprocess.run(["blood", "build", "--dev", "-o", "app-server"], cwd=app, check=True)
 
 
+def check_join_models(app):
+    subprocess.run([CLI, "new", app], check=True)
+    for model in (
+        ["Post", "title:string", "body:text"],
+        ["Topic", "name:string"],
+        ["Tagging", "post:references", "topic:references", "--join"],
+    ):
+        subprocess.run([CLI, "g", "model", *model], cwd=app, check=True)
+    (app / "test/through_tests.blood").write_bytes(
+        Path(__file__).with_name("through.in").read_bytes()
+    )
+    subprocess.run([CLI, "test"], cwd=app, check=True)
+    print(
+        "Join models without controllers, bidirectional preload and replacement passed"
+    )
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         app = Path(tmp) / "blog"
@@ -1149,6 +1166,7 @@ if __name__ == "__main__":
         exercise(app)
         session_checks(app)
         check_automatic_replacement(Path(tmp) / "books")
+        check_join_models(Path(tmp) / "library")
         with tempfile.TemporaryDirectory() as task_dir:
             tasks = Path(task_dir)
             (tasks / "db").mkdir()

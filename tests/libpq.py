@@ -390,6 +390,22 @@ def verify_service(base, options):
     task("server", ok=False)
     task("db:migrate")
     task("db:verify")
+    psql(
+        env,
+        "ALTER TABLE memberships DROP CONSTRAINT memberships_project_id_member_id_key",
+    )
+    task("db:verify", ok=False)
+    task("server", ok=False)
+    psql(
+        env,
+        "CREATE UNIQUE INDEX partial_pair ON memberships(project_id, member_id) WHERE member_id>1",
+    )
+    task("db:verify", ok=False)
+    psql(
+        env,
+        "DROP INDEX partial_pair; ALTER TABLE memberships ADD UNIQUE(project_id, member_id)",
+    )
+    task("db:verify")
     psql(env, "ALTER TABLE contacts DROP CONSTRAINT contacts_via_owner_project_id_key")
     task("db:verify", ok=False)
     psql(
@@ -534,6 +550,36 @@ def verify_service(base, options):
         }
         call("DELETE", contact_path, 403, reader)
         call("PATCH", contact_path, 422, editor, {"owner_type": "Idea"})
+        member = call("POST", "/members", 201, editor, {"name": "Kaya"})
+        assignment = {"member_id": member["id"]}
+        membership_path = path + "/memberships"
+        call("PATCH", path, 403, reader, {"member_ids": [member["id"]]})
+        with ThreadPoolExecutor(2) as clients:
+            statuses = list(
+                clients.map(
+                    lambda _: call(
+                        "POST", membership_path, (201, 409), editor, assignment
+                    ),
+                    range(2),
+                )
+            )
+        assert sorted(statuses) == [201, 409]
+        (link,) = call("GET", membership_path, 200, reader)
+        assert link["member_id"] == member["id"] and link["project_id"] == saved["id"]
+        other = call("POST", "/members", 201, editor, {"name": "Tuna"})
+        with ThreadPoolExecutor(2) as clients:
+            list(
+                clients.map(
+                    lambda value: call(
+                        "PATCH", path, 200, editor, {"member_ids": [value]}
+                    ),
+                    [member["id"], other["id"]],
+                )
+            )
+        (final_link,) = call("GET", membership_path, 200, reader)
+        assert final_link["member_id"] in (member["id"], other["id"])
+        call("PATCH", path, 409, editor, {"member_ids": [999999]})
+        assert call("GET", membership_path, 200, reader) == [final_link]
         notes = path + "/notes"
         note = {"body": "Check binding"}
         call("POST", notes, 403, reader, note)
@@ -712,6 +758,7 @@ def verify_service(base, options):
         assert private in restored
         assert call("GET", singular, 200, session) == {**brief, **patch}
         assert call("GET", contact_path, 200, session) == contact
+        assert call("GET", membership_path, 200, session) == [final_link]
         assert (
             call("GET", f"/projects/{imported_id}", 200, session)["name"] == "Imported"
         )

@@ -44,7 +44,13 @@ case "$1" in
     leaves g routes Clipping Credit --via=owner --singular
     leaves g nested Post Credit --via=owner --update-only --allow-destroy
     leaves g nested Clipping Credit --via=owner --replace=explicit --allow-destroy
-    leaves g channel JournalChannel Post Location Masthead Label Clipping Credit
+    leaves g scaffold Topic name:string:unique
+    leaves g scaffold Tagging post:references topic:references --join
+    leaves g routes Post Tagging
+    leaves g routes Topic Tagging
+    leaves g nested Post Tagging --ids=topic --label=name
+    leaves g nested Topic Tagging --ids=post --label=title
+    leaves g channel JournalChannel Post Location Masthead Label Clipping Credit Topic Tagging
     leaves g channel CommentsChannel Comment --record
     cp "$src/actions.in" app/channels/comments_channel.blood
     leaves g action CommentsChannel reply post_id body
@@ -82,7 +88,13 @@ case "$1" in
     leaves g routes Idea Contact --via=owner --singular
     leaves g nested Project Contact --via=owner --update-only --allow-destroy
     leaves g nested Idea Contact --via=owner --replace=explicit --allow-destroy
-    leaves g channel BoardChannel Project Brief Note Idea Contact
+    leaves g scaffold Member name:string:unique
+    leaves g scaffold Membership project:references member:references --join
+    leaves g routes Project Membership
+    leaves g routes Member Membership
+    leaves g nested Project Membership --ids=member --label=name
+    leaves g nested Member Membership --ids=project --label=name
+    leaves g channel BoardChannel Project Brief Note Idea Contact Member Membership
     leaves g channel TasksChannel Task --record
     cp "$src/actions.in" app/channels/tasks_channel.blood
     leaves g action TasksChannel move_task task_id done
@@ -104,8 +116,9 @@ one = "location" if name == "comments" else "brief"
 poly = "labels" if name == "comments" else "notes"
 optional, key, label = ("clippings", "post_id", "Post") if name == "comments" else ("ideas", "project_id", "Project")
 single, person = ("credit", "byline") if name == "comments" else ("contact", "person")
+target, join = ("topic", "taggings") if name == "comments" else ("member", "memberships")
 template = (Path(sys.argv[2]).read_text().replace("@one", one).replace("@poly", poly)
-            .replace("@optional", optional).replace("@single", single))
+            .replace("@optional", optional).replace("@single", single).replace("@target", target))
 controller = template.replace("@parent", parent).replace("@child", name).replace("@fields", fields)
 Path("app/controllers/imports.blood").write_text(controller)
 
@@ -138,7 +151,7 @@ view = Path(f"app/views/{optional}.blood")
 handler = Path(f"app/controllers/{optional}_controller.blood")
 source = view.read_text()
 actions = handler.read_text()
-editor = "priv fn editor(id: i64, pairs: [(str, str)], message: str, links: app.Links) -> http.Response"
+editor = "priv fn editor(id: i64, pairs: [(str, str)], message: str, links: app.Links) -> http.Response needs { sql.Db }"
 control = "        if !links.route.supplies(field.0) { body.push(app.control(field.0, field.1, pairs)) }"
 for marker in (signature, footer, editor, control):
     if source.count(marker) != 1:
@@ -187,7 +200,7 @@ defaults = """
     }"""
 assignment = Path(sys.argv[2]).with_name("assignment.in").read_text()
 sources = Path(sys.argv[2]).with_name("source.in").read_text()
-source = (source.replace(editor + " {", editor.replace("pairs:", "data:") + " needs { sql.Db } {" + defaults)
+source = (source.replace(editor + " {", editor.replace("pairs:", "data:") + " {" + defaults)
           .replace(control, picker.strip("\n"))
           .replace(signature, signature + " needs { sql.Db } fails { sql.Error }")
           .replace(footer, footer + link))
@@ -218,6 +231,27 @@ else:
     owner = "\n    let origin = parent_owner(row)?" + owner
 view.write_text(source.replace(signature, signature + " needs { sql.Db } fails { sql.Error }")
                 .replace(footer, footer + owner))
+handler.write_text(actions.replace(show, show + "?"))
+
+# Follow each shared record back to all its owners.
+view = Path(f"app/views/{target}s.blood")
+handler = Path(f"app/controllers/{target}s_controller.blood")
+source = view.read_text()
+actions = handler.read_text()
+if source.count(signature) != 1 or source.count(footer) != 1 or actions.count(show) != 1:
+    raise SystemExit("Expected a shared record detail action")
+owners = """
+    body.push("</dl><h2>@heading</h2>")
+    let owners = app.resource_@join.@parent_for_@target(row.id)?
+    if owners.is_empty() { body.push("<p>No @parent yet.</p>") }
+    for item in owners {
+        body.push("<p><a href='${app.polymorphic_path(item)?}'>${html.escape_text(item.@field)}</a></p>")
+    }
+    body.push("<footer>")"""
+owners = (owners.replace("@join", join).replace("@parent", parent).replace("@target", target)
+          .replace("@field", main_field).replace("@heading", parent.title()))
+view.write_text(source.replace(signature, signature + " needs { sql.Db } fails { sql.Error }")
+                .replace(footer, owners.strip("\n")))
 handler.write_text(actions.replace(show, show + "?"))
 
 for table in (name, second_table):

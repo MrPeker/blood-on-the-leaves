@@ -89,7 +89,7 @@ priv fn index(req: http.Request, links: app.Links) -> http.Response needs { sql.
     http.Response.json(200, rows)
 }
 
-priv enum Submission { Full { input: Input }, Partial { changes: Patch } }
+@copy_submissionpriv enum Submission { Full { input: Input }, Partial { changes: Patch } }
 
 priv fn persist(id: i64, submission: Submission, groups: Vec<app.Collection>, links: app.Links) -> Record needs { sql.Db } fails { sql.Error, http.Answered } {
     @scope -> Record {
@@ -232,7 +232,7 @@ priv fn detail(row: Record, links: app.Links@live_param) -> http.Response {
     app.layout(200, "@name #${row.id}", body)
 }
 
-priv fn editor(id: i64, pairs: [(str, str)], message: str, links: app.Links) -> http.Response {
+priv fn editor(id: i64, pairs: [(str, str)], message: str, links: app.Links) -> http.Response@selector_db {
     let path = if id == 0 { links.base.clone() } else { links.member(id) }
     let title = if id == 0 { "New record" } else { "Edit record #$id" }
     let body = "<h1>$title</h1><form method='post' action='$path'>"
@@ -242,7 +242,7 @@ priv fn editor(id: i64, pairs: [(str, str)], message: str, links: app.Links) -> 
         if @not_owner { body.push(app.control(field.0, field.1, pairs)) }
     }
     body.push(app.nested_forms("@name", pairs))
-    let back = if id > 0 && links.allows(.Show) { path.clone() } else { links.back() }
+@selectors    let back = if id > 0 && links.allows(.Show) { path.clone() } else { links.back() }
     body.push("<footer>")
     if (id == 0 && links.allows(.Create)) || (id > 0 && links.allows(.Update)) {
         body.push("<button>Save</button>")

@@ -326,6 +326,8 @@ priv struct Features {
     replacement: bool = false,
     singular_routes: bool = false,
     singleton: bool = false,
+    join: bool = false,
+    selectors: bool = false,
 }
 
 priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) -> Code {
@@ -513,6 +515,13 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
         let display = if field.optional { "if row.$member is .Some(value) { std.text.show(value) } else { \"\" }" } else { "std.text.show(row.$member)" }
         pairs.push("        (\"$key\", $display),\n")
     }
+    if features.join {
+        let pair = "UNIQUE (\"${fields[0].key}\", \"${fields[1].key}\")"
+        schema.push(pair.clone())
+        pg_schema.push(pair)
+        associations.push(join_methods(fields[0].parent, fields[1].parent))
+        associations.push(join_methods(fields[1].parent, fields[0].parent))
+    }
     if features.routable {
         associations.push(ROUTE_RECORD.replace("@owners", owners)
             .replace("@row", if owners.is_empty() { "_row" } else { "row" }))
@@ -526,14 +535,16 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
     let owner_check = if guards.is_empty() { "check_column(owner)?" } else {
         "let guards: Vec<str> = [${std.text.join(guards, ", ")}]\n        if !guards.contains(owner) { check_column(owner)? }\n        if term.is_empty() && order == \"id\" && !descending {\n            match owner {\n${collections}                _ => {},\n            }\n        }"
     }
-    let model = transaction_code(MODEL.replace("@associations", associations), callbacks)
+    let source = if features.join { MODEL.replace("@derive(std.Json", "@derive(Copy, std.Json") } else { MODEL.clone() }
+    let snapshot_copy = if features.join { "" } else { ".clone()" }
+    let model = transaction_code(source.replace("@associations", associations), callbacks)
         .replace("@owner_check", owner_check)
         .replace("@writes", writes)
         .replace("@visibility", if callbacks { "pub" } else { "priv" })
         .replace("@outcomes", if callbacks { "\n    AfterCommit { operation: app.Operation }, AfterRollback { operation: app.Operation }," } else { "" })
-        .replace("@saved", if callbacks { "    tx.remember(\"$name:$${saved.id}\", if id == 0 { .Create } else { .Update }, .Row_$name { row: saved.clone() })\n" } else { "" })
-        .replace("@changed", if callbacks { "    tx.remember(\"$name:$${saved.id}\", .Update, .Row_$name { row: saved.clone() })\n" } else { "" })
-        .replace("@deleted", if callbacks { "    tx.remember(\"$name:$${row.id}\", .Destroy, .Row_$name { row: row.clone() })\n" } else { "" })
+        .replace("@saved", if callbacks { "    tx.remember(\"$name:$${saved.id}\", if id == 0 { .Create } else { .Update }, .Row_$name { row: saved$snapshot_copy })\n" } else { "" })
+        .replace("@changed", if callbacks { "    tx.remember(\"$name:$${saved.id}\", .Update, .Row_$name { row: saved$snapshot_copy })\n" } else { "" })
+        .replace("@deleted", if callbacks { "    tx.remember(\"$name:$${row.id}\", .Destroy, .Row_$name { row: row$snapshot_copy })\n" } else { "" })
         .replace("@name", name)
         .replace("@fields", members)
         .replace("@inputs", inputs)
@@ -557,6 +568,7 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
         model: "${model.trim()}\n",
         controller: if routing {
             transaction_code(SCOPED_CONTROLLER, callbacks)
+                .replace("@copy_submission", if features.join { "@derive(Copy)\n" } else { "" })
                 .replace("@owned", if features.routable { "app.Routable.matches_route(row, links)" } else { LEGACY_OWNED })
                 .replace("@saved_path", if features.routable { "links.path_for(saved, .Show)?" } else { "links.member(saved.id)" })
                 .replace("@created_path", if features.routable { "links.path_for(created, .Show)?" } else { "links.member(created.id)" })
@@ -580,7 +592,9 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
             .replace("@name", name).replace("@form", form).replace("@keys", std.text.join(keys, ", "))
         },
         view: if routing {
-            SCOPED_VIEW.replace("@name", name)
+            SCOPED_VIEW.replace("@selector_db", if features.selectors { " needs { sql.Db }" } else { "" })
+                .replace("@selectors", if features.selectors { SELECTION_VIEW } else { "" })
+                .replace("@name", name)
                 .replace("@live_param", if features.record_streams { ", live: str" } else { "" })
                 .replace("@live_attr", if features.record_streams { "$$live" } else { "" })
                 .replace("@not_owner", if guards.is_empty() { "field.0 != links.route.owner" } else { "!links.route.supplies(field.0)" })

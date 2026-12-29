@@ -8,7 +8,7 @@ priv struct ImportResult {
 
 priv fn import_one(mut tx: Transaction, value: std.json.Value) -> i64 needs { sql.Db } fails { sql.Error, http.Answered } {
     let .Object { keys, .. } = value.clone() else { fail reject(422) }
-    let allowed: Vec<str> = [@fields, "@child_attributes", "@one_attributes", "@poly_attributes", "@optional_attributes", "@single_attributes"]
+    let allowed: Vec<str> = [@fields, "@child_attributes", "@one_attributes", "@poly_attributes", "@optional_attributes", "@single_attributes", "@target_ids"]
     let seen: Vec<str> = []
     for i in 0..keys.len() {
         let key = keys.get(i)
@@ -17,6 +17,7 @@ priv fn import_one(mut tx: Transaction, value: std.json.Value) -> i64 needs { sq
     }
     let groups = nested_groups(value, "@parent", [@fields])?
     for group in groups {
+        if group.name == "@target_ids" { continue }
         for item in group.items {
             let .Object { keys: fields, .. } = item.clone() else { fail reject(422) }
             for k in 0..fields.len() {
@@ -40,7 +41,7 @@ priv fn import_rows(req: http.Request) -> http.Response needs { sql.Db } fails {
     for i in 0..items.len() {
         if items.get(i) is .Object { keys, values } {
             for j in 0..keys.len() {
-                if (keys.get(j) == "@child_attributes" || keys.get(j) == "@poly_attributes" || keys.get(j) == "@optional_attributes") && values.get(j) is .List { items: rows } {
+                if (keys.get(j) == "@child_attributes" || keys.get(j) == "@poly_attributes" || keys.get(j) == "@optional_attributes" || keys.get(j) == "@target_ids") && values.get(j) is .List { items: rows } {
                     count += rows.len()
                 }
                 if keys.get(j) == "@one_attributes" || keys.get(j) == "@single_attributes" { count += 1 }
@@ -59,7 +60,7 @@ priv fn import_rows(req: http.Request) -> http.Response needs { sql.Db } fails {
                 ImportResult { status: 201, id: .Some(id) }
             } catch {
                 http.Answered { .. } => ImportResult { status: 422 },
-                sql.Error.UniqueViolation => ImportResult { status: 409 },
+                sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation => ImportResult { status: 409 },
                 _ => ?,
             }
             outcomes.push(result)

@@ -1,6 +1,6 @@
 # Field journal
 
-An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.28 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
+An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.29 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
 Run these commands from this directory. Seed a new database once.
 
@@ -25,6 +25,25 @@ Select **Open recent comment** to view a comment that someone recently saved. Th
 The [model callback](https://leaves.mrpeker.com/docs#callbacks) in `app/models/comments.blood` stores the ID after the transaction commits. A rejected edit keeps the previous link. Direct SQL and seed data skip the callback.
 
 Use local test data only in development. The server listens on loopback. The default configuration lets any local client change data.
+
+## Share topics across posts
+
+Open [the journal](http://127.0.0.1:3000/read). Select **Waterways** to see the linked posts. Select **Edit** to change the list.
+
+Select **Edit topics** on a post. Select **Wildlife** and save. Open the post again to check the saved selection. Use **New topic** to add another choice.
+
+The following requests use the IDs from a new seeded database.
+
+```sh
+curl -X PATCH http://127.0.0.1:3000/posts/1 -H 'Content-Type: application/json' \
+  -d '{"topic_ids":[1,2]}'
+curl http://127.0.0.1:3000/posts/1/taggings
+curl http://127.0.0.1:3000/topics/2/taggings
+```
+
+Omit `topic_ids` to keep the current links. Send an empty array to clear them. The topics remain available. Remove all links before deleting a linked record. See [Shared records](https://leaves.mrpeker.com/docs#through).
+
+The upgrade from 0.28 adds the topics table, the taggings table and a reverse index. Existing posts start without links. Skip seeds on an existing database.
 
 ## Manage a credit for a post or a clipping
 
@@ -249,7 +268,7 @@ curl http://127.0.0.1:3000/imports/posts \
 
 The server returns HTTP 200 with one result per item in request order. The first item has status 201 and a new ID. The second has status 422. The blank child field cancels its parent and all children in that group. A duplicate unique value gives status 409.
 
-Send 1 to 100 parents and up to 100 children in total. Use new records only. Omit IDs and `_destroy`. If the database cannot finish the transaction, check the saved records before retrying. See `app/controllers/imports.blood` for the handler.
+Send 1 to 100 parents and up to 100 children in total. Create new posts and children. Omit child IDs and `_destroy`. Use `topic_ids` for existing topics. Each link counts as one child. An unknown topic returns 409 for that row. If the database cannot finish the transaction, check the saved records before retrying. See `app/controllers/imports.blood` for the handler.
 
 ## HTTPS and live updates
 
@@ -279,7 +298,7 @@ To send a notice to everyone on the feed, run this command with the same databas
 
 A notice appears as plain text. It does not reload the page. New subscribers receive future messages only. The database retains up to 256 messages across all channels. Keep sensitive data out of messages and shell arguments. See [live updates](https://leaves.mrpeker.com/docs#access).
 
-Back up the database. Update the application and gateway together to 0.28. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
+Back up the database. Update the application and gateway together to 0.29. Keep existing migrations. Run `leaves db:migrate`. Run `leaves db:verify` before you restart. Skip the seed script.
 
 Open `/read` over HTTPS. Run `./app-server broadcast JournalChannel` in the same database environment to refresh connected pages. Run `./app-server broadcast ReviewChannel` to notify subscribers to the editor-only channel. The feed does not subscribe to that channel.
 
