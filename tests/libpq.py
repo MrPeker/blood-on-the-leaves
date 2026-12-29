@@ -275,6 +275,18 @@ def verify_service(base, options):
             raise AssertionError("Unexpected gateway traffic on the occupied port")
     with service(app, env, call):
         reader, editor = login("reader"), login("editor")
+        channels = "/_leaves/channels"
+        assert {row["name"] for row in call("GET", channels, 200, reader)} == {
+            "BoardChannel",
+            "TasksChannel",
+        }
+        task("broadcast", "ReviewChannel")
+        private = next(
+            row
+            for row in call("GET", channels, 200, editor)
+            if row["name"] == "ReviewChannel"
+        )
+        assert private["editor"] and private["revision"] == 1
         project = {
             "name": "Check",
             "brief_attributes": {"summary": "Prepare release"},
@@ -395,6 +407,8 @@ def verify_service(base, options):
         assert call("GET", "/tasks", 200, session) == rows
         assert call("GET", "/briefs", 200, session) == [{**brief, **patch}]
         assert call("GET", notes, 200, session) == [written]
+        restored = call("GET", channels, 200, login("editor"))
+        assert private in restored
         assert call("GET", singular, 200, session) == {**brief, **patch}
         assert (
             call("GET", f"/projects/{imported_id}", 200, session)["name"] == "Imported"

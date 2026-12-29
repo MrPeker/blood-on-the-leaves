@@ -8,7 +8,7 @@ from http.client import HTTPConnection
 from pathlib import Path
 from urllib.parse import urlencode
 
-from integration import CLI, ENV, request, server
+from integration import CLI, ENV, channel_revisions, request, server
 
 
 def page(port, path):
@@ -717,6 +717,11 @@ def verify(base, databases=None):
         masthead(port)
         singular_location(port)
         feed = page(port, "/read")
+        catalog = channel_revisions(port)
+        assert (
+            f"data-live='JournalChannel CommentsChannel' data-revisions='{catalog['JournalChannel']} {catalog['CommentsChannel']}'"
+            in feed
+        )
         assert "<strong>twelve</strong>" in feed
         assert "/posts/2/comments/new" in feed
         assert "name='post_id'" not in page(port, "/posts/2/comments/new")
@@ -730,6 +735,10 @@ def verify(base, databases=None):
             201,
             {"post_id": 2, "author": "A", "body": "<b>Hi</b>"},
         )
+        assert channel_revisions(port) == {
+            **catalog,
+            "CommentsChannel": catalog["CommentsChannel"] + 1,
+        }
         assert "&lt;b&gt;Hi&lt;/b&gt;" in page(port, "/read")
         assert len(request(port, "GET", "/posts?q=frost", 200)) == 1
         rows = request(port, "GET", "/posts?sort=title&direction=desc", 200)
@@ -763,13 +772,34 @@ def verify(base, databases=None):
         singular_brief(port)
         assert "Proofread" in page(port, "/board").split("<h3>Done")[0]
         assert "/projects/1/tasks/new" in page(port, "/board")
+        assert "data-read='/projects/1'" in page(port, "/board")
+        assert "data-read='/projects/1/tasks/1'" in page(port, "/board")
         assert "name='project_id'" not in page(port, "/projects/1/tasks/new")
         assert "value='1'" in page(port, "/tasks/new?project_id=1")
+        catalog = channel_revisions(port)
+        assert set(catalog) == {"BoardChannel", "TasksChannel"}
+        assert (
+            f"data-live='BoardChannel TasksChannel' data-revisions='{catalog['BoardChannel']} {catalog['TasksChannel']}'"
+            in page(port, "/board")
+        )
         for args in (["jobs:enqueue", "close_project", "1"], ["jobs:work"]):
             subprocess.run(
                 ["./app-server", *args], cwd=board, check=True, env={**ENV, **options}
             )
         assert "Proofread" in page(port, "/board").split("<h3>Done")[1]
+        changed = channel_revisions(port)
+        assert changed["TasksChannel"] > catalog["TasksChannel"]
+        assert changed["BoardChannel"] == catalog["BoardChannel"]
+        subprocess.run(
+            ["./app-server", "broadcast", "BoardChannel"],
+            cwd=board,
+            check=True,
+            env={**ENV, **options},
+        )
+        assert channel_revisions(port) == {
+            **changed,
+            "BoardChannel": changed["BoardChannel"] + 1,
+        }
         empty = request(port, "POST", "/projects", 201, {"name": "Empty"})
         sections = page(port, "/board").split("<section>")[1:]
         assert len(sections) == 2

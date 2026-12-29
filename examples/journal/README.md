@@ -152,7 +152,13 @@ Use a SQLite or libpq build. The Blood PostgreSQL driver supports development an
 
 Write `**bold**` text or enclose inline code in backticks. The feed loads locations and comments in separate batches for the displayed posts.
 
-The feed refreshes after committed record changes when served through the Leaves 0.14 gateway. Readers can view records. Editors can change all records. Run one gateway instance per application.
+The feed uses two [live channels](https://leaves.mrpeker.com/docs#access) over one authenticated WebSocket. `JournalChannel` tracks posts, locations, labels and the masthead. `CommentsChannel` tracks comments. A committed change refreshes the page. A failed write leaves it unchanged.
+
+After you back up a 0.14 database, run `leaves db:migrate`. This installs stream counters and triggers. Check the installation with `leaves db:verify`. Use the 0.15 gateway and server together.
+
+Open `/read` over HTTPS. Run `./app-server broadcast JournalChannel` in the same database environment to refresh connected pages. Run `./app-server broadcast ReviewChannel` to notify subscribers to the editor-only channel. The feed does not subscribe to that channel.
+
+The channel list is in `config/channels.blood`. Readers can view records. Editors can change all records. Run one gateway instance per application.
 
 Follow the [deployment guide](https://leaves.mrpeker.com/docs#deployment). Build the gateway from the framework repository. Build this app with `leaves build`. Use the matching `scripts/serve.py` to start the service. It waits for the app to bind its local port before starting the gateway. Use `scripts/database.py` for SQLite backups or `pg_dump` for PostgreSQL backups. Use the [recovery guide](https://leaves.mrpeker.com/docs#recovery) before upgrading.
 

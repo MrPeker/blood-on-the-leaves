@@ -7,6 +7,7 @@ pub fn index() -> http.Response needs { sql.Db } {
 }
 
 priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
+    let streams = app.live_attributes(["JournalChannel", "CommentsChannel"])?
     let posts = app.resource_posts.scope().order("id", true)?.page(20)?.load()?
     let locations = app.resource_locations.preload_one_post_id(posts.view_of())?
     let labels = app.resource_labels.preload_via_subject_post_id(posts.view_of())?
@@ -17,7 +18,7 @@ priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
         .Some(row) => "<a href='${masthead.base}'>${html.escape_text(row.title)}</a>",
         .None => "<a href='${masthead.new_path()}'>Field journal</a>",
     }
-    let header = "<header data-live><h1>$heading</h1><a class='button' href='/posts/new'>Write an entry</a></header>"
+    let header = "<header $streams><h1>$heading</h1><a class='button' href='/posts/new'>Write an entry</a></header>"
     let shortcut = ""
     let body = ""
     if posts.is_empty() { body.push("<p>No entries yet.</p>") }

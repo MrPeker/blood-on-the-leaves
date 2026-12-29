@@ -181,6 +181,12 @@ def session_checks(directory, **options):
         request(port, "GET", "/posts", 401, Cookie=cookie)
 
 
+def channel_revisions(port):
+    rows = request(port, "GET", "/_leaves/channels", 200)
+    assert all(row["editor"] is False for row in rows)
+    return {row["name"]: row["revision"] for row in rows}
+
+
 def exercise(directory, **options):
     post = {"title": "İlk 'yaprak' 🍂", "views": 0, "published": False}
     with server(directory, **options) as port:
@@ -204,7 +210,14 @@ def exercise(directory, **options):
         )
         assert request(port, "GET", "/posts", 200) == []
         revision = request(port, "GET", "/_leaves/revision", 200)
+        start = channel_revisions(port)
+        assert set(start) == {"PostsChannel", "ActivityChannel", "ManualChannel"}
         created = request(port, "POST", "/posts", 201, post)
+        assert channel_revisions(port) == {
+            **start,
+            "PostsChannel": start["PostsChannel"] + 1,
+            "ActivityChannel": start["ActivityChannel"] + 1,
+        }
         assert request(port, "GET", "/_leaves/revision", 200) == revision + 1
         assert created == {"id": 1, **post}
         request(port, "POST", "/session", 404)
@@ -219,6 +232,7 @@ def exercise(directory, **options):
         file_request(port, "DELETE", 204)
         file_request(port, "GET", 404)
         file_request(port, "PUT", 204, b"saved")
+        assert channel_revisions(port)["PostsChannel"] == start["PostsChannel"] + 4
         assert request(
             port, "GET", "/posts?q=YaPrAk&sort=title&direction=desc", 200
         ) == [created]
@@ -242,7 +256,10 @@ def exercise(directory, **options):
         updated["views"] = 41
         assert request(port, "PATCH", "/posts/1", 200, {"views": 41}) == updated
         revision = request(port, "GET", "/_leaves/revision", 200)
+        current = channel_revisions(port)
         request(port, "PATCH", "/posts/1", 409, {"views": 13})
+        assert channel_revisions(port) == current
+        assert current["ManualChannel"] == start["ManualChannel"] + 2
         assert request(port, "GET", "/posts/1", 200) == updated
         assert request(port, "PATCH", "/posts/1", 200, {}) == updated
         assert request(port, "GET", "/_leaves/revision", 200) == revision
@@ -457,6 +474,12 @@ def verify_tasks(app):
     assert "create_replies" in run("db:rollback")
     run("db:migrate")
     run("db:verify")
+    run("broadcast", "UnknownChannel", success=False)
+    with sqlite3.connect(app / "development.sqlite3") as db:
+        db.execute("DROP TRIGGER leaves_stream_posts_UPDATE")
+    run("db:verify", success=False)
+    run("db:migrate")
+    run("db:verify")
     run("db:schema:dump")
     assert "idx_views" in (app / "db/schema.sql").read_text()
     (app / "db/seeds.sql").write_text("INSERT INTO comments (body) VALUES ('seed');")
@@ -526,6 +549,10 @@ def build_app(app, *flags):
         "routes Post Reply --shallow",
         "routes Post Reply --prefix=/review --as=review_replies --except=destroy",
         "routes Reply --except=edit,new",
+        "channel PostsChannel Post",
+        "channel ActivityChannel Post Comment",
+        "channel ManualChannel",
+        "channel StaffChannel --editor-only",
         "controller About",
     ):
         subprocess.run([CLI, "generate", *resource.split()], cwd=app, check=True)
@@ -562,6 +589,7 @@ def build_app(app, *flags):
     }
     let previous = app.cache_read("events")? ?? ""
     app.cache_write("events", "$previous $event", 3600)?
+    if phase == .AfterUpdate { app.broadcast("ManualChannel")? }
     if phase == .AfterUpdate && row.views == 13 { fail .Constraint }
     if phase == .AfterCreate && row.id <= 0 { fail .Constraint }
 """

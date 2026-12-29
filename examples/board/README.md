@@ -136,7 +136,13 @@ Use a SQLite or libpq build. The Blood PostgreSQL driver supports development an
 
 The board loads tasks and briefs in separate batches for the displayed projects. Each column lists tasks in title order. The open count changes when you move tasks.
 
-The board refreshes after committed record changes when served through the Leaves 0.14 gateway. Readers can view records. Editors can change all records. Run one gateway instance per application.
+The board uses two [live channels](https://leaves.mrpeker.com/docs#access) over one authenticated WebSocket. `BoardChannel` tracks projects, briefs and notes. `TasksChannel` tracks tasks. A committed change refreshes the page. A failed write leaves it unchanged.
+
+After you back up a 0.14 database, run `leaves db:migrate`. This installs stream counters and triggers. Check the installation with `leaves db:verify`. Use the 0.15 gateway and server together.
+
+Open `/board` over HTTPS. Run `./app-server broadcast BoardChannel` in the same database environment to refresh connected pages. Run `./app-server broadcast ReviewChannel` to notify subscribers to the editor-only channel. The board does not subscribe to that channel.
+
+The channel list is in `config/channels.blood`. Readers can select a project or task to view it. Editors can use the same links to edit it. Run one gateway instance per application.
 
 Follow the [deployment guide](https://leaves.mrpeker.com/docs#deployment). Build the gateway from the framework repository. Build this app with `leaves build`. Use the matching `scripts/serve.py` to start the service. It waits for the app to bind its local port before starting the gateway. Use `scripts/database.py` for SQLite backups or `pg_dump` for PostgreSQL backups. Use the [recovery guide](https://leaves.mrpeker.com/docs#recovery) before upgrading.
 

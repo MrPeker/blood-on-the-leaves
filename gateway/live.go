@@ -3,7 +3,10 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -11,24 +14,116 @@ import (
 	"github.com/coder/websocket/wsjson"
 )
 
-// Coalesce writes. A slow subscriber needs only the most recent revision.
-type hub struct {
-	sync.Mutex
-	listeners map[chan int64]struct{}
+const cableProtocol = "actioncable-v1-json"
+const maxSubscriptions = 16
+
+type channelState struct {
+	Name     string
+	Editor   bool
+	Revision int64
 }
 
-func (h *hub) broadcast(seq int64) {
+type snapshot struct {
+	revision int64
+	channels map[string]channelState
+}
+
+// Each socket consumes immutable snapshots. Replace a queued snapshot when a
+// newer one arrives so a slow subscriber cannot block other connections.
+type hub struct {
+	sync.Mutex
+	listeners map[chan snapshot]bool
+}
+
+func (h *hub) add(ch chan snapshot, named bool) bool {
 	h.Lock()
 	defer h.Unlock()
-	for c := range h.listeners {
+	if len(h.listeners) >= 256 {
+		return false
+	}
+	if h.listeners == nil {
+		h.listeners = make(map[chan snapshot]bool)
+	}
+	h.listeners[ch] = named
+	return true
+}
+
+func (h *hub) remove(ch chan snapshot) {
+	h.Lock()
+	defer h.Unlock()
+	delete(h.listeners, ch)
+}
+
+func (h *hub) active(named bool) bool {
+	h.Lock()
+	defer h.Unlock()
+	for _, mode := range h.listeners {
+		if mode == named {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *hub) publish(named bool, state snapshot) {
+	h.Lock()
+	defer h.Unlock()
+	for ch, mode := range h.listeners {
+		if mode != named {
+			continue
+		}
 		select {
-		case <-c:
+		case <-ch:
 		default:
 		}
-		c <- seq
+		ch <- state
 	}
 }
-func (h *hub) active() bool { h.Lock(); defer h.Unlock(); return len(h.listeners) > 0 }
+
+func (g *gateway) poll(ctx context.Context, client *http.Client, named bool) {
+	if !g.updates.active(named) {
+		return
+	}
+	path := "/_leaves/revision"
+	if named {
+		path = "/_leaves/channels"
+	}
+	r, err := http.NewRequestWithContext(ctx, "GET", g.target.String()+path, nil)
+	if err != nil {
+		return
+	}
+	r.Header.Set("Authorization", "Gateway "+g.key)
+	r.Header.Set("X-Leaves-Role", "reader")
+	if named {
+		r.Header.Set("X-Leaves-Poll", "channels")
+	}
+	res, err := client.Do(r)
+	if err != nil {
+		return
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return
+	}
+	dec := json.NewDecoder(io.LimitReader(res.Body, 1<<20))
+	var state snapshot
+	if named {
+		var rows []channelState
+		if err := dec.Decode(&rows); err != nil || rows == nil {
+			return
+		}
+		state.channels = make(map[string]channelState, len(rows))
+		for _, row := range rows {
+			if _, exists := state.channels[row.Name]; exists || row.Name == "" || row.Revision < 0 {
+				return
+			}
+			state.channels[row.Name] = row
+		}
+	} else if err := dec.Decode(&state.revision); err != nil {
+		return
+	}
+	g.updates.publish(named, state)
+}
 
 func (g *gateway) watch(ctx context.Context) {
 	client := &http.Client{Timeout: 3 * time.Second, Transport: g.proxy.Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -40,47 +135,56 @@ func (g *gateway) watch(ctx context.Context) {
 			return
 		case now := <-tick.C:
 			g.auth.cleanup(now)
-			if !g.updates.active() {
-				continue
-			}
-			r, _ := http.NewRequestWithContext(ctx, "GET", g.target.String()+"/_leaves/revision", nil)
-			r.Header.Set("Authorization", "Gateway "+g.key)
-			r.Header.Set("X-Leaves-Role", "reader")
-			res, err := client.Do(r)
-			if err != nil {
-				continue
-			}
-			var seq int64
-			err = json.NewDecoder(res.Body).Decode(&seq)
-			res.Body.Close()
-			if err == nil && res.StatusCode == 200 {
-				g.updates.broadcast(seq)
-			}
+			g.poll(ctx, client, true)
+			g.poll(ctx, client, false)
 		}
 	}
 }
 
+type cableCommand struct {
+	Command    string
+	Identifier string
+}
+
+type subscription struct {
+	channel  string
+	revision int64
+}
+
 func (g *gateway) subscribe(w http.ResponseWriter, r *http.Request, s *session) {
-	h := &g.updates
-	ch := make(chan int64, 1)
-	h.Lock()
-	if len(h.listeners) >= 256 {
-		h.Unlock()
-		http.Error(w, "Channel full", 503)
+	protocols := r.Header.Values("Sec-WebSocket-Protocol")
+	named := false
+	for _, header := range protocols {
+		for _, p := range strings.Split(header, ",") {
+			if strings.TrimSpace(p) == cableProtocol {
+				named = true
+			}
+		}
+	}
+	if len(protocols) > 0 && !named {
+		http.Error(w, "Unsupported protocol", http.StatusBadRequest)
 		return
 	}
-	if h.listeners == nil {
-		h.listeners = make(map[chan int64]struct{})
+	ch := make(chan snapshot, 1)
+	if !g.updates.add(ch, named) {
+		http.Error(w, "Channel full", http.StatusServiceUnavailable)
+		return
 	}
-	h.listeners[ch] = struct{}{}
-	h.Unlock()
-	defer func() { h.Lock(); delete(h.listeners, ch); h.Unlock() }()
-	conn, err := websocket.Accept(w, r, nil)
+	defer g.updates.remove(ch)
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{cableProtocol}})
 	if err != nil {
 		return
 	}
 	defer conn.CloseNow()
-	ctx := conn.CloseRead(r.Context())
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	if named {
+		conn.SetReadLimit(4096)
+		runChannels(ctx, conn, s, ch)
+		return
+	}
+	// Older clients expect an unframed application revision and send no data.
+	ctx = conn.CloseRead(ctx)
 	last := int64(-1)
 	ping := time.NewTicker(20 * time.Second)
 	defer ping.Stop()
@@ -91,21 +195,137 @@ func (g *gateway) subscribe(w http.ResponseWriter, r *http.Request, s *session) 
 		case <-s.revoked:
 			return
 		case <-ping.C:
-			wait, cancel := context.WithTimeout(ctx, 5*time.Second)
+			wait, done := context.WithTimeout(ctx, 5*time.Second)
 			err = conn.Ping(wait)
-			cancel()
+			done()
 			if err != nil {
 				return
 			}
-		case revision := <-ch:
-			if revision == last {
-				continue
+		case state := <-ch:
+			if state.revision != last {
+				last = state.revision
+				if !writeFrame(ctx, conn, s, map[string]int64{"revision": last}) {
+					return
+				}
 			}
-			last = revision
-			wait, cancel := context.WithTimeout(ctx, 5*time.Second)
-			err = wsjson.Write(wait, conn, map[string]int64{"revision": revision})
-			cancel()
-			if err != nil {
+		}
+	}
+}
+
+func writeFrame(ctx context.Context, conn *websocket.Conn, s *session, frame any) bool {
+	select {
+	case <-s.revoked:
+		return false
+	default:
+	}
+	if !time.Now().Before(s.until) {
+		return false
+	}
+	wait, done := context.WithTimeout(ctx, 5*time.Second)
+	defer done()
+	return wsjson.Write(wait, conn, frame) == nil
+}
+
+func readCommands(ctx context.Context, conn *websocket.Conn, commands chan<- cableCommand) {
+	defer close(commands)
+	for {
+		kind, data, err := conn.Read(ctx)
+		var cmd cableCommand
+		if err != nil || kind != websocket.MessageText || json.Unmarshal(data, &cmd) != nil || len(cmd.Identifier) > 512 {
+			return
+		}
+		select {
+		case commands <- cmd:
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+func runChannels(ctx context.Context, conn *websocket.Conn, s *session, updates <-chan snapshot) {
+	var catalog map[string]channelState
+	select {
+	case state := <-updates:
+		catalog = state.channels
+	case <-s.revoked:
+		return
+	case <-ctx.Done():
+		return
+	case <-time.After(5 * time.Second):
+		return
+	}
+	send := func(frame any) bool { return writeFrame(ctx, conn, s, frame) }
+	if !send(map[string]string{"type": "welcome"}) {
+		return
+	}
+	commands := make(chan cableCommand)
+	go readCommands(ctx, conn, commands)
+	subscribed := make(map[string]subscription)
+	reject := func(id string) bool {
+		delete(subscribed, id)
+		return send(map[string]string{"type": "reject_subscription", "identifier": id})
+	}
+	notify := func(id string, row channelState) bool {
+		subscribed[id] = subscription{channel: row.Name, revision: row.Revision}
+		return send(map[string]any{"identifier": id, "message": map[string]string{"revision": strconv.FormatInt(row.Revision, 10)}})
+	}
+	allowed := func(row channelState) bool { return row.Name != "" && (!row.Editor || s.role == "editor") }
+	ping := time.NewTicker(3 * time.Second)
+	defer ping.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.revoked:
+			return
+		case now := <-ping.C:
+			if !send(map[string]any{"type": "ping", "message": now.Unix()}) {
+				return
+			}
+		case state := <-updates:
+			catalog = state.channels
+			for id, sub := range subscribed {
+				row := catalog[sub.channel]
+				if !allowed(row) {
+					if !reject(id) {
+						return
+					}
+				} else if row.Revision != sub.revision && !notify(id, row) {
+					return
+				}
+			}
+		case cmd, open := <-commands:
+			if !open {
+				return
+			}
+			id := cmd.Identifier
+			switch cmd.Command {
+			case "unsubscribe":
+				delete(subscribed, id)
+			case "subscribe":
+				var params map[string]string
+				if json.Unmarshal([]byte(id), &params) != nil || len(params) != 1 {
+					if !reject(id) {
+						return
+					}
+					continue
+				}
+				row := catalog[params["channel"]]
+				_, exists := subscribed[id]
+				if !allowed(row) || (!exists && len(subscribed) >= maxSubscriptions) {
+					if !reject(id) {
+						return
+					}
+					continue
+				}
+				if !send(map[string]string{"type": "confirm_subscription", "identifier": id}) {
+					return
+				}
+				if !exists && !notify(id, row) {
+					return
+				}
+			default:
+				// These channels are read-only. A client cannot publish.
 				return
 			}
 		}

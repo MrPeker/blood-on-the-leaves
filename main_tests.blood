@@ -254,6 +254,29 @@ test "polymorphic fields require distinct models and both parent keys" {
     }
 }
 
+test "channel registration validates names, scaffold references and permissions" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null } {
+        std.sys.Fs.make_dir_all("app/controllers")?
+        std.sys.Fs.create_dir("config")?
+        std.sys.write_text("config/channels.blood", CHANNELS)?
+        std.sys.write_text("app/controllers/tasks_controller.blood", "")?
+        assert add_channel(["g", "channel", "TasksChannel", "Post"])? == 1
+        assert add_channel(["g", "channel", "TasksChannel", "Task", "Task"])? == 1
+        for bad in ["Task", "Channel", "../TasksChannel", "taskChannel"] {
+            let result: Option<u8> = try add_channel(["g", "channel", bad.clone(), "Task"])
+            assert result.is_none()
+        }
+        assert std.sys.Fs.read_text("config/channels.blood")? == CHANNELS
+        assert add_channel(["g", "channel", "TasksChannel", "Task"])? == 0
+        assert add_channel(["g", "channel", "ReviewChannel", "--editor-only"])? == 0
+        let config = std.sys.Fs.read_text("config/channels.blood")?
+        assert config.contains("tables: [\"tasks\"], editor: false")
+        assert config.contains("tables: [], editor: true")
+        assert add_channel(["g", "channel", "TasksChannel"])? == 1
+        assert std.sys.Fs.read_text("config/channels.blood")? == config
+    }
+}
+
 test "only native PostgreSQL projects link libpq and ignore local password files" {
     provide { std.sys.MemFs } {
         for adapter in ["sqlite", "postgresql", "libpq"] {

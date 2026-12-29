@@ -31,6 +31,9 @@ case "$1" in
     leaves g routes Comment Label --via=subject
     leaves g nested Post Label --via=subject --allow-destroy
     leaves g nested Comment Label --via=subject
+    leaves g channel JournalChannel Post Location Masthead Label
+    leaves g channel CommentsChannel Comment
+    leaves g channel ReviewChannel --editor-only
     leaves g controller Read
     model=comments
     cp "$src/read.in" app/controllers/read_page.blood
@@ -51,6 +54,9 @@ case "$1" in
     leaves g nested Project Note --via=subject --allow-destroy
     leaves g nested Task Note --via=subject
     leaves g job CloseProject 'UPDATE tasks SET done=TRUE WHERE project_id=CAST(? AS BIGINT)'
+    leaves g channel BoardChannel Project Brief Note
+    leaves g channel TasksChannel Task
+    leaves g channel ReviewChannel --editor-only
     leaves g controller Board
     model=tasks
     cp "$src/board.in" app/controllers/board_page.blood

@@ -8,6 +8,7 @@ The [framework repository](https://github.com/MrPeker/blood-on-the-leaves/tree/m
 
 - For the journal, edit `examples/journal/read.in`, the stylesheet, seed data or README.
 - For the board, edit `examples/board/board.in`, the stylesheet, seed data or README.
+- Update channel registrations in `examples/build.sh`. Test committed writes, rollback, access by role and browser refresh over HTTPS.
 - Check the singular paths in `leaves routes`. Test creation, editing and deletion with the same URL. Check the read-only API separately.
 - For labels and notes, test both parent types with the same ID. Check `subject.in` and the access rules in `examples/build.sh`.
 - To change a unique reference or its nested update policy, edit `examples/build.sh`. Check the parent form, JSON updates and imports.

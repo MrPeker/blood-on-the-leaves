@@ -1,0 +1,154 @@
+namespace leaves
+
+priv const CHANNELS: str = r###"namespace app
+
+// Generate a named subscription with leaves g channel NameChannel Resource.
+priv fn channels() -> Vec<Channel> {
+    let registered: Vec<Channel> = []
+    return registered
+}
+"###
+
+priv fn add_channel(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let name = args[2]
+    if !identifier(snake(name)) || name.byte(0) < 65 || name.byte(0) > 90 || !name.ends_with("Channel") || name == "Channel" {
+        fail std.Malformed { at: 0 }
+    }
+    let path = "config/channels.blood"
+    if !std.sys.Fs.exists(path)? {
+        std.sys.Stdio.eprintln("Generate an application with channel support first.")
+        return 1
+    }
+    let config = std.sys.Fs.read_text(path)?
+    let marker = "    return registered"
+    if config.split(marker).len() != 2 || config.contains("name: \"$name\"") {
+        std.sys.Stdio.eprintln("Check the channel name and config/channels.blood.")
+        return 1
+    }
+    let resources = files("app/controllers", "_controller.blood")?
+    let tables: Vec<str> = []
+    let editor = false
+    for option in args[3..args.len()] {
+        if option == "--editor-only" && !editor {
+            editor = true
+            continue
+        }
+        let base = snake(option)
+        if !identifier(base) { fail std.Malformed { at: 0 } }
+        let table = plural(base)
+        if !resources.contains(table) || tables.contains(literal(table)) {
+            std.sys.Stdio.eprintln("Specify each scaffold once. Generate the scaffold before registering a channel.")
+            return 1
+        }
+        tables.push(literal(table))
+    }
+    let rule = "    registered.push(Channel { name: \"$name\", tables: [${std.text.join(tables, ", ")}], editor: $editor })\n"
+    std.sys.Fs.write_atomic(path, config.replace(marker, "$rule$marker"))?
+    std.sys.Stdio.eprintln("Registered $name in $path")
+    0
+}
+
+priv const STREAMS: str = r###"namespace app
+
+priv const CHANNEL_INDEX: u32 = 2000003
+
+priv struct Channel {
+    name: str,
+    tables: Vec<str>,
+    editor: bool,
+}
+
+@derive(sql.Row)
+priv struct Stream {
+    name: str,
+    seq: i64,
+}
+
+@derive(std.Json)
+priv struct ChannelState {
+    name: str,
+    editor: bool,
+    revision: i64,
+}
+
+priv fn prepare_streams() needs { sql.Db } fails { sql.Error } {
+    let _ = sql.exec("CREATE TABLE IF NOT EXISTS leaves_streams (name TEXT PRIMARY KEY, seq BIGINT NOT NULL)", [])?
+    if postgres() {
+        let _ = sql.exec("CREATE OR REPLACE FUNCTION leaves_stream_changed() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN UPDATE leaves_streams SET seq=seq+1 WHERE name=TG_ARGV[0]; RETURN NULL; END;'", [])?
+    }
+}
+
+priv fn track_resource(name: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql.exec("INSERT INTO leaves_streams (name,seq) VALUES (?,0) ON CONFLICT DO NOTHING", [sql.text(name)])?
+    for table in [name.clone(), "leaves_files_$name"] {
+        if postgres() {
+            let _ = sql.exec("CREATE OR REPLACE TRIGGER leaves_stream AFTER INSERT OR UPDATE OR DELETE ON \"$table\" FOR EACH ROW EXECUTE FUNCTION leaves_stream_changed('$name')", [])?
+        } else {
+            for op in ["INSERT", "UPDATE", "DELETE"] {
+                sql.exec_script("CREATE TRIGGER IF NOT EXISTS [leaves_stream_${table}_$op] AFTER $op ON [$table] BEGIN UPDATE leaves_streams SET seq=seq+1 WHERE name='$name'; END;")?
+            }
+        }
+    }
+}
+
+priv fn verify_stream(name: str) needs { sql.Db } fails { sql.Error } {
+    if sql.scalar<i64>("SELECT count(*) FROM leaves_streams WHERE name=?", [sql.text(name)])? != 1 { fail .Usage }
+    for table in [name.clone(), "leaves_files_$name"] {
+        if postgres() {
+            let found = sql.scalar<i64>("SELECT count(*) FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() AND c.relname=? AND t.tgname='leaves_stream' AND t.tgenabled IN ('O','A')", [sql.text(table)])?
+            if found != 1 { fail .Usage }
+        } else {
+            let found = sql.scalar<i64>("SELECT count(*) FROM sqlite_master WHERE type='trigger' AND tbl_name=? AND name IN (?,?,?)", [
+                sql.text(table), sql.text("leaves_stream_${table}_INSERT"), sql.text("leaves_stream_${table}_UPDATE"), sql.text("leaves_stream_${table}_DELETE")
+            ])?
+            if found != 3 { fail .Usage }
+        }
+    }
+}
+
+priv fn channel_states(include_editors: bool) -> Vec<ChannelState> needs { sql.Db } fails { sql.Error } {
+    let streams = sql.query_as<Stream>("SELECT name, seq FROM leaves_streams", [])?
+    let states: Vec<ChannelState> = []
+    for channel in channels() {
+        if channel.editor && !include_editors { continue }
+        let revision: i64 = 0
+        let count: u64 = 0
+        for stream in streams {
+            if channel.tables.contains(stream.name) {
+                revision += stream.seq
+                count += 1
+            } else if stream.name == ":${channel.name}" {
+                revision += stream.seq
+            }
+        }
+        if count != channel.tables.len() { fail .Usage }
+        states.push(ChannelState { name: channel.name.clone(), editor: channel.editor, revision })
+    }
+    states
+}
+
+// Read the revisions before loading the view data. A concurrent commit will
+// cause a fresh render even if it precedes the WebSocket handshake.
+pub fn live_attributes(names: Vec<str>) -> str needs { sql.Db } fails { sql.Error } {
+    if names.is_empty() || names.len() > 16 { fail .Usage }
+    let states = channel_states(false)?
+    let revisions: Vec<str> = []
+    for name in names {
+        for state in states {
+            if name == state.name { revisions.push("${state.revision}") }
+        }
+    }
+    if revisions.len() != names.len() { fail .Usage }
+    "data-live='${html.escape_attr(std.text.join(names, " "))}' data-revisions='${std.text.join(revisions, " ")}'"
+}
+
+pub fn broadcast(name: str) needs { sql.Db } fails { sql.Error } {
+    for channel in channels() {
+        if channel.name == name {
+            let _ = sql.exec("INSERT INTO leaves_streams (name, seq) VALUES (?,1) ON CONFLICT(name) DO UPDATE SET seq=leaves_streams.seq+1", [sql.text(":$name")])?
+            return
+        }
+    }
+    fail .Usage
+}
+"###

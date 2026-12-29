@@ -7,8 +7,9 @@ pub fn index() -> http.Response needs { sql.Db } {
 }
 
 priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
+    let streams = app.live_attributes(["BoardChannel", "TasksChannel"])?
     let recent = app.cache_read("recent-tasks")? ?? ""
-    let header = "<header data-live><h1>Project board</h1><a class='button' href='/projects/new'>New project</a></header>"
+    let header = "<header $streams><h1>Project board</h1><a class='button' href='/projects/new'>New project</a></header>"
     let shortcut = ""
     let body = ""
     let projects = app.resource_projects.scope().order("name")?.load()?
@@ -27,7 +28,7 @@ priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
                 let path = app.route_project_tasks(project.id).member(task.id)
                 shortcut = "<p><a href='$path'>Open recent task</a></p>"
             }
-            let card = "<a class='task' href='${app.route_project_tasks(project.id).edit_path(task.id)}'>${html.escape_text(task.title)}</a><a href='${app.route_task_notes(task.id).base}'>Task notes</a>"
+            let card = "<a class='task' data-read='${app.route_project_tasks(project.id).member(task.id)}' href='${app.route_project_tasks(project.id).edit_path(task.id)}'>${html.escape_text(task.title)}</a><a href='${app.route_task_notes(task.id).base}'>Task notes</a>"
             if task.done {
                 closed.push(card)
             } else {
@@ -35,7 +36,7 @@ priv fn render() -> http.Response needs { sql.Db } fails { sql.Error } {
                 remaining += 1
             }
         }
-        body.push("<section><header><h2><a href='/projects/${project.id}/edit'>${html.escape_text(project.name)}</a></h2><a href='${app.route_project_tasks(project.id).new_path()}'>Add task to project #${project.id}</a></header>")
+        body.push("<section><header><h2><a data-read='/projects/${project.id}' href='/projects/${project.id}/edit'>${html.escape_text(project.name)}</a></h2><a href='${app.route_project_tasks(project.id).new_path()}'>Add task to project #${project.id}</a></header>")
         let items = notes.remove(project.id) ?? []
         let paths = app.route_project_notes(project.id)
         for note in items {

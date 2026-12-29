@@ -134,6 +134,7 @@ func TestBoard(t *testing.T) {
 		}
 		req.Header.Set("Cookie", cookie)
 		req.Header.Set("X-Leaves-Role", "editor")
+		req.Header.Set("X-Leaves-Poll", "channels")
 		res, err := client.Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -197,6 +198,7 @@ func TestBoard(t *testing.T) {
 	if !strings.Contains(visible, `"title":"Print"`) || strings.Contains(visible, `"title":"Sketch"`) {
 		t.Fatal("nested list returned the wrong tasks")
 	}
+	named := checkChannels(t, ctx, client, gate.host, reader, editor, request, app)
 	ws, _, err := websocket.Dial(ctx, "wss://"+gate.host+"/cable", &websocket.DialOptions{HTTPClient: client, HTTPHeader: http.Header{"Origin": {srv.URL}, "Cookie": {reader}}})
 	if err != nil {
 		t.Fatal(err)
@@ -235,6 +237,7 @@ func TestBoard(t *testing.T) {
 	}
 	request("DELETE", "/session", "", srv.URL, reader, 204)
 	request("GET", "/board", "", "", reader, 401)
+	expectClosed(t, ctx, named)
 	if _, _, err := ws.Read(ctx); err == nil {
 		t.Fatal("socket survived revocation")
 	}

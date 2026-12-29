@@ -1,6 +1,6 @@
 namespace leaves
 
-priv const USAGE: str = r#"Blood on the Leaves 0.14.0
+priv const USAGE: str = r#"Blood on the Leaves 0.15.0
   leaves new DIRECTORY [--database=postgresql|libpq]
   leaves generate scaffold Post title:string body:text published:boolean
   leaves generate model Comment post:references body:text
@@ -10,6 +10,8 @@ priv const USAGE: str = r#"Blood on the Leaves 0.14.0
   leaves generate nested Post Location [--update-only] [--allow-destroy]
   leaves generate scaffold Masthead title:string --singleton
   leaves generate routes [Parent] Resource [--prefix=/api/v1] [--as=name] [--via=association] [--shallow | --singular] [--only=index,show | --except=destroy]
+  leaves generate channel BoardChannel Project Task [--editor-only]
+  leaves broadcast BoardChannel
   leaves generate controller About
   leaves generate job NAME 'SQL_WITH_ONE_PARAMETER'
   leaves jobs:every NAME PAYLOAD INTERVAL_SECONDS | jobs:cancel NAME
@@ -55,6 +57,8 @@ priv fn create(dir: str, adapter: str) needs { std.sys.Fs } fails { std.sys.IoEr
     std.sys.write_text("$dir/app/jobs/queue.blood", JOBS)?
     std.sys.write_text("$dir/app/sessions.blood", SESSIONS)?
     std.sys.write_text("$dir/app/live.blood", LIVE)?
+    std.sys.write_text("$dir/app/channels.blood", STREAMS)?
+    std.sys.write_text("$dir/config/channels.blood", CHANNELS)?
     std.sys.write_text("$dir/app/transactions.blood", TRANSACTIONS)?
     std.sys.write_text("$dir/app/nested.blood", "$NESTED$NESTED_FORMS")?
     std.sys.write_text("$dir/config/nested.blood", NESTED_CONFIG)?
@@ -114,7 +118,7 @@ priv fn execute(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
     }
     let action = args[0]
     if action == "--version" || action == "-v" {
-        std.sys.Stdio.write_out("Leaves 0.14.0\n")?
+        std.sys.Stdio.write_out("Leaves 0.15.0\n")?
         return 0
     }
     if action == "new" && (args.len() == 2 || args.len() == 3) {
@@ -141,6 +145,7 @@ priv fn execute(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
         return 1
     }
     if (action == "generate" || action == "g") && args.len() >= 3 {
+        if args[1] == "channel" && !args[2].contains(":") { return add_channel(args)? }
         if args[1] == "nested" && args.len() >= 4 && !args[2].contains(":") { return nested(args)? }
         if args[1] == "routes" && !args[2].contains(":") { return mount_resource(args)? }
         return scaffold(args)?
@@ -151,7 +156,7 @@ priv fn execute(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
         if adapter != "postgresql" && adapter != "libpq" { fail std.Malformed { at: 0 } }
     }
     let port_flag = (action == "server" || action == "s") && args.len() == 3 && args[1] == "-p"
-    let size: u64 = if action == "jobs:every" || action == "jobs:schedule" || action == "mail:queue" || action == "cache:write" { 4 } else if action == "jobs:cancel" || action == "cache:read" || action == "cache:delete" { 2 } else if action == "jobs:enqueue" || port_flag { 3 } else { 1 }
+    let size: u64 = if action == "jobs:every" || action == "jobs:schedule" || action == "mail:queue" || action == "cache:write" { 4 } else if action == "broadcast" || action == "jobs:cancel" || action == "cache:read" || action == "cache:delete" { 2 } else if action == "jobs:enqueue" || port_flag { 3 } else { 1 }
     if args.len() != size {
         std.sys.Stdio.eprintln(USAGE)
         return 2
@@ -165,7 +170,7 @@ priv fn execute(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
         },
         "server" | "s" => if port_flag { ["run", "--", "server", args[2].clone()] } else { ["run"] },
         "jobs:enqueue" => ["run", "--", action.clone(), args[1].clone(), args[2].clone()],
-        "jobs:cancel" | "cache:read" | "cache:delete" => ["run", "--", action.clone(), args[1].clone()],
+        "broadcast" | "jobs:cancel" | "cache:read" | "cache:delete" => ["run", "--", action.clone(), args[1].clone()],
         "jobs:every" | "cache:write" | "mail:queue" | "jobs:schedule" => ["run", "--", action.clone(), args[1].clone(), args[2].clone(), args[3].clone()],
         "dbconsole" | "mail:deliver" | "mail:export" | "cache:clear" | "jobs:retry" | "jobs:work" | "jobs:status" | "routes" | "about" | "db:verify" | "db:migrate" | "db:migrate:status" | "db:rollback" | "db:seed" | "db:schema:dump" =>
             ["run", "--", action.clone()],

@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.14.0/leaves-0.14.0.zip">Leaves 0.14.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.14.0.zip
-cd leaves-0.14.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.15.0/leaves-0.15.0.zip">Leaves 0.15.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.15.0.zip
+cd leaves-0.15.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -134,7 +134,7 @@ for post in posts {
       <h1>Nested writes</h1>
       <p>Save a post and its comments in one transaction. If any change fails, the database rolls back the entire request.</p>
       <h2>Enable a collection</h2>
-      <p>Start in a new directory with Leaves 0.14. Generate the parent first. The child needs a reference to the parent.</p>
+      <p>Start in a new directory with Leaves 0.15. Generate the parent first. The child needs a reference to the parent.</p>
       <pre>leaves new notebook
 cd notebook
 leaves g scaffold Post title:string body:text
@@ -528,7 +528,7 @@ leaves server -p 3100</pre>
 cd leaves-board
 leaves db:seed
 leaves server -p 3200</pre>
-      <p>Open <a href="http://127.0.0.1:3200/board">the board</a>. Select New project. Add a brief and tasks, then save. Select the project name to edit the project and its brief. Select the brief to edit it separately. Try <code>/api/v1/projects/1/brief</code> for read-only access. Select Open recent task to view a task saved in the last hour. Select an existing task to change its status. The project URL identifies which tasks you can edit there. Try the read-only <a href="http://127.0.0.1:3200/api/v1/tasks">task list</a>. Use <strong>Add note</strong> for a project. Select <strong>Task notes</strong> for a task. The README shows how to close a project with a queued job.</p>
+      <p>Open <a href="http://127.0.0.1:3200/board">the board</a>. Select New project. Add a brief and tasks, then save. Editors can select the project name to edit the project and its brief. Readers can select a project or task to view its details. Select the brief to edit it separately. Try <code>/api/v1/projects/1/brief</code> for read-only access. Select Open recent task to view a task saved in the last hour. Select an existing task to change its status. The project URL identifies which tasks you can edit there. Try the read-only <a href="http://127.0.0.1:3200/api/v1/tasks">task list</a>. Use <strong>Add note</strong> for a project. Select <strong>Task notes</strong> for a task. The README shows how to close a project with a queued job.</p>
       <h2>Import several records</h2>
       <p>Each example accepts a JSON array of new records. Each item has its own <a href="#callbacks">savepoint</a>. The first command imports a post with a location, label and comment. The second imports a project with a note and rejects a second project with the same name.</p>
       <pre>curl http://127.0.0.1:3100/imports/posts \
@@ -582,9 +582,38 @@ python3 scripts/serve.py</pre>
       <h2>Session API</h2>
       <p>POST a URL-encoded <code>user</code> and <code>password</code> to <code>/session</code>. Include the exact HTTPS Origin on all writes. A successful login redirects to the home page. The gateway issues an HttpOnly, Secure, SameSite=Strict cookie for one hour. It limits login attempts by client IP.</p>
       <p>GET <code>/session</code> returns the username, role and a one-time notice after a successful form redirect. DELETE <code>/session</code> signs out and revokes active sockets. A gateway restart clears sessions. The gateway returns 401 for unauthenticated API requests and 403 for forbidden writes. It caps request bodies at 1 MiB. Attachments retain their smaller limit.</p>
-      <h2>Live pages</h2>
-      <p>The board and journal mark read-only views with <code>data-live</code>. The browser connects to <code>/cable</code> over an authenticated WebSocket. The gateway reads a shared revision once per second while clients are connected. A database trigger advances the revision on committed writes, including jobs. Clients receive a number and reload the view on change.</p>
-      <p>Use this on display pages only. Reloading an editor can discard unsaved input. Each instance accepts up to 256 subscriptions. All readers see the same revision. The service coalesces changes and has no message history or per-record subscriptions.</p>
+      <h2>Subscribe to live channels</h2>
+      <p>A channel groups changes that a page needs to follow. The journal uses separate channels for entries and comments. The board follows project changes and task changes through one connection.</p>
+      <p>Generate the Post and Comment scaffolds first. Run these commands in your blog directory.</p>
+      <pre>leaves g channel JournalChannel Post
+leaves g channel CommentsChannel Comment
+leaves g channel ReviewChannel --editor-only
+leaves db:migrate
+leaves db:verify</pre>
+      <p>Check <code>config/channels.blood</code>. Use a unique name that starts with a capital letter and ends in <code>Channel</code>. List each scaffold once. Omit the model names for a channel that only receives manual broadcasts.</p>
+      <h2>Refresh a display page</h2>
+      <p>Use the HTTPS gateway. In the page handler, read the channel revisions before loading the records. Place the attributes on one element. This lets the browser detect a write between rendering and connecting.</p>
+      <pre>let streams = app.live_attributes(["JournalChannel", "CommentsChannel"])?
+let header = "&lt;header $streams&gt;&lt;h1&gt;Journal&lt;/h1&gt;&lt;/header&gt;"</pre>
+      <p>The helper accepts up to 16 channels available to readers. The page reloads when a revision changes. Use this on display pages. Reloading a form can discard unsaved input. A plain <code>data-live</code> attribute retains the earlier site-wide behavior.</p>
+      <p>A database trigger tracks each insert, update and delete for a resource or its attachments. SQL jobs also trigger updates. A rollback cancels the change. Try <code>GET /_leaves/channels</code> to inspect the channel names and revisions available to your session.</p>
+      <h2>Send a manual update</h2>
+      <p>Run <code>leaves broadcast CommentsChannel</code> to refresh pages that follow comments. In application code use <code>app.broadcast("CommentsChannel")?</code>. Call it in the transaction to cancel the notification if the write fails. An unknown channel fails.</p>
+      <h2>Use a JavaScript subscriber</h2>
+      <p>The gateway accepts the <code>actioncable-v1-json</code> WebSocket protocol at <code>/cable</code>. The example uses the Rails JavaScript client in a project that already has it. The built-in pages need no package installation.</p>
+      <pre>import { createConsumer } from "@rails/actioncable"
+
+const consumer = createConsumer("/cable")
+const comments = consumer.subscriptions.create(
+  { channel: "CommentsChannel" },
+  {
+    received({ revision }) { console.log(revision) },
+    rejected() { console.warn("Subscription rejected") }
+  }
+)</pre>
+      <p>Use <code>comments.unsubscribe()</code> to stop one subscription. Use <code>consumer.disconnect()</code> to close the connection. The server sends the current revision as a decimal string after confirmation. It sends a new value when the revision changes. Reconnecting gives the latest value. Multiple writes can produce one update.</p>
+      <p>Each gateway accepts up to 256 sockets and 16 subscriptions per socket. It checks for changes once per second while clients are connected. Sign-out and session expiry close associated sockets. The gateway checks the session role for each subscription. Readers cannot subscribe to <code>ReviewChannel</code>.</p>
+      <p>Only the channel name is supported as a subscription parameter. A channel carries revision numbers. It does not transmit records, accept client actions or keep event history. A role restriction on a channel leaves the access rules for record URLs unchanged.</p>
     </article>
     <article id="recovery">
       <h1>Backup and recovery</h1>
@@ -681,6 +710,9 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.15.0</h2>
+      <p>Register <a href="#access">live channels</a> for one or more resources. Subscribe to several channels on one authenticated WebSocket. The journal and board use separate subscriptions for comments and tasks. Readers can now open project and task details from the board.</p>
+      <p>Back up your 0.14 database. Upgrade the generated server and the gateway together. Run <code>leaves db:migrate</code> and <code>leaves db:verify</code>. The first command installs stream counters and triggers even if it reports zero application migrations. Skip the seed script. Custom apps need a fresh copy of the new templates.</p>
       <h2>0.14.0</h2>
       <p>Use <a href="#models">polymorphic associations</a> to give a label to a post or comment. The board uses the same feature for project and task notes. Both examples support nested forms, JSON requests and batch imports.</p>
       <p>Generate a fresh application to update the router, controllers and forms together. Keep existing migrations and port your custom changes. Back up each 0.13 example database. Run <code>leaves db:migrate</code> to add a table and two indexes. Skip the seed script. Rolling back the table removes its data.</p>

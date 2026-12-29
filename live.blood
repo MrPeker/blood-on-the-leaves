@@ -12,10 +12,12 @@ priv fn prepare_live() needs { sql.Db } fails { sql.Error } {
     } else {
         sql.exec_script("CREATE TABLE IF NOT EXISTS leaves_revision (id INTEGER PRIMARY KEY CHECK(id=1), seq INTEGER NOT NULL); INSERT OR IGNORE INTO leaves_revision VALUES(1,0)")?
     }
+    prepare_streams()?
     let index: u32 = 0
     for path in paths() {
         if index >= RESOURCE_COUNT { break }
         let name = path[1..path.len()]
+        track_resource(name)?
         for table in [name.clone(), "leaves_files_$name"] {
             if postgres() {
                 let _ = sql.exec("CREATE OR REPLACE TRIGGER leaves_change AFTER INSERT OR UPDATE OR DELETE ON \"$table\" FOR EACH ROW EXECUTE FUNCTION leaves_changed()", [])?
@@ -92,21 +94,69 @@ if (location.protocol === 'https:') {
     };
     nav.append(exit);
     if (session.role === 'reader') {
+      for (const link of document.querySelectorAll('a[data-read]')) {
+        link.setAttribute('href', link.dataset.read);
+      }
       document.querySelectorAll("form[method=post],a[href$='/edit'],a[href$='/new']").forEach(el => el.hidden=true);
     }
   }).catch(() => console.warn('Session unavailable'));
-  if (document.querySelector('[data-live]')) {
-    let active = true, last, timer;
-    function connect() {
-      const ws = new WebSocket('wss://'+location.host+'/cable');
-      ws.onmessage = ({data}) => {
-        const {revision} = JSON.parse(data);
-        if (last !== undefined && revision !== last) location.reload();
-        last = revision;
-      };
-      ws.onclose = () => { if (active) timer = setTimeout(connect, 5000); };
-      addEventListener('pagehide', () => {active=false;clearTimeout(timer);ws.close();},{once:true});
+  const live = document.querySelector('[data-live]');
+  if (live) {
+    const channels = new Map();
+    const initial = (live.dataset.revisions || '').split(' ');
+    if (live.dataset.live) {
+      live.dataset.live.split(' ').forEach((channel, i) => {
+        channels.set(JSON.stringify({channel}), initial[i] || undefined);
+      });
     }
+    let active = true, last, timer, socket, heartbeat;
+    function connect() {
+      const url = 'wss://' + location.host + '/cable';
+      const ws = channels.size ? new WebSocket(url, 'actioncable-v1-json') : new WebSocket(url);
+      socket = ws;
+      const check = () => {
+        clearTimeout(heartbeat);
+        heartbeat = setTimeout(() => ws.close(), 15000);
+      };
+      if (channels.size) check();
+      ws.onmessage = ({data}) => {
+        if (!active || socket !== ws) return;
+        const frame = JSON.parse(data);
+        if (!channels.size) {
+          if (last !== undefined && last !== frame.revision) location.reload();
+          last = frame.revision;
+          return;
+        }
+        check();
+        if (frame.type === 'welcome') {
+          for (const identifier of channels.keys()) {
+            ws.send(JSON.stringify({command: 'subscribe', identifier}));
+          }
+        } else if (channels.has(frame.identifier) && frame.message) {
+          const previous = channels.get(frame.identifier);
+          const revision = String(frame.message.revision);
+          channels.set(frame.identifier, revision);
+          if (previous !== undefined && previous !== revision) location.reload();
+        }
+      };
+      ws.onclose = () => {
+        if (socket !== ws) return;
+        clearTimeout(heartbeat);
+        if (active) timer = setTimeout(connect, 5000);
+      };
+    }
+    addEventListener('pagehide', () => {
+      active = false;
+      clearTimeout(timer);
+      clearTimeout(heartbeat);
+      socket.close();
+    });
+    addEventListener('pageshow', event => {
+      if (event.persisted && !active) {
+        active = true;
+        connect();
+      }
+    });
     connect();
   }
 }
