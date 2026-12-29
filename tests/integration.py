@@ -6,9 +6,11 @@ import os
 import secrets
 import socket
 import sqlite3
+import struct
 import subprocess
 import tempfile
 import time
+import zlib
 from contextlib import contextmanager
 from email import policy
 from email.parser import BytesParser
@@ -116,6 +118,83 @@ def check_forms(port):
         client.close()
 
 
+def sample_png(width, height):
+    """Create an RGBA image with a valid checksum for every chunk."""
+
+    def chunk(kind, payload):
+        return (
+            struct.pack(">I", len(payload))
+            + kind
+            + payload
+            + struct.pack(">I", zlib.crc32(kind + payload))
+        )
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    row = b"\0" + b"\x1c\x75\xbf\x80" * width
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", header)
+        + chunk(b"IDAT", zlib.compress(row * height))
+        + chunk(b"IEND", b"")
+    )
+
+
+def png_size(raw):
+    assert raw.startswith(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")
+    return struct.unpack(">II", raw[16:24])
+
+
+def check_variants(port):
+    path = "/posts/1/attachment?variant="
+    file_request(port, "GET", 415, path=path + "thumb")
+    for choice in ("", "crop", "thumb&variant=preview", "thumb&width=1"):
+        file_request(port, "GET", 400, path=path + choice)
+    file_request(port, "PUT", 400, b"wrong", path=path + "thumb")
+    file_request(port, "DELETE", 400, path=path + "preview")
+    assert file_request(port, "GET", 200)[0] == b"saved"
+
+    picture = sample_png(1200, 600)
+    file_request(port, "PUT", 204, picture)
+    before = channel_revisions(port)
+    original, full_tag = file_request(port, "GET", 200)
+    assert original == picture
+    thumb, tag = file_request(
+        port, "GET", 200, path=path + "thumb", **{"If-None-Match": full_tag}
+    )
+    assert tag and tag != full_tag and png_size(thumb) == (160, 80)
+    assert thumb[25] == 6  # preserve transparency
+    assert file_request(
+        port, "GET", 304, path=path + "thumb", **{"If-None-Match": tag}
+    ) == (b"", tag)
+    preview, other = file_request(
+        port, "GET", 200, path=path + "preview", **{"If-None-Match": tag}
+    )
+    assert png_size(preview) == (720, 360) and other and other != tag
+    assert file_request(port, "GET", 200) == (picture, full_tag)
+    assert channel_revisions(port) == before
+    for replacement, size in [
+        ((450, 900), (80, 160)),
+        ((1, 8192), (1, 160)),
+        ((3, 1), (3, 1)),
+    ]:
+        file_request(port, "PUT", 204, sample_png(*replacement))
+        result, updated = file_request(
+            port, "GET", 200, path=path + "thumb", **{"If-None-Match": tag}
+        )
+        assert png_size(result) == size and updated != tag
+    for raw, status in (
+        (picture[:50], 422),
+        (sample_png(8193, 1), 413),
+        (sample_png(2049, 2048), 413),
+    ):
+        file_request(port, "PUT", 204, raw)
+        file_request(port, "GET", status, path=path + "preview")
+        assert file_request(port, "GET", 200)[0] == raw
+    print(
+        "Image sizes, validation, conditional reads, replacement and original bytes passed"
+    )
+
+
 def file_request(
     port, method, expected, data=None, *, path="/posts/1/attachment", **headers
 ):
@@ -137,6 +216,16 @@ def file_request(
                 response.getheader("Content-Security-Policy")
                 == "default-src 'none'; sandbox"
             )
+        if method == "GET" and expected == 200 and "?variant=" in path:
+            assert response.getheader("Content-Type") == "image/png"
+            assert response.getheader("Content-Disposition").startswith("inline;")
+            assert response.getheader("X-Content-Type-Options") == "nosniff"
+            assert (
+                response.getheader("Content-Security-Policy")
+                == "default-src 'none'; sandbox"
+            )
+            if not path.startswith("/_leaves/embeds/"):
+                assert response.getheader("Cache-Control") == "private, no-cache"
         return raw, response.getheader("ETag")
     finally:
         client.close()
@@ -337,7 +426,9 @@ def exercise(directory, **options):
     with server(directory, **options) as port:
         assert request(port, "GET", "/posts/1", 200) == updated
         assert file_request(port, "GET", 200)[0] == b"saved"
+        check_variants(port)
         request(port, "DELETE", "/posts/1", 204)
+        file_request(port, "GET", 404, path="/posts/1/attachment?variant=preview")
         file_request(port, "GET", 404)
         file_request(port, "PUT", 404, b"missing")
         request(port, "DELETE", "/posts/1", 404)

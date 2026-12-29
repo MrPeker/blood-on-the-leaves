@@ -66,6 +66,7 @@ priv fn attachment(req: http.Request) -> http.Response needs { sql.Db } fails { 
     let table = "leaves_files_$name"
     let id = std.num.parse_i64(req.param(0) ?? "") ?? fail .NotFound
     if id <= 0 { fail .NotFound }
+    let variant = requested_variant(req)?
     if req.method() == .Put {
         if media(req) != "application/octet-stream" { fail reject(415) }
         let data = req.body_bytes()
@@ -85,6 +86,7 @@ priv fn attachment(req: http.Request) -> http.Response needs { sql.Db } fails { 
         return http.Response.no_content()
     }
     let data = sql.scalar<Vec<u8>>("SELECT data FROM $table WHERE record_id = ?", [sql.int(id)])?
+    if !variant.is_empty() { return image_variant(req, data.view_of(), variant, "private, no-cache")? }
     let tag = "\"${std.enc.hex_32(std.crypto.sha256(data))}\""
     if req.header("If-None-Match") == .Some(tag.clone()) {
         return http.Response.empty(304).with_header("ETag", tag)

@@ -16,7 +16,7 @@ from http.client import HTTPConnection, HTTPSConnection
 from pathlib import Path
 from urllib.parse import urlencode
 
-from integration import CLI, ENV, build_app, request, server
+from integration import CLI, ENV, build_app, png_size, request, sample_png, server
 from outgoing import verify_receipt
 from postgres import cluster, verify_blog
 
@@ -540,8 +540,12 @@ def verify_service(base, options):
             assert reply.getheader("X-Leaves-Route") is None
             if status == 200 and path.startswith("/_leaves/embeds/"):
                 assert reply.getheader("Cache-Control") == "private, no-store"
-                assert reply.getheader("Content-Type") == "application/octet-stream"
                 assert reply.getheader("X-Content-Type-Options") == "nosniff"
+                if "?variant=" in path:
+                    assert reply.getheader("Content-Type") == "image/png"
+                    assert reply.getheader("Content-Disposition").startswith("inline;")
+                    return raw
+                assert reply.getheader("Content-Type") == "application/octet-stream"
                 assert reply.getheader("Content-Disposition").startswith("attachment;")
                 return raw
             if isinstance(status, tuple):
@@ -773,11 +777,22 @@ def verify_service(base, options):
         call("GET", staged, 401)
         call("GET", staged, 404, reader)
         assert call("GET", staged, 200, editor) == payload
+        photo = call(
+            "POST",
+            "/_leaves/embeds/briefs?name=screen.png",
+            201,
+            editor,
+            sample_png(960, 240),
+        )["url"]
+        thumb = photo + "?variant=thumb"
+        call("GET", thumb, 401)
+        call("GET", thumb, 404, reader)
+        assert png_size(call("GET", thumb, 200, editor)) == (160, 40)
         contenders = [
             call("POST", "/projects", 201, editor, {"name": f"Upload {i}"})
             for i in (1, 2)
         ]
-        claim = {"summary": f"![Report]({staged})"}
+        claim = {"summary": f"![Report]({staged}) ![Screen]({photo})"}
         with ThreadPoolExecutor(2) as clients:
             results = list(
                 clients.map(
@@ -793,12 +808,18 @@ def verify_service(base, options):
             )
         assert sorted(results) == [201, 409]
         assert call("GET", staged, 200, reader) == payload
+        assert png_size(call("GET", photo + "?variant=preview", 200, reader)) == (
+            720,
+            180,
+        )
         for contender in contenders:
             url = f"/projects/{contender['id']}"
             if call("GET", url + "/brief", (200, 404), reader) == 200:
                 call("DELETE", url + "/brief", 204, editor)
             call("DELETE", url, 204, editor)
         call("GET", staged, 404, editor)
+        call("GET", thumb, 404, reader)
+        call("GET", thumb, 404, editor)
         attached = call("POST", upload, 201, editor, payload)["url"]
         patch = {"summary": f"Run release checks ![Notes]({attached})"}
         call("PATCH", singular, 200, editor, patch)

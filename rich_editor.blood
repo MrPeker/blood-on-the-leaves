@@ -340,7 +340,7 @@ const activateRichFields = (() => {
             if (filePath.exec(url.url)[1] === 'i') {
               const image = element('img');
               image.alt = url.caption;
-              image.src = url.url;
+              image.src = url.url + '?variant=thumb';
               file.append(image);
             }
             const remove = element('button');

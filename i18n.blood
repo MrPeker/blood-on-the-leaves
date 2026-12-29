@@ -115,7 +115,7 @@ priv fn builtin_message(locale: Locale, key: str) -> Option<str> {
         "rich.detach" => ("Remove file", "Dosyayı kaldır"),
         "rich.sending" => ("Uploading files…", "Dosyalar yükleniyor…"),
         "rich.failed" => ("Upload failed. Try again.", "Yükleme başarısız oldu. Tekrar deneyin."),
-        "rich.size" => ("Choose a nonempty file up to 512 KiB.", "En çok 512 KiB boyutunda boş olmayan bir dosya seçin."),
+        "rich.size" => ("Choose a nonempty file up to 512 KiB. Images can have up to 4,194,304 pixels and 8,192 pixels per side.", "En çok 512 KiB boyutunda boş olmayan bir dosya seçin. Görsel en fazla 4.194.304 piksel, her kenarı en fazla 8.192 piksel olabilir."),
         "rich.unsupported" => ("Use PNG, JPEG, GIF, WebP, TXT, CSV, JSON, PDF, ZIP or BIN. Check the file name and contents.", "PNG, JPEG, GIF, WebP, TXT, CSV, JSON, PDF, ZIP veya BIN kullanın. Dosya adını ve içeriğini kontrol edin."),
         "rich.denied" => ("Sign in as an editor to upload files.", "Dosya yüklemek için düzenleyici olarak giriş yapın."),
         "rich.link" => ("Link", "Bağlantı"),

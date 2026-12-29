@@ -11,7 +11,7 @@ from http.client import HTTPSConnection
 from pathlib import Path
 from urllib.parse import urlencode
 
-from integration import CLI, ENV
+from integration import CLI, ENV, png_size, sample_png
 from libpq import GATEWAY, local_port, monitor, psql, service
 from postgres import cluster
 
@@ -200,7 +200,7 @@ def verify(base, databases, settings, replica, switch, name):
                 return res.getheader("Set-Cookie").split(";")[0]
             if html:
                 return raw.decode()
-            if path.endswith("/attachment"):
+            if path.partition("?")[0].endswith("/attachment"):
                 return raw
             return json.loads(raw) if raw and status < 300 else None
         finally:
@@ -315,6 +315,12 @@ def verify(base, databases, settings, replica, switch, name):
         call("PUT", attachment, 204, editor, b"\x00file\xff")
         caught_up(primary, secondary)
         assert check_read(attachment) == b"\x00file\xff"
+        picture = sample_png(900, 600)
+        call("PUT", attachment, 204, editor, picture)
+        caught_up(primary, secondary)
+        assert png_size(check_read(attachment + "?variant=preview")) == (540, 360)
+        assert png_size(check_read(attachment + "?variant=thumb")) == (160, 107)
+        assert check_read(attachment) == picture
         # A reader permission error after dispatch must never retry as the writer.
         psql(primary, f"REVOKE SELECT ON {parent} FROM leaf_reader")
         caught_up(primary, secondary)

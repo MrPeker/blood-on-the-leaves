@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.63.0/leaves-0.63.0.zip">Leaves 0.63.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.63.0.zip
-cd leaves-0.63.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.64.0/leaves-0.64.0.zip">Leaves 0.64.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.64.0.zip
+cd leaves-0.64.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -155,7 +155,8 @@ leaves server</pre>
       <p>Place the cursor in the editor. Choose <strong>Attach files</strong> and select one or more files. You can also paste or drop files. Wait for the upload to finish. Save the record to keep the files. Open the record to view images or download a file.</p>
       <p>Choose the remove button beside a file to detach it. Use <strong>Undo</strong> to restore it before saving. Saving deletes files that you removed. Deleting a record removes all its embedded files. The separate <a href="#attachments">record attachment</a> keeps its own API.</p>
       <p>Each field accepts up to 32 attachments. Each file must contain 1 to 524288 bytes (512 KiB). Use a file name of up to 96 ASCII letters, digits, spaces, underscores, hyphens and periods. Avoid leading or trailing spaces or periods and consecutive periods.</p>
-      <p>PNG, JPEG, GIF and WebP files display inline after a signature check. TXT, CSV, JSON, PDF, ZIP and BIN files download as binary data. Leaves does not scan files for malware. Use trusted files.</p>
+      <p>Leaves checks the extension, file signature and image data for PNG, JPEG, GIF and WebP uploads. TXT, CSV, JSON, PDF, ZIP and BIN files download as binary data. Leaves does not scan files for malware. Use trusted files.</p>
+      <p>The editor shows a thumbnail. Saved posts and briefs show a preview. Select the image to download the original. Keep the original URL in the source. Use images with up to 4,194,304 pixels and 8,192 pixels per side. See <a href="#attachments">image variants</a> for sizes and error codes.</p>
       <h2>Upload from a client</h2>
       <p>To try this in the local notebook, send the file bytes first. Use the resource name from the main route. Journal uses <code>posts</code>. Board uses <code>briefs</code>, including for briefs on the project form.</p>
       <pre>printf 'Meet at the bridge' | curl --fail --data-binary @- \
@@ -184,6 +185,7 @@ let plain = app.rich_text_plain(post.body)</pre>
       <h2>Upgrade an existing application</h2>
       <p>Back up your data. Check the rendering of existing link markup, double underscores, double tildes, line prefixes and backslashes. Escape markers that must stay literal. The JSON field stays a string. Each rich text model needs a file table.</p>
       <p>Generate a fresh project with the same adapter. Merge <code>app/views/layout.blood</code>, <code>app/i18n.blood</code>, <code>app/nested.blood</code>, <code>app/assets/javascripts/leaves.js</code> and the base styles from <code>app/assets/stylesheets/application.css</code>. Keep your custom styles and translations.</p>
+      <p>Add the <code>image</code> dependency from the new <code>package.blood</code>. Run <code>blood pkg lock</code>. Copy <code>app/variants.blood</code> and merge <code>app/attachments.blood</code>.</p>
       <p>Stop old writers. Copy <code>app/rich_files.blood</code> and merge <code>main.blood</code>, <code>app/routing.blood</code> and <code>db/database.blood</code>. Merge the generated model writes, controller form reader and field definitions. For each rich text model, add the <code>rich_table</code> setting from the new create migration to the original migration. Keep the existing SQL, version and name.</p>
       <p>Run <code>leaves assets:precompile</code> and rebuild. Run <code>leaves db:migrate</code> even if the migration count stays at zero. This creates the file tables. Run <code>leaves db:verify</code> and test a saved record before restart. Older writers do not maintain file references.</p>
     </article>
@@ -1703,7 +1705,18 @@ curl -f "$url" -o copy.txt
 cmp notes.txt copy.txt
 curl -i -X DELETE "$url"</pre>
       <p>Use raw bytes. Empty files return 422. The limit is 512 KiB. Larger requests return 413. Uploads and deletions return 204. A missing file returns 404. GET sends an attachment response and an ETag. Repeat the request with a matching <code>If-None-Match</code> header to receive 304.</p>
-      <p>The application database stores the file. Deleting the parent record also deletes its file. All clients with access to the record can change the file. Use trusted local files only.</p>
+      <p>The application database stores the file. Deleting the parent record also deletes its file. The HTTPS gateway requires an editor session for writes. Use trusted local files only.</p>
+      <h2>Image variants</h2>
+      <p>A variant is a resized copy. Try a PNG, JPEG, GIF or WebP file of up to 512 KiB. Set <code>url</code> as above. The PUT replaces the attachment.</p>
+      <pre>curl -f -X PUT "$url" -H 'Content-Type: application/octet-stream' --data-binary @photo.jpg
+curl -f "$url?variant=thumb" -o thumb.png
+curl -f "$url?variant=preview" -o preview.png
+curl -f "$url" -o original.jpg
+cmp photo.jpg original.jpg</pre>
+      <p>Use <code>?variant=thumb</code> for a thumbnail up to 160 × 160 pixels. Use <code>?variant=preview</code> for a preview up to 720 × 360 pixels. A 960 × 480 photo produces 160 × 80 and 720 × 360 images. Leaves keeps the aspect ratio and never enlarges the image.</p>
+      <p>Both options also work on <a href="#rich-text">embedded image URLs</a>. The same access rules apply to each copy and the original. Keep the original URL in the saved text. Each GET checks access and reads the current file. Leaves generates a PNG on demand without a database write. Use the ETag of the requested size for conditional requests.</p>
+      <p>The PNG shows the first frame and preserves transparency. Rotate photos before upload. Leaves ignores camera rotation metadata. Use at most 4,194,304 pixels and 8,192 pixels per side. The decoder also limits file complexity.</p>
+      <p>An unknown or repeated variant returns 400. A file of the wrong type returns 415. Invalid image data returns 422. Images over the pixel limits return 413. The same image limits apply when you upload an embedded image. You can still download an existing original that exceeds these limits.</p>
     </article>
     <article id="sessions">
       <h1>Sessions</h1>
@@ -2497,6 +2510,9 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.64.0</h2>
+      <p>Request <a href="#attachments">image variants</a> for attachments and embedded images. Journal and Board use thumbnails in the editor and previews on saved pages. Select a preview to download the original.</p>
+      <p>Keep the 0.63 schema. Follow the <a href="#rich-text">rich text upgrade steps</a> to add the image package and handlers. Rebuild the assets and server. Test previously uploaded images against the new limits.</p>
       <h2>0.63.0</h2>
       <p><a href="#bulk">Import records by primary ID or unique index name</a>. Journal and Board accept both options for topic contexts and member roles. The standard forms keep matching the two references.</p>
       <p>Version 0.63 uses the 0.62 schema. Update <code>app/inserts.blood</code> and the generated insert methods in each model. Merge the link import controller in both examples. Rebuild and run <code>leaves db:verify</code>.</p>

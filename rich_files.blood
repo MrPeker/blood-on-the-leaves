@@ -71,14 +71,8 @@ priv fn rich_media(filename: str, data: [u8]) -> str {
         || name.ends_with(".pdf") || name.ends_with(".bin") || name.ends_with(".zip") {
         return "application/octet-stream"
     }
-    if data.len < 12 { return "" }
-    let header = std.enc.hex_str(data[0..12])
-    let kind = mail_media(name)
-    if kind == "image/png" && header.starts_with("89504e470d0a1a0a") { return kind }
-    if kind == "image/jpeg" && header.starts_with("ffd8ff") { return kind }
-    if kind == "image/gif" && (header.starts_with("474946383761") || header.starts_with("474946383961")) { return kind }
-    if kind == "image/webp" && header.starts_with("52494646") && header.ends_with("57454250") { return kind }
-    ""
+    let kind = raster_type(data)
+    if kind == mail_media(name) { kind } else { "" }
 }
 
 @derive(std.Json)
@@ -102,6 +96,7 @@ priv fn rich_file(req: http.Request, gateway: bool) -> http.Response needs { sql
         if pairs.len() != 1 || !mail_filename(filename) { fail reject(422) }
         let kind = rich_media(filename, data)
         if kind.is_empty() { fail reject(415) }
+        if kind.starts_with("image/") { let _ = read_image(data)? }
         let prefix = if kind.starts_with("image/") { "i" } else { "f" }
         let bytes = std.sys.Random.bytes(32) ?? fail reject(500)
         let token = "$prefix${std.enc.hex_str(bytes)}"
@@ -115,6 +110,11 @@ priv fn rich_file(req: http.Request, gateway: bool) -> http.Response needs { sql
     let editor = !gateway || req.header("X-Leaves-Role") == .Some("editor")
     let draft = if editor { " OR expires > ${epoch()}" } else { "" }
     let file = sql.query_one<RichDownload>("SELECT filename, media, data FROM $table WHERE token=? AND (record_id IS NOT NULL$draft)", [sql.text(token)])?
+    let variant = requested_variant(req)?
+    if !variant.is_empty() {
+        if !file.media.starts_with("image/") { fail reject(415) }
+        return image_variant(req, file.data.view_of(), variant, "private, no-store")?
+    }
     let disposition = if file.media.starts_with("image/") { "inline" } else { "attachment" }
     http.Response.bytes(200, move file.data).with_content_type(file.media)
         .with_header("Content-Disposition", "$disposition; filename=\"${file.filename}\"")

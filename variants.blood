@@ -1,0 +1,65 @@
+namespace leaves
+
+priv const VARIANTS: str = r###"namespace app
+
+priv fn raster_type(data: [u8]) -> str {
+    if data.len < 12 { return "" }
+    let header = std.enc.hex_str(data[0..12])
+    if header.starts_with("89504e470d0a1a0a") { return "image/png" }
+    if header.starts_with("ffd8ff") { return "image/jpeg" }
+    if header.starts_with("474946383761") || header.starts_with("474946383961") { return "image/gif" }
+    if header.starts_with("52494646") && header.ends_with("57454250") { return "image/webp" }
+    ""
+}
+
+priv fn read_image(data: [u8]) -> image.Image fails { http.Answered } {
+    let caps = image.Caps { max_pixels: 4194304, max_chunks: 1024 }
+    let header = image.inspect(data, caps) catch {
+        image.Error.PixelLimit { .. } => fail reject(413),
+        _ => fail reject(422),
+    }
+    if header.w > 8192 || header.h > 8192 { fail reject(413) }
+    image.decode(data, caps) ?? fail reject(422)
+}
+
+// The URL selects a preset. Do not accept arbitrary resize parameters.
+priv fn requested_variant(req: http.Request) -> str fails { http.Answered } {
+    let pairs = query(req)?
+    let name = http.Form.get_cloned(pairs, "variant") ?? return ""
+    if req.method() != .Get || pairs.len() != 1 || (name != "thumb" && name != "preview") { fail reject(400) }
+    name
+}
+
+priv fn variant_png(data: [u8], name: str) -> Vec<u8> fails { http.Answered } {
+    let src = read_image(data)?
+    let (width, height) = if name == "thumb" { (160u32, 160u32) } else { (720u32, 360u32) }
+    if src.w <= width && src.h <= height { return image.png_encode(src) ?? fail reject(500) }
+    let w = width
+    let h = height
+    if src.w * height > src.h * width {
+        h = (src.h * width + src.w / 2) / src.w
+        if h == 0 { h = 1 }
+    } else {
+        w = (src.w * height + src.h / 2) / src.h
+        if w == 0 { w = 1 }
+    }
+    let scaled = image.resize(src, w, h) ?? fail reject(500)
+    image.png_encode(scaled) ?? fail reject(500)
+}
+
+// Both routes check the owner and load the original before handling a validator.
+// Reads must also work on a read-only standby.
+priv fn image_variant(req: http.Request, data: [u8], name: str, policy: str) -> http.Response fails { http.Answered } {
+    if raster_type(data).is_empty() { fail reject(415) }
+    let png = variant_png(data, name)?
+    let tag = "\"$name-${std.enc.hex_32(std.crypto.sha256(png))}\""
+    if req.header("If-None-Match") == .Some(tag.clone()) {
+        return http.Response.empty(304).with_header("ETag", tag).with_header("Cache-Control", policy)
+    }
+    http.Response.bytes(200, move png).with_content_type("image/png")
+        .with_header("Content-Disposition", "inline; filename=$name.png")
+        .with_header("X-Content-Type-Options", "nosniff")
+        .with_header("Content-Security-Policy", "default-src 'none'; sandbox")
+        .with_header("Cache-Control", policy).with_header("ETag", tag)
+}
+"###

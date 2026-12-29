@@ -12,7 +12,7 @@ Start with an empty directory. Record the generator commands, the request and th
 | --- | --- | --- |
 | Commands and file generation | `main.blood`, `scaffold.blood` | `make check` |
 | Development server and browser refresh | `development.blood`, `dev_client.blood`, `server.blood`, `libpq.blood` | `make test-reload` and `make test-libpq` |
-| Rich text rendering, editing and forms | `rich_text.blood`, `rich_editor.blood`, `rich_files.blood`, `views.blood`, `live.blood`, `models.blood`, `nested.blood`, `i18n.blood` | `make test`, `make test-examples`, `make test-postgres` and the browser test below |
+| Rich text rendering, editing and forms | `rich_text.blood`, `rich_editor.blood`, `rich_files.blood`, `services.blood`, `variants.blood`, `views.blood`, `live.blood`, `models.blood`, `nested.blood`, `i18n.blood` | `make test`, `make test-examples`, `make test-postgres` and the browser test below |
 | Browser assets and caching | `assets.blood`, `asset_*.blood`, `gateway/main.go`, `tests/asset_pipeline.py` | `make test` and `make test-production` |
 | Database setup and migration commands | `main.blood`, `server.blood`, `live.blood`, `tests/integration.py`, `tests/postgres.py` | `make test`, `make test-postgres`, `make test-libpq` and `make test-clusters` |
 | Models, HTML, HTTP, migrations and jobs | Root Blood templates | `make test` |

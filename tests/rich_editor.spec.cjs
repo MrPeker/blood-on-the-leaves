@@ -284,8 +284,16 @@ test('insert an image and a file, retry a failed save and detach with undo', asy
     const title = page.locator('[name=title]');
     const save = () => page.getByRole('button',{name:'Save',exact:true}).click();
     const file = {name:'guide.txt', mimeType:'text/plain', buffer:Buffer.from('Draft instructions')};
-    const image = {name:'pond.png', mimeType:'image/png', buffer:Buffer.from(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')};
+    const png = await page.evaluate(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 960;
+      canvas.height = 480;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = 'rgba(28,117,191,0.5)';
+      ctx.fillRect(0,0,960,480);
+      return canvas.toDataURL().split(',')[1];
+    });
+    const image = {name:'pond.png', mimeType:'image/png', buffer:Buffer.from(png,'base64')};
     const choose = async files => {
       const chooser = page.waitForEvent('filechooser');
       await page.getByRole('button',{name:'Attach files'}).first().click();
@@ -299,7 +307,8 @@ test('insert an image and a file, retry a failed save and detach with undo', asy
     await choose([image,file]);
     await expect(box.locator('.rich-attachment')).toHaveCount(2);
     await expect(box.getByRole('img',{name:'pond.png'})).toBeVisible();
-    await expect.poll(() => box.locator('img').evaluate(el => el.naturalWidth)).toBe(1);
+    await expect(box.locator('img')).toHaveAttribute('src',/\?variant=thumb$/);
+    await expect.poll(() => box.locator('img').evaluate(el => [el.naturalWidth,el.naturalHeight])).toEqual([160,80]);
     await page.keyboard.insertText(' End');
     const source = await field.inputValue();
     expect(source).toMatch(/^Report !\[pond\.png\]\(\/_leaves\/embeds\/posts\/i[a-f0-9]{64}\)!\[guide\.txt\]\(\/_leaves\/embeds\/posts\/f[a-f0-9]{64}\) End$/);
@@ -313,6 +322,14 @@ test('insert an image and a file, retry a failed save and detach with undo', asy
     await expect(page).toHaveURL(base + '/posts/1');
     await expect(page.locator('dd .rich-file span')).toHaveText(['pond.png','guide.txt']);
     await expect(page.locator('dd img')).toHaveAttribute('alt','pond.png');
+    const original = await page.locator('dd a.rich-file').first().getAttribute('href');
+    await expect(page.locator('dd img')).toHaveAttribute('src',original + '?variant=preview');
+    await expect.poll(() => page.locator('dd img').evaluate(el => [el.naturalWidth,el.naturalHeight])).toEqual([720,360]);
+    const originalDownload = page.waitForEvent('download');
+    await page.locator('dd img').click();
+    const photo = await originalDownload;
+    expect(photo.suggestedFilename()).toBe(image.name);
+    expect(fs.readFileSync(await photo.path())).toEqual(image.buffer);
     const target = await page.locator('dd a.rich-file').last().getAttribute('href');
     const download = page.waitForEvent('download');
     await page.locator('dd a.rich-file').last().click();

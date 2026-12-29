@@ -110,7 +110,7 @@ priv fn rich_inline(text: str, level: u64, markup: bool, mut refs: Vec<str>, lin
                     let caption = rich_literal(text[left+1..label], false)
                     if markup {
                         out.push("<a class='rich-file' href='$url' download>")
-                        if kind == "image" { out.push("<img loading='lazy' src='$url' alt='${html.escape_attr(caption)}'>") }
+                        if kind == "image" { out.push("<img loading='lazy' src='$url?variant=preview' alt='${html.escape_attr(caption)}'>") }
                         out.push("<span>${html.escape_text(caption)}</span></a>")
                     } else { out.push(caption) }
                 }

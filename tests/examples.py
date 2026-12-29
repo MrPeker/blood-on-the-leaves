@@ -22,8 +22,10 @@ from integration import (
     ENV,
     channel_revisions,
     file_request,
+    png_size,
     record_revision,
     request,
+    sample_png,
     server,
 )
 from outgoing import verify_receipt
@@ -1027,7 +1029,15 @@ def check_rich_files(app, options):
             assert result["filename"] == name
             return result["url"]
 
+        file_request(port, "POST", 422, image[:39], path=endpoint + "broken.png")
+        file_request(port, "POST", 413, sample_png(1, 8193), path=endpoint + "tall.png")
         photo = stage("map.png", image)
+        small = photo + "?variant=thumb"
+        preview = photo + "?variant=preview"
+        assert png_size(file_request(port, "GET", 200, path=small)[0]) == (1, 1)
+        file_request(port, "GET", 400, path=photo + "?variant=other")
+        hidden = stage("file.bin", image)
+        file_request(port, "GET", 415, path=hidden + "?variant=preview")
         target = stage("book.bin", content)
         assert file_request(port, "GET", 200, path=photo)[0] == image
         draft = f"**Index** ![Plan & map]({photo})\n![Book]({target})"
@@ -1054,15 +1064,20 @@ def check_rich_files(app, options):
         for url in (feed, detail):
             markup = page(port, url)
             assert f"<a class='rich-file' href='{photo}' download>" in markup
-            assert f"src='{photo}' alt='Plan &amp; map'" in markup
+            assert f"src='{preview}' alt='Plan &amp; map'" in markup
             assert f"href='{target}' download><span>Book</span>" in markup
         assert file_request(port, "GET", 200, path=target)[0] == content
+        raw, tag = file_request(port, "GET", 200, path=preview)
+        assert tag and png_size(raw) == (1, 1)
+        file_request(port, "GET", 304, path=preview, **{"If-None-Match": tag})
+        file_request(port, "GET", 415, path=target + "?variant=thumb")
         request(port, "PATCH", detail, 409, {field: f"![Missing]({missing})"})
         assert request(port, "GET", detail, 200)[field] == draft
         assert file_request(port, "GET", 200, path=photo)[0] == image
         assert request(port, "PATCH", detail, 200, {field: saved[field]}) == saved
         file_request(port, "GET", 404, path=target)
         file_request(port, "GET", 404, path=photo)
+        file_request(port, "GET", 404, path=preview, **{"If-None-Match": tag})
     print(
         f"{app.name} embedded image, file limits, retries, rollback, restart and cleanup passed"
     )

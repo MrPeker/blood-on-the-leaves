@@ -1,6 +1,6 @@
 # Project board
 
-An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.63 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
+An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.64 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
 Run these commands from this directory.
 
@@ -37,7 +37,9 @@ Select a word and press Ctrl+K (Command+K on a Mac). Enter `/board` and choose *
 
 In the brief editor, choose **Attach files**. Select a small PNG image and a text file. Save and open the home page. Check the image and download the text file. Edit the brief again. Remove one file and choose **Undo** to restore it before saving.
 
-Each file can use up to 512 KiB. A failed save keeps the draft files for a retry within 24 hours. A successful save deletes files you removed from the brief. The [upload API](https://leaves.mrpeker.com/docs#rich-text) uses `POST /_leaves/embeds/briefs?name=notes.txt`.
+Try a 960 × 480 image. The editor shows a 160 × 80 thumbnail. The saved page shows a 720 × 360 preview. Select the preview to download the original. Keep the original URL in **Source**. Use the [image variants](https://leaves.mrpeker.com/docs#attachments) only for display.
+
+Use PNG, JPEG, GIF or WebP with at most 4,194,304 pixels and 8,192 pixels per side. Each file can use up to 512 KiB. A failed save keeps the draft files for a retry within 24 hours. A successful save deletes files you removed from the brief. The [upload API](https://leaves.mrpeker.com/docs#rich-text) uses `POST /_leaves/embeds/briefs?name=notes.txt`.
 
 Open [the saved record](http://127.0.0.1:3000/projects/1/brief). Check the formatting. Edit it again and choose **Source** to see the stored text. Use **Source** again to return to the [visual editor](https://leaves.mrpeker.com/docs#rich-text).
 
@@ -740,7 +742,9 @@ The browser resumes the same subscription within the same session. The database 
 
 ### Upgrade the application
 
-Stop workers. Back up the database. Update the application, launcher and gateway together to 0.63. Update `app/inserts.blood`, the generated model methods and `app/controllers/import_links.blood` together. Rebuild the application. Version 0.63 keeps the 0.62 schema.
+Stop workers. Back up the database. Update the application, launcher and gateway together to 0.64. Keep the 0.63 schema. Update `package.blood` and `package.lock` for the Blood `image` package. Include `app/variants.blood` and merge the attachment handlers, layout, translations and browser script. Run `leaves assets:precompile` and rebuild. Check existing images and downloads.
+
+For versions before 0.63, update `app/inserts.blood`, the generated model methods and `app/controllers/import_links.blood` together. Rebuild the application. Version 0.63 keeps the 0.62 schema.
 
 For versions before 0.62, review existing text for links. Escape the opening bracket in `\[text](/path)` to display the markup literally. Keep the original migration SQL. Include the new `rich_table` setting in the migration that creates `briefs`. Rebuild and run `./app-server db:migrate` to create `leaves_rich_briefs`. Run `./app-server db:verify` before restart.
 
