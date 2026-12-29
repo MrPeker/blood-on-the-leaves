@@ -120,11 +120,20 @@ def relay(env, *, mode="starttls", result="ok", sender=FROM, recipient=TO):
                 reply(b"235 ok")
                 expect(f"MAIL FROM:<{sender}>".encode())
                 reply(b"250 sender")
-                expect(f"RCPT TO:<{recipient}>".encode())
-                if result == "refused":
-                    reply(b"550 recipient unavailable")
-                    return
-                reply(b"250 recipient")
+                targets = [recipient] if isinstance(recipient, str) else recipient
+                for index, address in enumerate(targets):
+                    expect(f"RCPT TO:<{address}>".encode())
+                    if result == "refused" or (
+                        index == 1 and result in ("second-refused", "second-later")
+                    ):
+                        if result == "second-later":
+                            reply(b"451 temporarily unavailable")
+                        else:
+                            reply(b"550 recipient unavailable")
+                        # The worker must abandon the whole transaction before DATA.
+                        assert reader.read(1) == b""
+                        return
+                    reply(b"250 recipient")
                 expect(b"DATA")
                 reply(b"354 start")
                 data = bytearray()
@@ -345,7 +354,7 @@ def verify(app, folder):
             timeout=35,
             check=False,
         )
-        for value in (password, TO, "Private body"):
+        for value in (password, TO, "Private body", "archive@example.invalid"):
             assert value.encode() not in proc.stderr + proc.stdout
         assert (proc.returncode == 0) == ok, (args[0], proc.stderr)
         return proc.stdout
@@ -477,7 +486,7 @@ def verify(app, folder):
         finally:
             service.terminate()
             _, logs = service.communicate(timeout=45)
-            for value in (password, TO, "Private body"):
+            for value in (password, TO, "Private body", "archive@example.invalid"):
                 assert value.encode() not in logs
             assert not service.returncode, logs
     (receipt,) = letters
@@ -527,6 +536,82 @@ def verify(app, folder):
         p.get_payload(decode=True) for p in report.walk() if not p.is_multipart()
     ] == [p.get_payload(decode=True) for p in expected.walk() if not p.is_multipart()]
     assert run("mail:status", env=isolated) == b"ID State\n"
+    team = [
+        TO,
+        "tom@example.invalid",
+        "eli@example.invalid",
+        "archive@example.invalid",
+        "copy@example.invalid",
+    ]
+    group = (
+        "mail:enqueue",
+        "activity_mailer/report",
+        ", ".join(team[:2]),
+        "11,23",
+        "--cc=" + team[2],
+        "--bcc=" + ",".join(team[3:]),
+    )
+    run(*group, env=isolated)
+    run("mail:export", env=isolated)
+    saved = (app / "tmp/mail/2.eml").read_bytes()
+    assert b"Bcc:" not in saved and all(
+        address.encode() not in saved for address in team[3:]
+    )
+    with sqlite3.connect(isolated["LEAVES_DATABASE"]) as db:
+        raw, envelope, state = db.execute(
+            "SELECT message, envelope, claimed FROM leaves_mail WHERE id=2"
+        ).fetchone()
+        assert raw.encode() == saved and state == 4
+        assert all(address in envelope for address in team)
+    for result, state in (("second-later", "pending"), ("second-refused", "failed")):
+        with relay(isolated, result=result, recipient=team) as (env, letters):
+            run("mail:work", env=env, ok=False)
+        assert not letters
+        assert run("mail:status", env=isolated) == f"ID State\n2 {state}\n".encode()
+    run("mail:work", env=isolated)
+    run("mail:retry", "2", env=isolated)
+    with relay(isolated, recipient=team, result="lost") as (env, letters):
+        run("mail:work", env=env, ok=False)
+    assert len(letters) == 1
+    assert run("mail:status", env=isolated) == b"ID State\n2 held\n"
+    run("mail:work", env=isolated)
+    run("mail:retry", "2", env=isolated)
+    with (
+        relay(isolated, recipient=team) as (env, letters),
+        ThreadPoolExecutor(2) as pool,
+    ):
+        list(pool.map(lambda _: run("mail:work", env=env), range(2)))
+    (sent,) = letters
+    assert [a.addr_spec for a in sent["To"].addresses] == team[:2]
+    assert [a.addr_spec for a in sent["Cc"].addresses] == team[2:3]
+    assert "Bcc" not in sent
+    assert all(address.encode() not in sent.as_bytes() for address in team[3:])
+    assert [
+        p.get_payload(decode=True) for p in sent.walk() if not p.is_multipart()
+    ] == [p.get_payload(decode=True) for p in expected.walk() if not p.is_multipart()]
+    assert run("mail:status", env=isolated) == b"ID State\n"
+    run(
+        "mail:queue",
+        "",
+        "Blind",
+        "Hidden",
+        "--bcc=" + team[-2],
+        "--bcc=" + team[-1],
+        env=isolated,
+    )
+    with relay(isolated, mode="implicit", recipient=team[-2:]) as (env, letters):
+        run("mail:deliver", env=env)
+    (hidden,) = letters
+    assert (
+        str(hidden["To"]) == "undisclosed-recipients:;"
+        and not hidden["Cc"]
+        and not hidden["Bcc"]
+    )
+    assert all(address.encode() not in hidden.as_bytes() for address in team[-2:])
+    assert run("mail:status", env=isolated) == b"ID State\n"
+    print(
+        "SMTP group delivery, privacy, refusal before DATA, recovery and concurrent claim passed"
+    )
     print("Preview, production queue, exported file and SMTP payloads match")
     print(
         "Local ingress, deduplication, transaction, reply suppression and scheduled SMTP delivery passed"

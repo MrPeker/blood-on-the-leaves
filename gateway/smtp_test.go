@@ -52,8 +52,8 @@ const testLetter = "To: ada@example.invalid\r\nSubject: =?UTF-8?B?w4dheQ==?=\r\n
 func TestSMTPEnvelope(t *testing.T) {
 	c := smtpSettings{from: "sender@example.invalid"}
 	body := "Çay\r\n.\r\nBcc: extra@example.invalid\r\n" + strings.Repeat("ü", 500) + "\r\n"
-	letter, err := c.letter(strings.NewReader(testLetter + body))
-	if err != nil || letter.to != mailFrom || letter.from != c.from || !isASCII(letter.data) {
+	letter, err := c.letter(strings.NewReader(testLetter+body), false)
+	if err != nil || len(letter.to) != 1 || letter.to[0] != mailFrom || letter.from != c.from || !isASCII(letter.data) {
 		t.Fatal("invalid envelope", err)
 	}
 	msg, err := mail.ReadMessage(bytes.NewReader(letter.data))
@@ -74,7 +74,7 @@ func TestSMTPEnvelope(t *testing.T) {
 		strings.Replace(testLetter, mailFrom, "ada@example.invalid, other@example.invalid", 1),
 		strings.Replace(testLetter, "w4dheQ==", "Cg==", 1), testLetter + "bad\x00text", testLetter + strings.Repeat("x", maxLetter),
 	} {
-		if _, err := c.letter(strings.NewReader(bad)); err == nil {
+		if _, err := c.letter(strings.NewReader(bad), false); err == nil {
 			t.Fatal("accepted unexpected header or invalid content")
 		}
 	}
@@ -111,7 +111,7 @@ func TestSMTPMultipart(t *testing.T) {
 	mixed := "Content-Type: " + mailMixed + "\r\n\r\n--=_Leaves_mixed\r\n" + message + file + "--=_Leaves_mixed--\r\n"
 	for _, content := range []string{message, mixed} {
 		for _, extra := range []string{"", receipt} {
-			got, err := c.letter(strings.NewReader(header + extra + content))
+			got, err := c.letter(strings.NewReader(header+extra+content), false)
 			if err != nil || !bytes.HasSuffix(got.data, []byte(content)) || (got.from == "") != (extra != "") {
 				t.Fatal("changed MIME data or incorrect envelope", err)
 			}
@@ -131,8 +131,59 @@ func TestSMTPMultipart(t *testing.T) {
 		strings.Replace(mixed, file, file+strings.Replace(file, "saved.pdf", "Saved.PDF", 1), 1),
 		strings.Replace(mixed, "application/pdf", "message/rfc822", 1),
 	} {
-		if _, err := c.letter(strings.NewReader(header + bad)); err == nil {
+		if _, err := c.letter(strings.NewReader(header+bad), false); err == nil {
 			t.Errorf("accepted malformed message %d", i)
+		}
+	}
+}
+
+func TestGroupedSubmission(t *testing.T) {
+	c := smtpSettings{from: "sender@example.invalid"}
+	visible := "ada@example.invalid,eli@example.invalid"
+	carbon := "editor@example.invalid"
+	blind := "archive@example.invalid"
+	envelope := visible + "|" + carbon + "|" + blind + "\r\n"
+	message := strings.Replace(testLetter, mailFrom, strings.Replace(visible, ",", ",\r\n ", 1)+"\r\nCc: "+carbon, 1) + "Body\r\n"
+	submit := func(raw string) *submission {
+		t.Helper()
+		letter, err := c.letter(strings.NewReader(raw), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(letter.data, []byte(blind)) || bytes.Contains(letter.data, []byte("Bcc:")) {
+			t.Fatal("revealed blind recipient")
+		}
+		return letter
+	}
+	letter := submit(envelope + message)
+	if strings.Join(letter.to, ",") != visible+","+carbon+","+blind {
+		t.Fatal("wrong envelope")
+	}
+	msg, err := mail.ReadMessage(bytes.NewReader(letter.data))
+	if err != nil || msg.Header.Get("Cc") != carbon || msg.Header.Get("To") != strings.Replace(visible, ",", ", ", 1) {
+		t.Fatal("wrong visible addresses")
+	}
+	hidden := strings.Replace(testLetter, mailFrom, "undisclosed-recipients:;", 1)
+	letter = submit("||" + blind + "\r\n" + hidden)
+	if len(letter.to) != 1 || letter.to[0] != blind {
+		t.Fatal("blind copy only")
+	}
+	for i, raw := range []string{
+		testLetter, "||\r\n" + hidden, "||bad\r\n" + hidden,
+		"||" + strings.Repeat(blind+",", 101) + "\r\n" + hidden,
+		envelope + testLetter, envelope + strings.Replace(message, carbon, blind, 1),
+		strings.Replace(envelope, blind, strings.ToUpper(carbon), 1) + message,
+		envelope + "Auto-Submitted: auto-replied\r\nX-Auto-Response-Suppress: All\r\n" + message,
+		envelope + "Bcc: " + blind + "\r\n" + message, envelope + "Cc: " + blind + "\r\n" + message,
+		envelope + message + strings.Repeat("x", maxLetter),
+	} {
+		if _, err := c.letter(strings.NewReader(raw), true); err == nil {
+			t.Errorf("accepted invalid envelope %d", i)
+		}
+	}
+	for _, raw := range []string{envelope + message, message, "Cc: " + carbon + "\r\n" + testLetter} {
+		if _, err := c.letter(strings.NewReader(raw), false); err == nil {
+			t.Fatal("single-recipient input accepted group")
 		}
 	}
 }

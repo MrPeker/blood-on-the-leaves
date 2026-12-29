@@ -1,6 +1,6 @@
 namespace leaves
 
-priv const USAGE: str = r#"Blood on the Leaves 0.49.0
+priv const USAGE: str = r#"Blood on the Leaves 0.50.0
   leaves new DIRECTORY [--database=postgresql|libpq]
   leaves generate scaffold Post title:string body:text published:boolean
   leaves generate scaffold Invoice amount:money:USD --lock
@@ -39,10 +39,10 @@ priv const USAGE: str = r#"Blood on the Leaves 0.49.0
   leaves dev [-p PORT] | routes | test | check | build | about
   leaves generate mailer UserMailer welcome follow_up
   leaves mail:previews | mail:preview MAILER/ACTION [VALUE]
-  leaves mail:enqueue MAILER/ACTION TO VALUE
+  leaves mail:enqueue MAILER/ACTION TO VALUE [--cc=LIST] [--bcc=LIST]
   leaves generate mailbox comments Comment post_id:route author:sender body:body [--receipt]
   leaves mailbox:work | mailbox:status | mailbox:retry ID | mailbox:source ID | mailbox:purge
-  leaves mail:queue TO SUBJECT BODY [--html=FILE] [--attach=FILE] [--inline=FILE]
+  leaves mail:queue TO SUBJECT BODY [--cc=LIST] [--bcc=LIST] [--html=FILE] [--attach=FILE] [--inline=FILE]
   leaves mail:export | mail:deliver | mail:work
   leaves mail:status | mail:retry ID | mail:confirm ID | cache:clear
   leaves cache:write KEY VALUE SECONDS | cache:read KEY | cache:delete KEY
@@ -114,6 +114,7 @@ priv fn create(dir: str, adapter: str) needs { std.sys.Fs, std.sys.Stdio } fails
     std.sys.write_text("$dir/app/attachments.blood", ATTACHMENTS)?
     std.sys.write_text("$dir/app/delivery.blood", DELIVERY)?
     std.sys.write_text("$dir/app/mail_parts.blood", MAIL_PARTS)?
+    std.sys.write_text("$dir/app/mail_recipients.blood", MAIL_RECIPIENTS)?
     std.sys.write_text("$dir/app/mailers.blood", MAILERS)?
     std.sys.write_text("$dir/app/views/mailers/layout.blood", MAIL_LAYOUT)?
     std.sys.write_text("$dir/app/mail_previews.blood", MAIL_PREVIEWS)?
@@ -174,7 +175,7 @@ priv fn execute(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
     }
     let action = args[0]
     if action == "--version" || action == "-v" {
-        std.sys.Stdio.write_out("Leaves 0.49.0\n")?
+        std.sys.Stdio.write_out("Leaves 0.50.0\n")?
         return 0
     }
     if action == "new" && (args.len() == 2 || args.len() == 3) {
@@ -241,7 +242,14 @@ priv fn execute(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
         }
     }
     let size: u64 = if action == "mail:preview" { if args.len() == 3 { 3 } else { 2 } } else if action == "mail:enqueue" || action == "jobs:every" || action == "jobs:schedule" || action == "mail:queue" || action == "cache:write" { 4 } else if action == "jobs:enqueue" || targeted { 3 } else if action == "broadcast" || action == "sessions:revoke" || action == "jobs:cancel" || action == "cache:read" || action == "cache:delete" || action == "mail:retry" || action == "mail:confirm" || action == "mailbox:retry" || action == "mailbox:source" { 2 } else { 1 }
-    if action == "mail:queue" && args.len() > size {
+    let outgoing = action == "mail:queue" || action == "mail:enqueue"
+    if outgoing && args.len() > size {
+        for option in args[4..args.len()] {
+            if (action == "mail:enqueue" || option.starts_with("--cc=") || option.starts_with("--bcc=")) && !std.sys.Fs.exists("app/mail_recipients.blood")? {
+                std.sys.Stdio.eprintln("Update the application before using recipient options.")
+                return 1
+            }
+        }
         if !std.sys.Fs.exists("app/mail_parts.blood")? {
             std.sys.Stdio.eprintln("Update the application before using mail options.")
             return 1
@@ -274,7 +282,7 @@ priv fn execute(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
             return 2
         },
     }
-    if action == "mail:queue" {
+    if outgoing {
         for value in args[4..args.len()] { command.push(value.clone()) }
     }
     compile_assets(".", false)?

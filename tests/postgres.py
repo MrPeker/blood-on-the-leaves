@@ -208,6 +208,29 @@ def verify_blog(app, options):
     task("mail:queue", "reader@example.invalid", "Hi", "From PostgreSQL")
     task("mail:export")
     assert b"From PostgreSQL" in (app / "tmp/mail/1.eml").read_bytes()
+    task(
+        "mail:queue",
+        "first@example.invalid,second@example.invalid",
+        "Team",
+        "Hello",
+        "--cc=cc@example.invalid",
+        "--bcc=archive@example.invalid",
+    )
+    task(
+        "mail:queue",
+        "first@example.invalid",
+        "Reject",
+        "Hello",
+        "--bcc=FIRST@example.invalid",
+        ok=False,
+    )
+    task("mail:export")
+    visible = (app / "tmp/mail/2.eml").read_bytes()
+    assert (
+        b"Cc: cc@example.invalid" in visible
+        and b"archive@example.invalid" not in visible
+    )
+    assert task("mail:status").splitlines() == ["ID State", "1 pending", "2 pending"]
     task("jobs:every", "rename_comment", "regular", "3600")
     task("jobs:every", "rename_comment", "updated", "60")
     assert "Recurring: 1" in task("jobs:status")

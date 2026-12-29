@@ -89,16 +89,69 @@ func smtpConfig() (*smtpSettings, error) {
 }
 
 type submission struct {
-	from, to string
-	data     []byte
+	from string
+	to   []string
+	data []byte
+}
+
+// One line on the worker pipe describes To, Cc and Bcc. Message headers
+// alone cannot add recipients to a group or change the visible lists.
+func parseEnvelope(line string) (to []string, cc []string, all []string, err error) {
+	if len(line) > 25600 || strings.Count(line, "|") != 2 {
+		return nil, nil, nil, invalidMessage
+	}
+	seen := make(map[string]bool)
+	for i, field := range strings.Split(line, "|") {
+		if field == "" {
+			continue
+		}
+		list := strings.Split(field, ",")
+		for _, addr := range list {
+			key := strings.ToLower(addr)
+			if len(all) >= 100 || !validAddress(addr) || seen[key] {
+				return nil, nil, nil, invalidMessage
+			}
+			seen[key] = true
+			all = append(all, addr)
+		}
+		switch i {
+		case 0:
+			to = list
+		case 1:
+			cc = list
+		}
+	}
+	if len(all) == 0 || len(all) == 1 && len(to) == 1 {
+		return nil, nil, nil, invalidMessage
+	}
+	if len(to) == 0 {
+		to = []string{"undisclosed-recipients:;"}
+	}
+	return to, cc, all, nil
 }
 
 // Rebuild just the fields produced by queue_letter. Headers in the body
 // cannot change the envelope. Encode UTF-8 and long lines for 7-bit relays.
-func (c *smtpSettings) letter(src io.Reader) (*submission, error) {
-	raw, err := io.ReadAll(io.LimitReader(src, maxLetter+1))
-	if err != nil || len(raw) > maxLetter || !utf8.Valid(raw) || bytes.IndexByte(raw, 0) >= 0 {
+func (c *smtpSettings) letter(src io.Reader, grouped bool) (*submission, error) {
+	limit := int64(maxLetter + 1)
+	if grouped {
+		limit += 25602
+	}
+	raw, err := io.ReadAll(io.LimitReader(src, limit))
+	if err != nil || int64(len(raw)) == limit || !utf8.Valid(raw) || bytes.IndexByte(raw, 0) >= 0 {
 		return nil, invalidMessage
+	}
+	var to, cc, all []string
+	if grouped {
+		header, data, ok := bytes.Cut(raw, []byte("\r\n"))
+		if !ok || len(data) > maxLetter {
+			return nil, invalidMessage
+		}
+		to, cc, all, err = parseEnvelope(string(header))
+		if err != nil {
+			return nil, err
+		}
+		raw = data
 	}
 	m, err := mail.ReadMessage(bytes.NewReader(raw))
 	if err != nil {
@@ -107,7 +160,7 @@ func (c *smtpSettings) letter(src io.Reader) (*submission, error) {
 	h := textproto.MIMEHeader(m.Header)
 	for key, values := range h {
 		switch key {
-		case "To", "Subject", "Mime-Version", "Content-Type", "Content-Transfer-Encoding", "Auto-Submitted", "X-Auto-Response-Suppress", "In-Reply-To":
+		case "To", "Cc", "Subject", "Mime-Version", "Content-Type", "Content-Transfer-Encoding", "Auto-Submitted", "X-Auto-Response-Suppress", "In-Reply-To":
 		default:
 			return nil, invalidMessage
 		}
@@ -115,20 +168,34 @@ func (c *smtpSettings) letter(src io.Reader) (*submission, error) {
 			return nil, invalidMessage
 		}
 	}
-	to := h.Get("To")
+	if grouped {
+		if h.Get("To") != strings.Join(to, ", ") || h.Get("Cc") != strings.Join(cc, ", ") || (h["Cc"] != nil) != (len(cc) > 0) {
+			return nil, invalidMessage
+		}
+	} else {
+		if !validAddress(h.Get("To")) || h["Cc"] != nil {
+			return nil, invalidMessage
+		}
+		to = []string{h.Get("To")}
+		all = to
+	}
 	subject, err := new(mime.WordDecoder).DecodeHeader(h.Get("Subject"))
-	if err != nil || !validAddress(to) || !cleanHeader(subject) || len(subject) > 45 || strings.TrimSpace(subject) == "" ||
+	if err != nil || !cleanHeader(subject) || len(subject) > 45 || strings.TrimSpace(subject) == "" ||
 		h.Get("Mime-Version") != "1.0" {
 		return nil, invalidMessage
 	}
 	var b bytes.Buffer
 	_, domain, _ := strings.Cut(c.from, "@")
-	fmt.Fprintf(&b, "From: %s\r\nTo: %s\r\nDate: %s\r\nMessage-ID: <%s@%s>\r\nSubject: %s\r\n", c.from, to, time.Now().UTC().Format(time.RFC1123Z), rand.Text(), domain, mime.BEncoding.Encode("UTF-8", subject))
+	fmt.Fprintf(&b, "From: %s\r\nTo: %s\r\n", c.from, strings.Join(to, ",\r\n "))
+	if len(cc) > 0 {
+		fmt.Fprintf(&b, "Cc: %s\r\n", strings.Join(cc, ",\r\n "))
+	}
+	fmt.Fprintf(&b, "Date: %s\r\nMessage-ID: <%s@%s>\r\nSubject: %s\r\n", time.Now().UTC().Format(time.RFC1123Z), rand.Text(), domain, mime.BEncoding.Encode("UTF-8", subject))
 	sender := c.from
 	if h["Auto-Submitted"] != nil || h["X-Auto-Response-Suppress"] != nil || h["In-Reply-To"] != nil {
 		// A receipt must not elicit another reply or bounce.
 		sender = ""
-		if h.Get("Auto-Submitted") != "auto-replied" || h.Get("X-Auto-Response-Suppress") != "All" || strings.EqualFold(c.from, to) {
+		if h.Get("Auto-Submitted") != "auto-replied" || h.Get("X-Auto-Response-Suppress") != "All" || grouped || strings.EqualFold(c.from, to[0]) {
 			return nil, invalidMessage
 		}
 		b.WriteString("Auto-Submitted: auto-replied\r\nX-Auto-Response-Suppress: All\r\n")
@@ -158,7 +225,7 @@ func (c *smtpSettings) letter(src io.Reader) (*submission, error) {
 		b.WriteString("\r\n")
 		b.Write(body)
 	}
-	return &submission{from: sender, to: to, data: b.Bytes()}, nil
+	return &submission{from: sender, to: all, data: b.Bytes()}, nil
 }
 
 func submissionError(err error, fallback int) int {
@@ -218,8 +285,12 @@ func (c *smtpSettings) submit(letter *submission) int {
 	if err = client.Mail(letter.from); err != nil {
 		return submissionError(err, rejected)
 	}
-	if err = client.Rcpt(letter.to); err != nil {
-		return submissionError(err, rejected)
+	// Abort before DATA on any refusal. No recipient has received the body,
+	// so the worker can apply the retry decision to this one queue row.
+	for _, address := range letter.to {
+		if err = client.Rcpt(address); err != nil {
+			return submissionError(err, rejected)
+		}
 	}
 	w, err := client.Data()
 	if err != nil {
@@ -238,16 +309,16 @@ func (c *smtpSettings) submit(letter *submission) int {
 	return accepted
 }
 
-func sendSMTP(check bool) int {
+func sendSMTP(command string) int {
 	c, err := smtpConfig()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return rejected
 	}
-	if check {
+	if command == "smtp-check" {
 		return accepted
 	}
-	letter, err := c.letter(os.Stdin)
+	letter, err := c.letter(os.Stdin, command == "smtp-envelope")
 	if err != nil {
 		return permanent
 	}

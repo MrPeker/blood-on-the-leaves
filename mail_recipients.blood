@@ -1,0 +1,109 @@
+namespace leaves
+
+priv const MAIL_RECIPIENTS: str = r###"namespace app
+
+pub struct MailRecipients {
+    pub to: Vec<str> = [],
+    pub cc: Vec<str> = [],
+    pub bcc: Vec<str> = [],
+}
+
+priv struct MailEnvelope {
+    headers: str,
+    stored: str,
+    addresses: Vec<str>,
+}
+
+priv fn address_list(raw: str) -> Vec<str> fails { sql.Error } {
+    if raw.is_empty() { return [] }
+    if raw.len() > 25600 || raw.contains("\n") || raw.contains("\r") || raw.contains("\0") { fail .Usage }
+    let addresses: Vec<str> = []
+    for value in raw.split(",") {
+        if addresses.len() >= 100 || value.trim().is_empty() { fail .Usage }
+        addresses.push(value.trim().clone())
+    }
+    move addresses
+}
+
+priv fn recipients(to: str, cc: str = "", bcc: str = "") -> MailRecipients fails { sql.Error } {
+    MailRecipients { to: address_list(to)?, cc: address_list(cc)?, bcc: address_list(bcc)? }
+}
+
+priv fn check_address(address: str) fails { sql.Error } {
+    if address.is_empty() || address.len() > 254 { fail .Usage }
+    let pair = address.split("@")
+    if pair.len() != 2 { fail .Usage }
+    let local = pair[0]
+    if local.is_empty() || local.len() > 64 || local.starts_with(".") || local.ends_with(".") || local.contains("..") { fail .Usage }
+    for i in 0..local.len() {
+        let c = local.byte(i)
+        if c >= 128 || !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || "._+-".contains(local[i..i+1])) { fail .Usage }
+    }
+    let labels = pair[1].split(".")
+    if labels.len() < 2 { fail .Usage }
+    for label in labels {
+        if label.is_empty() || label.len() > 63 || label.starts_with("-") || label.ends_with("-") { fail .Usage }
+        for i in 0..label.len() {
+            let c = label.byte(i)
+            if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-') { fail .Usage }
+        }
+    }
+}
+
+priv fn collect_addresses(values: Vec<str>, mut addresses: Vec<str>, mut seen: Vec<str>) fails { sql.Error } {
+    for address in values {
+        if addresses.len() >= 100 { fail .Usage }
+        check_address(address)?
+        let key = std.text.ascii_lower_str(address)
+        if seen.contains(key) { fail .Usage }
+        seen.push(move key)
+        addresses.push(address.clone())
+    }
+}
+
+// Only the envelope contains blind recipients. Never serialize it in a message.
+priv fn envelope_for(target: MailRecipients) -> MailEnvelope fails { sql.Error } {
+    let addresses: Vec<str> = []
+    let seen: Vec<str> = []
+    collect_addresses(target.to, mut addresses, mut seen)?
+    collect_addresses(target.cc, mut addresses, mut seen)?
+    collect_addresses(target.bcc, mut addresses, mut seen)?
+    if addresses.is_empty() { fail .Usage }
+    let to = if target.to.is_empty() { "undisclosed-recipients:;" } else { std.text.join(target.to, ",\r\n ") }
+    let headers = "To: $to\r\n"
+    if !target.cc.is_empty() { headers.push("Cc: ${std.text.join(target.cc, ",\r\n ")}\r\n") }
+    let stored = if target.to.len() == 1 && addresses.len() == 1 { "" } else {
+        "${std.text.join(target.to, ",")}|${std.text.join(target.cc, ",")}|${std.text.join(target.bcc, ",")}"
+    }
+    MailEnvelope { headers, stored, addresses }
+}
+
+priv fn stored_envelope(raw: str, message: str) -> MailEnvelope fails { sql.Error } {
+    if raw.len() > 25600 { fail .Usage }
+    let lists = raw.split("|")
+    if lists.len() != 3 { fail .Usage }
+    let envelope = envelope_for(recipients(lists[0], lists[1], lists[2])?)?
+    if envelope.stored != raw || !message.starts_with("${envelope.headers}Subject: ") { fail .Usage }
+    move envelope
+}
+
+priv fn mail_arguments(args: Vec<str>, named: bool) -> MailRecipients fails { sql.Error } {
+    if args.len() < 4 || args.len() > 121 { fail .Usage }
+    let target = recipients(if named { args[2].clone() } else { args[1].clone() })?
+    for option in args[4..args.len()] {
+        let copy = option.starts_with("--cc=")
+        if !copy && !option.starts_with("--bcc=") {
+            if named { fail .Usage }
+            continue
+        }
+        let start: u64 = if copy { 5 } else { 6 }
+        let values = address_list(option[start..option.len()])?
+        if values.is_empty() { fail .Usage }
+        for value in values {
+            if copy { target.cc.push(value.clone()) } else { target.bcc.push(value.clone()) }
+            if target.to.len() + target.cc.len() + target.bcc.len() > 100 { fail .Usage }
+        }
+    }
+    move target
+}
+"###

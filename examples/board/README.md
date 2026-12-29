@@ -321,11 +321,15 @@ Stop the development server. Use a separate SQLite database without a delivery w
 
 ```sh
 ids=$(sqlite3 "${LEAVES_DATABASE:-development.sqlite3}" 'SELECT group_concat(id) FROM (SELECT id FROM tasks ORDER BY id LIMIT 1000)') || exit 1
-./app-server mail:enqueue activity_mailer/report ada@example.invalid "$ids"
+./app-server mail:enqueue activity_mailer/report \
+  'ada@example.invalid,eli@example.invalid' "$ids" \
+  --cc=editor@example.invalid --bcc=archive@example.invalid
 ./app-server mail:export
 ```
 
 Open the new message under `tmp/mail`. Check `tasks.csv` against the database. Each line after the header contains one ID. This message stays in the queue. Keep test mail separate from production.
+
+Check the [recipients](https://leaves.mrpeker.com/docs#recipients). Ada and Eli share the report with the editor. Only the delivery envelope contains the archive address. Confirm that the exported message has two To addresses, one Cc address and no Bcc header. Use test addresses because shell history can keep command arguments.
 
 ## Styles and browser assets
 

@@ -652,6 +652,102 @@ def verify_tasks(app, project):
     )
     assert attached.get_payload(decode=True) == report.read_bytes()
     assert run("mail:status").strip() == "ID State"
+
+    # Upgrade an existing queue before inserting or exporting an envelope.
+    path = app / "mail-upgrade.sqlite3"
+    options = {"LEAVES_DATABASE": str(path)}
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "CREATE TABLE leaves_mail (id INTEGER PRIMARY KEY AUTOINCREMENT, message TEXT NOT NULL, claimed INTEGER NOT NULL DEFAULT 0)"
+        )
+        db.execute(
+            "INSERT INTO leaves_mail(message,claimed) VALUES (?,2)", (message.decode(),)
+        )
+    run("db:migrate", **options)
+    run("db:migrate", **options)
+    run("db:verify", **options)
+    for bad in (
+        ["a@example.invalid,"],
+        ["a@example.invalid, ,b@example.invalid"],
+        ["first@-example.invalid"],
+        ["a..b@example.invalid"],
+        ["a@example.invalid\r\nCc: bad@example.invalid"],
+        ["a@example.invalid", "--cc= "],
+        ["a@example.invalid", "--bcc="],
+        ["a@example.invalid", "--cc=second@example.invalid", "--bcc=A@EXAMPLE.invalid"],
+        [""],
+        ["", "--bcc=bad@"],
+        ["a@example.invalid", "--cc=bad\n"],
+        [",".join(f"r{i}@example.invalid" for i in range(101))],
+    ):
+        run(
+            "mail:queue",
+            bad[0],
+            "Report",
+            "Message",
+            *bad[1:],
+            success=False,
+            **options,
+        )
+    assert run("mail:status", **options) == "ID State\n1 held\n"
+    recipients = [
+        "a@example.invalid",
+        "second@example.invalid",
+        "editor@example.invalid",
+        "archive@example.invalid",
+        "secret@example.invalid",
+    ]
+    subprocess.run(
+        [
+            CLI,
+            "mail:queue",
+            ", ".join(recipients[:2]),
+            "Team",
+            "Read this",
+            "--cc=" + recipients[2],
+            f"--attach={report}",
+            "--bcc=" + ",".join(recipients[3:]),
+        ],
+        cwd=project,
+        env={**ENV, **options},
+        check=True,
+    )
+    assert run("mail:status", **options) == "ID State\n1 held\n2 pending\n"
+    with sqlite3.connect(path) as db:
+        assert db.execute(
+            "SELECT message, envelope, claimed FROM leaves_mail WHERE id=1"
+        ).fetchone() == (message.decode(), "", 2)
+        assert db.execute(
+            "SELECT count(*) FROM leaves_mail WHERE claimed=0"
+        ).fetchone() == (0,)
+    run("mail:export", **options)
+    visible = exported.read_bytes()
+    assert b"Bcc:" not in visible and all(
+        x.encode() not in visible for x in recipients[3:]
+    )
+    spool.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > args.txt\ncat > received.eml\n')
+    run("mail:deliver", LEAVES_SENDMAIL="/usr/bin/false", success=False, **options)
+    assert run("mail:status", **options) == "ID State\n1 held\n2 pending\n"
+    run("mail:deliver", LEAVES_SENDMAIL=str(spool), **options)
+    assert (app / "args.txt").read_text().splitlines() == ["-i", "--", *recipients]
+    assert (app / "received.eml").read_bytes() == visible
+    delivered = BytesParser(policy=policy.default).parsebytes(visible)
+    assert [a.addr_spec for a in delivered["To"].addresses] == recipients[:2]
+    assert [a.addr_spec for a in delivered["Cc"].addresses] == recipients[2:3]
+    assert (
+        next(delivered.iter_attachments()).get_payload(decode=True)
+        == report.read_bytes()
+    )
+    run("mail:confirm", "1", **options)
+    addresses = [f"acct{i}@example.invalid" for i in range(100)]
+    run("mail:queue", ",".join(addresses), "Report", "Body", **options)
+    run("mail:deliver", LEAVES_SENDMAIL=str(spool), **options)
+    assert (app / "args.txt").read_text().splitlines() == ["-i", "--", *addresses]
+    assert max(map(len, (app / "received.eml").read_bytes().splitlines())) < 998
+    assert run("mail:status", **options) == "ID State\n"
+    print(
+        "Upgraded SQLite mail queue, recipient validation, private export and sendmail handoff passed"
+    )
     routes = run("routes")
     assert routes.count("GET /up\n") == 1
     assert "POST /savepoints/cancel" in routes

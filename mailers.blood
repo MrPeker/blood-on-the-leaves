@@ -74,12 +74,20 @@ pub struct MailMessage {
     pub parts: MailParts = MailParts {},
 }
 
-pub fn MailMessage.deliver_later(message: MailMessage, to: str) needs { sql.Db } fails { sql.Error } {
-    mail(to, message.subject, message.body, message.parts)?
+pub fn MailMessage.deliver_later(message: MailMessage, to: str, cc: str = "", bcc: str = "") needs { sql.Db } fails { sql.Error } {
+    message.deliver_to(recipients(to, cc, bcc)?)?
 }
 
-pub fn MailMessage.source(message: MailMessage, to: str) -> str fails { sql.Error } {
-    letter_source(to, message.subject, message.body, .None, message.parts)?
+pub fn MailMessage.deliver_to(message: MailMessage, target: MailRecipients) needs { sql.Db } fails { sql.Error } {
+    queue_letter(target, message.subject, message.body, .None, message.parts)?
+}
+
+pub fn MailMessage.source(message: MailMessage, to: str, cc: str = "", bcc: str = "") -> str fails { sql.Error } {
+    message.source_for(recipients(to, cc, bcc)?)?
+}
+
+pub fn MailMessage.source_for(message: MailMessage, target: MailRecipients) -> str fails { sql.Error } {
+    letter_source(envelope_for(target)?, message.subject, message.body, .None, message.parts)?
 }
 
 priv struct MailerAction {
@@ -109,7 +117,7 @@ priv const PREVIEW_TO: str = "reader@example.invalid"
 priv fn preview_source(action: MailerAction, message: MailMessage) -> str fails { sql.Error } {
     if !action.receipt { return message.source(PREVIEW_TO)? }
     let headers = reply_headers("<preview@example.invalid>")?
-    letter_source(PREVIEW_TO, message.subject, message.body, .Some(headers), message.parts)?
+    letter_source(envelope_for(recipients(PREVIEW_TO)?)?, message.subject, message.body, .Some(headers), message.parts)?
 }
 
 priv fn preview_task(command: str) needs { std.sys.Env, std.sys.Stdio } fails { sql.Error, std.sys.IoError } {

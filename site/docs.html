@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.49.0/leaves-0.49.0.zip">Leaves 0.49.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.49.0.zip
-cd leaves-0.49.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.50.0/leaves-0.50.0.zip">Leaves 0.50.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.50.0.zip
+cd leaves-0.50.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -1468,11 +1468,11 @@ rm "$jar"</pre>
       <h2>Inspect outgoing messages</h2>
       <pre>leaves mail:queue reader@example.invalid "New entry" "Open the journal."
 leaves mail:export</pre>
-      <p>Read the exported messages under <code>tmp/mail</code>. Export keeps the messages in the database. Remove old exports when you finish. The queue accepts one simple ASCII address, a subject of 1 to 45 bytes and a plain text body. You can add <a href="#multipart">HTML and attachments</a> or generate a <a href="#mailers">named mailer</a>. Command arguments can appear in shell history. Use test data.</p>
+      <p>Read the exported messages under <code>tmp/mail</code>. Export keeps the messages in the database. Remove old exports when you finish. The queue accepts <a href="#recipients">up to 100 addresses</a>, a subject of 1 to 45 bytes and a plain text body. You can add <a href="#multipart">HTML and attachments</a> or generate a <a href="#mailers">named mailer</a>. Command arguments can appear in shell history. Use test data.</p>
       <pre>app.mail("reader@example.invalid", "New entry", "Open the journal.")?</pre>
       <p>Use <a href="#smtp">SMTP delivery</a> to submit mail directly to a server. To use sendmail instead, follow the instructions below. Choose one adapter for each worker.</p>
-      <p>To deliver all queued messages, set <code>LEAVES_SENDMAIL</code> to the absolute path of a trusted, configured sendmail executable. Run <code>leaves mail:deliver</code>. The adapter writes the message to standard input with <code>-i -t</code>. Exit code zero means the adapter accepted the message. A failed command keeps it in the queue.</p>
-      <p>If the worker stops while sending, check the delivery log before retrying. Inspect <code>SELECT id FROM leaves_mail WHERE claimed=1</code> with <code>leaves dbconsole</code>. Reset <code>claimed</code> only for undelivered messages. An incorrect reset can send duplicates.</p>
+      <p>To deliver all queued messages, set <code>LEAVES_SENDMAIL</code> to the absolute path of a trusted, configured sendmail executable. Run <code>leaves mail:deliver</code>. The adapter writes the message to standard input. It uses <code>-i -t</code> for one To address. For a group or a copy, it uses <code>-i --</code> followed by the delivery addresses. Check that your program accepts these options. Local users may see addresses in process arguments. Exit code zero means the adapter accepted the message. A failed command keeps it in the queue.</p>
+      <p>If the worker stops while sending, check the delivery log before retrying. Inspect <code>SELECT id FROM leaves_mail WHERE claimed=1</code> with <code>leaves dbconsole</code>. Reset <code>claimed</code> only after you confirm that no worker owns the message and the relay did not accept it. Restore <code>0</code> for an empty envelope or <code>4</code> for a nonempty envelope. An incorrect reset can send duplicates.</p>
       <h2>Cache text by key</h2>
       <pre>app.cache_write("intro", "Welcome", 60)?
 let value = app.cache_read("intro")? ?? "Expired"
@@ -1517,10 +1517,53 @@ leaves mail:export</pre>
       <p>In a handler with database access, call the action and then queue the result.</p>
       <pre>let message = app.user_mailer.welcome("Nora &amp; Li")?
 message.deliver_later("reader@example.invalid")?</pre>
-      <p>To inspect a message in a test, call <code>message.source("reader@example.invalid")?</code>. Configure <a href="#smtp">delivery</a> separately. The preview and enqueue commands do not contact a mail server.</p>
+      <p>To inspect a message in a test, call <code>message.source("reader@example.invalid")?</code>. See <a href="#recipients">To, Cc and Bcc</a> for groups. Configure <a href="#smtp">delivery</a> separately. The preview and enqueue commands do not contact a mail server.</p>
       <h2>Try the journal and board</h2>
       <p>Run <code>leaves dev</code> in either <a href="#examples">example</a>. Open <code>activity_mailer/report</code>. Enter <code>11,23</code> and download the CSV. The report uses the IDs you enter. It does not query records. Use the example README to build a report from a database.</p>
       <p>Open <code>comments_receipt/saved</code> in the journal or <code>tasks_receipt/saved</code> in the board. Change the record ID to inspect the receipt. Only the <a href="#mailboxes">mailbox handler</a> can queue that receipt. The preview uses a sample sender and message ID.</p>
+    </article>
+    <article id="recipients">
+      <h1>To, Cc and Bcc</h1>
+      <p>Use To for the people you address directly. Use Cc to share a visible copy. Use Bcc for a blind copy. Everyone can see all To and Cc addresses. The delivery envelope lists all recipients. The message itself omits the Bcc list.</p>
+      <h2>Check a group message</h2>
+      <p>Start in a new directory. Use sample addresses and leave the delivery worker off. Command arguments can appear in shell history and process lists.</p>
+      <pre>leaves new letters
+cd letters
+leaves g mailer TeamMailer review
+leaves mail:enqueue team_mailer/review \
+  'ada@example.invalid,eli@example.invalid' Team \
+  --cc=editor@example.invalid --bcc=archive@example.invalid
+leaves mail:status
+leaves mail:export</pre>
+      <p>The queue contains one pending message. Open <code>tmp/mail/1.eml</code>. Check both To addresses and the Cc address. The archive address must be absent. Export keeps the message in the queue.</p>
+      <h2>Use a delivery list</h2>
+      <p>In the application above, use this code in a handler with database access. The <a href="#mailers">mailer</a> builds one message. The worker delivers it to the list.</p>
+      <pre>let team = app.MailRecipients {
+    to: ["ada@example.invalid", "eli@example.invalid"],
+    cc: ["editor@example.invalid"],
+    bcc: ["archive@example.invalid"],
+}
+let message = app.team_mailer.review("Team")?
+message.deliver_to(team)?</pre>
+      <p>Use <code>message.source_for(team)?</code> to inspect the message without queuing it. For strings, call <code>message.deliver_later(to, cc, bcc)?</code>. Use an empty string for a list with no addresses. The last two arguments are optional.</p>
+      <p>You can also use <code>app.mail(to, subject, body, parts, cc, bcc)?</code>. Supply <code>app.MailParts {}</code> for plain text or include <a href="#multipart">HTML and attachments</a>.</p>
+      <h2>Send only blind copies</h2>
+      <p>Use an empty To list and supply Bcc recipients. The To header reads <code>undisclosed-recipients:;</code>. The example queues a second message.</p>
+      <pre>leaves mail:queue '' "Review" "Open the report." \
+  --bcc=ada@example.invalid --bcc=eli@example.invalid
+leaves mail:export</pre>
+      <p>Open <code>tmp/mail/2.eml</code>. Neither address appears. The database still holds both addresses. Protect database access and backups.</p>
+      <h2>Address rules</h2>
+      <ul>
+        <li>Use 1 to 100 distinct addresses across all three lists. Repeating an address, even with different letter case, rejects the entire message.</li>
+        <li>Use plain ASCII addresses with a dotted domain. Omit display names. Use at most 64 bytes before the @ sign and 254 bytes in total for each address.</li>
+        <li>Separate addresses with commas in a command or string. You can repeat <code>--cc</code> and <code>--bcc</code> on <code>mail:queue</code> and <code>mail:enqueue</code>. Use one address per item in an array.</li>
+        <li>Automatic <a href="#mailboxes">receipts</a> go only to the verified sender.</li>
+      </ul>
+      <h2>Handle a refusal</h2>
+      <p>The <a href="#smtp">SMTP worker</a> submits each address before the message body. If the relay refuses one address, Leaves stops before sending the body. A temporary refusal keeps the group pending. A permanent refusal marks it failed. If the final response is lost, the group stays on hold.</p>
+      <p>Check the relay log before a retry. The relay can still report a delivery problem after it accepts the group. Use separate messages if you need separate retry decisions. For <a href="#services">sendmail</a>, the local program controls delivery and reports one exit code.</p>
+      <p>Try the database reports in the <a href="#examples">Journal and Board examples</a>. Their README files show how to share a CSV and check the exported message.</p>
     </article>
     <article id="multipart">
       <h1>HTML mail and attachments</h1>
@@ -1581,7 +1624,7 @@ export LEAVES_SMTP_PASSWORD_FILE=/run/secrets/smtp-password
 "$LEAVES_SMTP_GATEWAY" smtp-check</pre>
       <p>Use absolute paths. Leave <code>LEAVES_SENDMAIL</code> unset. The check reads the settings and password file without contacting the server. Omit both account settings for a relay that requires no authentication. Leaves supports AUTH PLAIN only over verified TLS.</p>
       <p>The default <code>starttls</code> mode requires an encrypted upgrade. Use <code>implicit</code> for TLS from the first byte, typically on port 465. Leaves checks the server name and certificate. For a private certificate authority, set <code>LEAVES_SMTP_CA_FILE</code> to its PEM file. This replaces the system trust roots for SMTP.</p>
-      <p>Use one plain ASCII address with a domain such as <code>reader@example.invalid</code>. The SMTP adapter accepts stored messages up to 8 MiB, including encoded attachments. It adds the date, sender and message ID.</p>
+      <p>Use one sender address with a domain such as <code>notices@example.invalid</code>. A message can have <a href="#recipients">multiple recipients</a>. The SMTP adapter accepts stored messages up to 8 MiB, including encoded attachments. It adds the date, sender and message ID.</p>
       <h2>Run the worker</h2>
       <p>Run <code>./app-server mail:deliver</code> to deliver pending messages until the first error. To attempt up to 100 pending messages and continue after errors, run <code>./app-server mail:work</code>. Both commands return an error if a submission fails.</p>
       <p>For regular delivery, add <code>--mail-seconds 60</code> to your <a href="#deployment">service command</a>. Add <code>--mailbox-seconds 5</code> for inbound messages. With <a href="#shards">shards</a>, set delivery options in each host profile. For manual commands, set <code>LEAVES_SHARD</code> and the matching delivery options.</p>
@@ -2074,6 +2117,10 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.50.0</h2>
+      <p>Queue mail to <a href="#recipients">multiple recipients</a>. Keep blind copies out of messages and exports. Journal and Board include shared CSV reports.</p>
+      <p>Stop workers and back up the database. Generate a new project with the same adapter. Merge <code>main.blood</code> and <code>db/database.blood</code>. In <code>app</code>, merge <code>delivery.blood</code>, <code>mail_parts.blood</code>, <code>mailers.blood</code>, <code>inbound.blood</code> and <code>monitoring.blood</code>. Add <code>app/mail_recipients.blood</code>. Rebuild the application and gateway. Run <code>./app-server db:migrate</code> and <code>./app-server db:verify</code> on each writer before restart.</p>
+      <p>The migration adds an envelope column to the mail queue. It preserves previous messages and states. Run the updated worker for group messages. Drain these messages before returning to an older version.</p>
       <h2>0.49.0</h2>
       <p>Generate <a href="#mailers">named mailers</a>, shared HTML layouts and tests. Preview messages locally, download attachments and inspect message source. Journal and Board now include report and receipt previews.</p>
       <p>Keep your database and migrations. Generate a new application with the same database adapter. Merge <code>main.blood</code>, <code>app/delivery.blood</code>, <code>app/inbound.blood</code> and the mailer registry in <code>config/mailboxes.blood</code>. Add <code>app/mailers.blood</code>, <code>app/mail_previews.blood</code> and <code>app/views/mailers/layout.blood</code>. Keep existing handlers and routes. Rebuild the application.</p>

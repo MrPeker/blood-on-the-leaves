@@ -848,7 +848,13 @@ def verify_service(base, options):
             raise AssertionError("Worker did not persist the update")
         monitor(monitor_port, "/ready")
         task("jobs:schedule", "close_project", str(saved["id"]), "3600")
-        task("mail:queue", "operator@example.invalid", "Test", "monitor-private-token")
+        task(
+            "mail:queue",
+            "operator@example.invalid",
+            "Test",
+            "monitor-private-token",
+            "--bcc=private@example.invalid",
+        )
         report = monitor(monitor_port, "/metrics")
         assert "leaves_queue_scrape_success 1\n" in report
         assert 'leaves_jobs{state="delayed"} 1\n' in report
@@ -870,6 +876,7 @@ def verify_service(base, options):
         "monitor-private-token",
         "Check binding",
         "operator@example.invalid",
+        "private@example.invalid",
         monitored["LEAVES_MAILBOX_SENDERS"],
         mailbox_key.read_text(),
         "Relay test",

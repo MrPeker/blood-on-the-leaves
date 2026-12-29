@@ -53,8 +53,8 @@ func privateFile(name string) []byte {
 }
 
 func main() {
-	if len(os.Args) == 2 && (os.Args[1] == "smtp" || os.Args[1] == "smtp-check") {
-		os.Exit(sendSMTP(os.Args[1] == "smtp-check"))
+	if len(os.Args) == 2 && (os.Args[1] == "smtp" || os.Args[1] == "smtp-envelope" || os.Args[1] == "smtp-check") {
+		os.Exit(sendSMTP(os.Args[1]))
 	}
 	if len(os.Args) == 2 && os.Args[1] == "receive" {
 		receiveLocal()

@@ -20,3 +20,16 @@ pub fn report(value: str) -> app.MailMessage fails { sql.Error } {
     }
     app.MailMessage { subject: "Saved @model", body: "The report contains $count $rows. Open @model.csv to read the list.", parts: content }
 }
+
+test "report reveals only the intended shared addresses" {
+    let team = app.MailRecipients {
+        to: ["ada@example.invalid", "eli@example.invalid"],
+        cc: ["editor@example.invalid"],
+        bcc: ["archive@example.invalid"],
+    }
+    let mail = app.activity_mailer.report("11,23")?
+    let source = mail.source_for(team)?
+    assert source.starts_with("To: ada@example.invalid,\r\n eli@example.invalid\r\nCc: editor@example.invalid\r\n")
+    assert !source.contains("Bcc:") && !source.contains("archive@example.invalid")
+    assert source.contains("filename=\"@model.csv\"")
+}
