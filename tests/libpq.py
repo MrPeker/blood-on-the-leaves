@@ -547,8 +547,14 @@ def verify_service(base, options):
 
     task("db:verify", ok=False)
     task("server", ok=False)
+    task("db:prepare")
     task("db:migrate")
     task("db:verify")
+    assert psql(env, "SELECT count(*) FROM projects") == "0"
+    task("db:migrate", "VERSION=0", ok=False)
+    task("db:migrate:redo", ok=False)
+    task("db:migrate:down", "VERSION=22", ok=False)
+    task("db:abort_if_pending_migrations")
     psql(env, "ALTER TABLE memberships RENAME COLUMN role TO missing_role")
     task("db:verify", ok=False)
     task("server", ok=False)

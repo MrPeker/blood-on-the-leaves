@@ -6,6 +6,8 @@ Run `leaves server` during development. Enter text in a form, then save a styles
 
 ## Keep the example reproducible
 
+Run `leaves db:prepare` twice on a new development database. Check that each sample record appears once. Edit a record. Stop the server, prepare the database again and check the edit after restart.
+
 For changes to shared records, link two owners to the same record. Clear one selection and check the other owner. Try an old form after another edit.
 
 The [framework repository](https://github.com/MrPeker/blood-on-the-leaves/tree/main/examples) contains the files that generate this project.

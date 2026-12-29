@@ -3603,7 +3603,8 @@ def build(base, databases=None, *, seed=True):
             ["blood", "build", "--dev", "-o", "app-server"],
         ]
         if seed:
-            commands.append(["./app-server", "db:seed"])
+            commands.extend([["./app-server", "db:prepare"]] * 2)
+            commands.append(["./app-server", "db:abort_if_pending_migrations"])
         for args in commands:
             subprocess.run(args, cwd=directory, check=True, env=env)
 

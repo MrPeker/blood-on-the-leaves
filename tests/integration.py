@@ -836,6 +836,134 @@ def verify_callbacks(app, run):
     )
 
 
+def verify_migration_commands(task):
+    """Use the four registered blog migrations on all three adapters."""
+    assert task("db:version").strip() == "Current version: 4"
+    task("db:abort_if_pending_migrations")
+    for command in [
+        ("db:rollback", "STEP=0"),
+        ("db:rollback", "STEP=5"),
+        ("db:rollback", "STEP=2", "STEP=1"),
+        ("db:forward", "STEP=1"),
+        ("db:migrate", "VERSION=5"),
+        ("db:migrate", "VERSION=-1"),
+        ("db:migrate", "STEP=1"),
+        ("db:migrate", ""),
+        ("db:migrate:down", "VERSION=3"),
+        ("db:migrate:down", "VERSION=0"),
+        ("db:migrate:up",),
+        ("db:migrate:redo", "VERSION=1"),
+        ("db:migrate:redo", "STEP=99999999999999999999999"),
+    ]:
+        task(*command, ok=False)
+    task("db:verify")
+    assert "Applied 1" in task("db:migrate:redo", "VERSION=4")
+    assert "Applied 2" in task("db:migrate:redo", "STEP=2")
+    assert "index_views" in task("db:migrate:down", "VERSION=4")
+    assert "Already rolled back" in task("db:migrate:down", "VERSION=4")
+    assert "create_replies" in task("db:migrate", "VERSION=1")
+    assert task("db:version").strip() == "Current version: 1"
+    task("db:abort_if_pending_migrations", ok=False)
+    task("db:verify", ok=False)
+    task("db:migrate:up", "VERSION=4", ok=False)
+    assert "Applied 1" in task("db:forward")
+    assert "Already applied" in task("db:migrate:up", "VERSION=2")
+    assert "Applied 1" in task("db:migrate:up", "VERSION=3")
+    assert "Applied 1" in task("db:migrate", "VERSION=4")
+    task("db:verify")
+    assert "create_replies" in task("db:rollback", "STEP=2")
+    assert "Applied 2" in task("db:forward", "STEP=2")
+    task("db:migrate", "VERSION=0")
+    assert task("db:version").strip() == "Current version: 0"
+    assert "No applied migrations" in task("db:rollback")
+    assert "Applied 4" in task("db:prepare")
+    task("db:abort_if_pending_migrations")
+    task("db:verify")
+    print("Target versions, ordered steps, redo and pending checks passed")
+
+
+def verify_preparation(app):
+    database = app / "setup.sqlite3"
+    file = app / "db/seeds.sql"
+    original = file.read_text()
+
+    def task(*args, ok=True, production=False, cli=False):
+        result = subprocess.run(
+            [CLI if cli else "./app-server", *args],
+            check=False,
+            env={
+                **ENV,
+                "LEAVES_ENV": "production" if production else "test",
+                "LEAVES_DATABASE": str(database),
+            },
+            cwd=app,
+            capture_output=True,
+            text=True,
+            timeout=180,
+        )
+        assert (result.returncode == 0) == ok, (args, result.stdout, result.stderr)
+        return result.stdout
+
+    try:
+        insert = "INSERT INTO comments(body) VALUES ('Ice; water');"
+        for sql in [
+            insert + " INSERT INTO missing_table VALUES (1);",
+            "BEGIN;" + insert + "COMMIT; BEGIN; ROLLBACK;",
+        ]:
+            file.write_text(sql)
+            task("db:prepare", ok=False)
+            with sqlite3.connect(database) as db:
+                assert not db.execute(
+                    "SELECT name FROM sqlite_master WHERE name IN ('comments','schema_migrations','leaves_revision')"
+                ).fetchall()
+        file.write_text("BEGIN;\n" + insert + "\nCOMMIT;\n")
+        assert "Applied 4" in task("db:prepare", cli=True)
+        file.write_text("INSERT INTO missing_table VALUES (1);")
+        assert "Applied 0" in task("db:prepare")
+        with sqlite3.connect(database) as db:
+            assert db.execute("SELECT body FROM comments").fetchall() == [
+                ("Ice; water",)
+            ]
+            assert db.execute("SELECT count(*) FROM schema_migrations").fetchone() == (
+                4,
+            )
+            db.execute("""CREATE TRIGGER refuse_second_step BEFORE DELETE ON schema_migrations
+                          WHEN OLD.version=3 BEGIN SELECT RAISE(ABORT,'blocked'); END""")
+        task("db:rollback", "STEP=2", ok=False)
+        with sqlite3.connect(database) as db:
+            assert db.execute(
+                "SELECT name FROM sqlite_master WHERE name='idx_views'"
+            ).fetchone()
+            assert db.execute(
+                "SELECT max(version) FROM schema_migrations"
+            ).fetchone() == (4,)
+            db.execute("DROP TRIGGER refuse_second_step")
+        for args in [
+            ("db:migrate", "VERSION=0"),
+            ("db:migrate:down", "VERSION=4"),
+            ("db:migrate:redo",),
+            ("db:rollback", "STEP=2"),
+        ]:
+            task(*args, production=True, ok=False)
+        task("db:verify", production=True)
+        assert "index_views" in task("db:migrate", "VERSION=3", cli=True)
+        assert "Applied 1" in task("db:prepare")
+        with sqlite3.connect(database) as db:
+            assert db.execute("SELECT body FROM comments").fetchall() == [
+                ("Ice; water",)
+            ]
+        verify_migration_commands(task)
+        database = app / "production-setup.sqlite3"
+        assert "Applied 4" in task("db:prepare", production=True)
+        with sqlite3.connect(database) as db:
+            assert db.execute("SELECT count(*) FROM comments").fetchone() == (0,)
+        print(
+            "Fresh setup, failed seeds, retry, atomic rollback and production restrictions passed"
+        )
+    finally:
+        file.write_text(original)
+
+
 def verify_tasks(app, project):
     def run(*args, success=True, **options):
         result = subprocess.run(
@@ -1107,6 +1235,13 @@ def verify_tasks(app, project):
         db.execute("UPDATE schema_migrations SET checksum='changed' WHERE version=4")
     run("db:verify", success=False)
     run("db:rollback", success=False)
+    for command in [
+        "db:prepare",
+        "db:version",
+        "db:abort_if_pending_migrations",
+        "db:migrate:redo",
+    ]:
+        run(command, success=False)
     assert "idx_views" in (app / "db/schema.sql").read_text()
     with sqlite3.connect(app / "development.sqlite3") as db:
         assert db.execute(
@@ -1957,6 +2092,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         app = Path(tmp) / "blog"
         build_app(app)
+        verify_preparation(app)
         actions = Path(tmp) / "mail-actions"
         (actions / "db").mkdir(parents=True)
         (actions / "app-server").symlink_to(app / "app-server")

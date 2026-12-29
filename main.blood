@@ -1,6 +1,6 @@
 namespace leaves
 
-priv const USAGE: str = r#"Blood on the Leaves 0.57.0
+priv const USAGE: str = r#"Blood on the Leaves 0.58.0
   leaves new DIRECTORY [--database=postgresql|libpq]
   leaves generate scaffold Post title:string body:text published:boolean
   leaves generate scaffold Invoice amount:money:USD --lock
@@ -48,7 +48,10 @@ priv const USAGE: str = r#"Blood on the Leaves 0.57.0
   leaves cache:write KEY VALUE SECONDS | cache:read KEY | cache:delete KEY
   leaves dbconsole | assets:precompile | assets:clean | assets:clobber
   leaves db:replica:check (libpq)
-  leaves db:verify | db:migrate | db:rollback | db:migrate:status | db:seed | db:schema:dump
+  leaves db:prepare | db:verify | db:version | db:migrate:status | db:abort_if_pending_migrations
+  leaves db:migrate [VERSION=N] | db:migrate:up VERSION=N | db:migrate:down VERSION=N
+  leaves db:rollback [STEP=N] | db:forward [STEP=N] | db:migrate:redo [STEP=N | VERSION=N]
+  leaves db:seed | db:schema:dump
 Types: string, text, rich_text, integer, boolean, float, decimal:PRECISION:SCALE, date, datetime, money:USD, references, polymorphic:Post,Comment.
 Money units: USD, EUR, GBP, TRY. Use integer minor units in JSON.
 Append :unique to a scalar or a reference for uniqueness.
@@ -182,7 +185,7 @@ priv fn execute(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
     }
     let action = args[0]
     if action == "--version" || action == "-v" {
-        std.sys.Stdio.write_out("Leaves 0.57.0\n")?
+        std.sys.Stdio.write_out("Leaves 0.58.0\n")?
         return 0
     }
     if action == "new" && (args.len() == 2 || args.len() == 3) {
@@ -248,7 +251,14 @@ priv fn execute(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
             return 1
         }
     }
-    let size: u64 = if action == "mail:preview" { if args.len() == 3 { 3 } else { 2 } } else if action == "mail:enqueue" || action == "jobs:every" || action == "jobs:schedule" || action == "mail:queue" || action == "cache:write" { 4 } else if action == "jobs:enqueue" || targeted { 3 } else if action == "broadcast" || action == "sessions:revoke" || action == "jobs:cancel" || action == "cache:read" || action == "cache:delete" || action == "mail:retry" || action == "mail:confirm" || action == "mail:finish" || action == "mail:discard" || action == "mailbox:retry" || action == "mailbox:source" { 2 } else { 1 }
+    let range = action == "db:migrate" || action == "db:rollback" || action == "db:forward"
+        || action == "db:migrate:up" || action == "db:migrate:down" || action == "db:migrate:redo"
+    let parameter = range && args.len() == 2
+    if parameter && (!std.sys.Fs.exists("db/database.blood")? || !std.sys.Fs.read_text("db/database.blood")?.contains("fn migrate_range(")) {
+        std.sys.Stdio.eprintln("Update db/database.blood before selecting a migration version or step count.")
+        return 2
+    }
+    let size: u64 = if parameter || action == "db:migrate:up" || action == "db:migrate:down" { 2 } else if action == "mail:preview" { if args.len() == 3 { 3 } else { 2 } } else if action == "mail:enqueue" || action == "jobs:every" || action == "jobs:schedule" || action == "mail:queue" || action == "cache:write" { 4 } else if action == "jobs:enqueue" || targeted { 3 } else if action == "broadcast" || action == "sessions:revoke" || action == "jobs:cancel" || action == "cache:read" || action == "cache:delete" || action == "mail:retry" || action == "mail:confirm" || action == "mail:finish" || action == "mail:discard" || action == "mailbox:retry" || action == "mailbox:source" { 2 } else { 1 }
     let outgoing = action == "mail:queue" || action == "mail:enqueue"
     if outgoing && args.len() > size {
         for option in args[4..args.len()] {
@@ -276,13 +286,15 @@ priv fn execute(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
             clean_assets(action == "assets:clobber")?
             return 0
         },
+        "db:migrate" | "db:rollback" | "db:forward" | "db:migrate:up" | "db:migrate:down" | "db:migrate:redo" =>
+            if parameter { ["run", "--", action.clone(), args[1].clone()] } else { ["run", "--", action.clone()] },
         "jobs:enqueue" => ["run", "--", action.clone(), args[1].clone(), args[2].clone()],
         "publish" => if args.len() == 4 { ["run", "--", action.clone(), args[1].clone(), args[2].clone(), args[3].clone()] } else { ["run", "--", action.clone(), args[1].clone(), args[2].clone()] },
         "broadcast" => if targeted { ["run", "--", action.clone(), args[1].clone(), args[2].clone()] } else { ["run", "--", action.clone(), args[1].clone()] },
         "mail:retry" | "mail:confirm" | "mail:discard" | "mail:finish" | "mailbox:retry" | "mailbox:source" | "sessions:revoke" | "jobs:cancel" | "cache:read" | "cache:delete" => ["run", "--", action.clone(), args[1].clone()],
         "mail:preview" => if size == 3 { ["run", "--", action.clone(), args[1].clone(), args[2].clone()] } else { ["run", "--", action.clone(), args[1].clone()] },
         "mail:enqueue" | "jobs:every" | "cache:write" | "mail:queue" | "jobs:schedule" => ["run", "--", action.clone(), args[1].clone(), args[2].clone(), args[3].clone()],
-        "mail:previews" | "mailbox:work" | "mailbox:status" | "mailbox:purge" | "sessions:clear" | "dbconsole" | "mail:deliver" | "mail:work" | "mail:status" | "mail:export" | "cache:clear" | "jobs:retry" | "jobs:work" | "jobs:status" | "routes" | "about" | "db:replica:check" | "db:verify" | "db:migrate" | "db:migrate:status" | "db:rollback" | "db:seed" | "db:schema:dump" =>
+        "mail:previews" | "mailbox:work" | "mailbox:status" | "mailbox:purge" | "sessions:clear" | "dbconsole" | "mail:deliver" | "mail:work" | "mail:status" | "mail:export" | "cache:clear" | "jobs:retry" | "jobs:work" | "jobs:status" | "routes" | "about" | "db:replica:check" | "db:verify" | "db:prepare" | "db:version" | "db:abort_if_pending_migrations" | "db:migrate:status" | "db:seed" | "db:schema:dump" =>
             ["run", "--", action.clone()],
         _ => {
             std.sys.Stdio.eprintln(USAGE)

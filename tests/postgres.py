@@ -8,7 +8,14 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 
-from integration import CLI, ENV, build_app, exercise, session_checks
+from integration import (
+    CLI,
+    ENV,
+    build_app,
+    exercise,
+    session_checks,
+    verify_migration_commands,
+)
 
 import examples
 
@@ -182,6 +189,7 @@ def verify_blog(app, options):
     assert sorted(migrations) == ["Applied 0 migration(s)\n"] * 3 + [
         "Applied 4 migration(s)\n"
     ]
+    verify_migration_commands(task)
     assert "Applied 0" in task("db:migrate")
     task("db:verify")
     assert "index_views" in task("db:rollback")

@@ -1,14 +1,16 @@
 # Field journal
 
-An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.57 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
+An example application for [Blood on the Leaves](https://leaves.mrpeker.com/). Install [Blood 0.0.26](https://blood-lang.org/) and build the [Leaves 0.58 CLI](https://github.com/MrPeker/blood-on-the-leaves). Add both commands to PATH.
 
-Run these commands from this directory. Seed a new database once.
+Run these commands from this directory.
 
 ```sh
 leaves test
-leaves db:seed
+leaves db:prepare
 leaves server
 ```
+
+[Database preparation](https://leaves.mrpeker.com/docs#migrations) loads the first two posts on a new development database. Repeat `leaves db:prepare` to apply later migrations. It keeps your edits and skips the seed script. Run `leaves db:version` to see the current version.
 
 Open [the journal](http://127.0.0.1:3000/read). Create a post. Select Comment on entry under a post. The URL identifies the post. Enter the author and comment, then save. Return to the journal to see the latest 20 entries and their comments.
 
@@ -618,8 +620,8 @@ unset PGDATABASE LEAVES_SHARD
 export LEAVES_ENV=development
 export LEAVES_SHARDS='north.localhost=journal_north,south.localhost=journal_south'
 leaves build
-LEAVES_SHARD=north.localhost ./app-server db:seed
-LEAVES_SHARD=south.localhost ./app-server db:seed
+LEAVES_SHARD=north.localhost ./app-server db:prepare
+LEAVES_SHARD=south.localhost ./app-server db:prepare
 PORT=3100 ./app-server
 ```
 
@@ -635,8 +637,8 @@ To try the same workflow with two servers, use a fresh native build and two empt
 export LEAVES_ENV=development
 export LEAVES_SHARDS='north.localhost=NORTH:journal,south.localhost=SOUTH:journal'
 leaves build
-LEAVES_SHARD=north.localhost ./app-server db:seed
-LEAVES_SHARD=south.localhost ./app-server db:seed
+LEAVES_SHARD=north.localhost ./app-server db:prepare
+LEAVES_SHARD=south.localhost ./app-server db:prepare
 PORT=3100 ./app-server
 ```
 
@@ -695,7 +697,7 @@ The browser resumes the same subscription within the same session. The database 
 
 ### Upgrade the application
 
-Stop workers. Back up the database. Update the application, launcher and gateway together to 0.57. Keep existing migrations. The schema stays the same from 0.54. Rebuild the application and run `./app-server db:verify` before restart.
+Stop workers. Back up the database. Update the application, launcher and gateway together to 0.58. Keep existing migrations. The schema stays the same from 0.54. Rebuild the application and run `./app-server db:verify` before restart.
 
 Version 0.54 adds two migrations to create `outings` and its lock version. Run `./app-server db:migrate` and `./app-server db:verify` on every writer. Skip the seed step. Add a record from the home page to test the new report.
 

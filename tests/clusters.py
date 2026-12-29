@@ -114,9 +114,10 @@ def prepare(base, databases, settings, name):
     table, field = ("posts", "title") if name == "journal" else ("projects", "name")
     for host, cluster_name in zip(HOSTS, NAMES):
         selected = {**env, "LEAVES_SHARD": host}
-        task(app, selected, "db:migrate")
+        task(app, selected, "db:prepare")
         task(app, selected, "db:verify")
-        task(app, selected, "db:seed")
+        task(app, selected, "db:prepare")
+        task(app, selected, "db:abort_if_pending_migrations")
         identity = task(
             app,
             selected,

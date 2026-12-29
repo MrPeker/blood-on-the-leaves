@@ -201,8 +201,8 @@ pub fn main() fails { std.sys.IoError, http.RouteConflict, sql.Error, std.Malfor
         let production = env == "production"
         let dev = development_id(env)
         let zones = configured_zones()?
-        if production && (action == "db:seed" || action == "db:rollback" || std.sys.Env.var("LEAVES_BASIC_AUTH").is_some()) {
-            std.sys.Stdio.eprintln("Production disables db:seed, db:rollback and local Basic authentication.")
+        if production && (action == "db:seed" || action == "db:rollback" || action == "db:migrate:down" || action == "db:migrate:redo" || std.sys.Env.var("LEAVES_BASIC_AUTH").is_some()) {
+            std.sys.Stdio.eprintln("Production disables db:seed, rollback, redo and local Basic authentication.")
             fail std.Malformed { at: 0 }
         }
         let auth = ""
@@ -277,7 +277,7 @@ priv fn prepare(action: str, production: bool) -> Option<u16> needs {
         return .None
     }
     if action != "server" {
-        database_task(action)?
+        database_task(action, production)?
         return .None
     }
     let port = std.num.parse_u16(std.sys.Env.arg(1) ?? std.sys.Env.var("PORT") ?? "3000")?
@@ -352,12 +352,19 @@ priv fn migrate() -> u64 needs { sql.Db } fails { sql.Error } {
 }
 
 priv fn apply_migrations() -> u64 needs { sql.Db } fails { sql.Error } {
+    apply_until(history().len())?
+}
+
+priv fn apply_until(target: u64) -> u64 needs { sql.Db } fails { sql.Error } {
+    let changes = history()
     let plan: Vec<sql.Migration> = []
-    for change in history() {
+    for change in changes[0..target] {
         plan.push(sql.Migration { version: change.version, name: change.name.clone(), up: sql_up(change) })
     }
-    if !job_names().is_empty() { prepare_jobs()? }
+    if target == changes.len() && !job_names().is_empty() { prepare_jobs()? }
     let total = sql.migrate(plan)?
+    // Tracking and attachments need every resource table.
+    if target < changes.len() { return total }
     prepare_sessions()?
     prepare_gateway_sessions()?
     prepare_time_zones()?
@@ -501,50 +508,190 @@ priv fn undo_columns(change: Change, table: str) needs { sql.Db } fails { sql.Er
     if tracked { install_tracking(table)? }
 }
 
-priv fn rollback() -> str needs { sql.Db } fails { sql.Error } {
-    let rows = applied()?
-    if rows.is_empty() { return "No applied migrations" }
-    let changes = history()
-    let change = changes[rows.len() - 1]
-    sql.tx_write(|mut tx: sql.Tx| -> () {
+priv fn undo_change(change: Change) needs { sql.Db } fails { sql.Error } {
+    let removed = sql.exec("DELETE FROM schema_migrations WHERE version = ? AND version = (SELECT max(version) FROM schema_migrations)", [sql.int(change.version)])?
+    if removed != 1 { fail sql.Error.Usage }
+    for path in paths() {
+        let name = path[1..path.len()]
+        if change.down == "DROP TABLE [$name]" {
+            let _ = sql.exec("DROP TABLE IF EXISTS leaves_files_$name", [])?
+            if postgres() && has_table("leaves_live_$name")? {
+                let _ = sql.exec("DROP TRIGGER IF EXISTS leaves_record ON \"$name\"", [])?
+                let _ = sql.exec("DROP FUNCTION IF EXISTS leaves_tick_$name()", [])?
+            }
+            let _ = sql.exec("DROP TABLE IF EXISTS leaves_live_$name", [])?
+        }
+    }
+    if !postgres() && !change.link_table.is_empty() { return undo_columns(change, change.link_table)? }
+    if !postgres() && !change.lock_table.is_empty() { return undo_columns(change, change.lock_table)? }
+    let down = if postgres() && !change.pg_down.is_empty() { change.pg_down.clone() } else { change.down.clone() }
+    if postgres() {
+        for step in change.pg_before_down { let _ = sql.exec(step, [])? }
+    }
+    let _ = sql.exec(down, [])?
+}
+
+priv fn initialized() -> bool needs { sql.Db } fails { sql.Error } {
+    has_table("schema_migrations")? || has_table("leaves_revision")?
+}
+
+// Use the migration parser for multi-statement seed SQL. It handles quoted
+// semicolons and rejects transaction control. The temporary version never
+// commits, so seed edits cannot change the migration history.
+priv fn seed_initial(script: str) needs { sql.Db } fails { sql.Error } {
+    let body = script.trim()
+    if body.starts_with("BEGIN;") && body.ends_with("COMMIT;") {
+        body = body[6..body.len()-7].trim()
+    }
+    let has_sql = for line in body.split("\n") {
+        if !line.trim().is_empty() && !line.trim().starts_with("--") { break true }
+    } else { false }
+    if !has_sql { return }
+    let version = std.i64.MAX
+    let step = sql.Migration { version: version, name: "leaves_initial_seed", up: move body }
+    if sql.migrate([step])? != 1 { fail sql.Error.Usage }
+    if sql.exec("DELETE FROM schema_migrations WHERE version=? AND name='leaves_initial_seed'", [sql.int(version)])? != 1 {
+        fail sql.Error.Usage
+    }
+}
+
+priv fn prepare_database(seed: Option<str>) -> str needs { sql.Db } fails { sql.Error } {
+    sql.tx_write(|mut tx: sql.Tx| -> str {
         provide { sql.InTx(tx.id()) } {
             if postgres() { lock_schema()? }
-            let removed = sql.exec("DELETE FROM schema_migrations WHERE version = ? AND version = (SELECT max(version) FROM schema_migrations)", [sql.int(change.version)])?
-            if removed != 1 { fail sql.Error.Usage }
-            for path in paths() {
-                let name = path[1..path.len()]
-                if change.down == "DROP TABLE [$name]" {
-                    let _ = sql.exec("DROP TABLE IF EXISTS leaves_files_$name", [])?
-                    if postgres() && has_table("leaves_live_$name")? {
-                        let _ = sql.exec("DROP TRIGGER IF EXISTS leaves_record ON \"$name\"", [])?
-                        let _ = sql.exec("DROP FUNCTION IF EXISTS leaves_tick_$name()", [])?
-                    }
-                    let _ = sql.exec("DROP TABLE IF EXISTS leaves_live_$name", [])?
-                }
+            let fresh = !initialized()?
+            let count = apply_migrations()?
+            verify_schema()?
+            if fresh && seed is .Some(script) {
+                seed_initial(script)?
+                verify_schema()?
             }
-            if !postgres() && !change.link_table.is_empty() { return undo_columns(change, change.link_table)? }
-            if !postgres() && !change.lock_table.is_empty() { return undo_columns(change, change.lock_table)? }
-            let down = if postgres() && !change.pg_down.is_empty() { change.pg_down.clone() } else { change.down.clone() }
-            if postgres() {
-                for step in change.pg_before_down { let _ = sql.exec(step, [])? }
-            }
-            let _ = sql.exec(down, [])?
+            "Applied $count migration(s)"
         }
     })?
-    "Rolled back ${change.name}"
+}
+
+priv fn migration_number(arg: str, key: str) -> i64 fails { sql.Error } {
+    if !arg.starts_with(key) { fail .Usage }
+    let raw = arg[key.len()..arg.len()]
+    let value = std.num.parse_i64(raw) ?? fail sql.Error.Usage
+    if value < 0 || raw != "$value" || (key == "STEP=" && value == 0) { fail .Usage }
+    value
+}
+
+priv fn migration_position(changes: Vec<Change>, version: i64) -> u64 fails { sql.Error } {
+    if version == 0 { return 0 }
+    for i in 0..changes.len() {
+        if changes[i].version == version { return i + 1 }
+    }
+    fail .Usage
+}
+
+priv fn change_version(action: str, arg: str, production: bool) -> str needs { sql.Db } fails { sql.Error } {
+    let count = applied()?.len()
+    let changes = history()
+    let target = count
+    let redo = action == "db:migrate:redo"
+    if action == "db:rollback" || action == "db:forward" || (redo && !arg.starts_with("VERSION=")) {
+        let steps = if arg.is_empty() { 1u64 } else { migration_number(arg, "STEP=")?.to_u64() }
+        if action == "db:forward" {
+            if steps > changes.len() - count { fail sql.Error.Usage }
+            target += steps
+        } else {
+            if count == 0 && arg.is_empty() && !redo { return "No applied migrations" }
+            if steps > count { fail sql.Error.Usage }
+            target -= steps
+        }
+    } else {
+        let pos = migration_position(changes, migration_number(arg, "VERSION=")?)?
+        if action == "db:migrate" {
+            target = pos
+        } else if pos == 0 { fail .Usage }
+        else if action == "db:migrate:up" {
+            if pos <= count { return "Already applied" }
+            if pos != count + 1 { fail .Usage }
+            target = pos
+        } else {
+            if pos > count && !redo { return "Already rolled back" }
+            if pos != count { fail .Usage }
+            target = pos - 1
+        }
+    }
+    if target < count && production { fail .Usage }
+    let report = ""
+    let position = count
+    while position > target {
+        position -= 1
+        undo_change(changes[position])?
+        if !report.is_empty() { report.push("\n") }
+        report.push("Rolled back ${changes[position].name}")
+    }
+    if redo { target = count }
+    if target >= count {
+        let total = apply_until(target)?
+        if !report.is_empty() { report.push("\n") }
+        report.push("Applied $total migration(s)")
+    }
+    report
+}
+
+priv fn migrate_range(action: str, arg: str, production: bool) -> str needs { sql.Db } fails { sql.Error } {
+    sql.tx_write(|mut tx: sql.Tx| -> str {
+        provide { sql.InTx(tx.id()) } {
+            if postgres() { lock_schema()? }
+            change_version(action, arg, production)?
+        }
+    })?
 }
 
 @derive(sql.Row)
 priv struct Definition { statement: str }
 
-priv fn database_task(action: str) needs { sql.Db, std.sys.Fs, std.sys.Stdio } fails { sql.Error, std.sys.IoError, std.Malformed } {
+priv fn database_task(action: str, production: bool) needs { sql.Db, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { sql.Error, std.sys.IoError, std.Malformed } {
+    let arg = std.sys.Env.arg(1)
+    let range = action == "db:migrate" || action == "db:rollback" || action == "db:forward"
+        || action == "db:migrate:up" || action == "db:migrate:down" || action == "db:migrate:redo"
+    if std.sys.Env.arg(2).is_some() || (arg.is_some() && (!range || arg == .Some(""))) { fail sql.Error.Usage }
+    if range {
+        if action == "db:migrate" && arg.is_none() {
+            std.sys.Stdio.write_out("Applied ${migrate()?} migration(s)\n")?
+            return
+        }
+        let report = migrate_range(action, arg ?? "", production) catch {
+            sql.Error.Usage => {
+                std.sys.Stdio.eprintln("Check VERSION or STEP against db:migrate:status. Keep versions in order. Production forbids rollback.")
+                fail sql.Error.Usage
+            },
+            _ => ?,
+        }
+        std.sys.Stdio.write_out("$report\n")?
+        return
+    }
     match action {
+        "db:prepare" => {
+            let seed: Option<str> = .None
+            if !production && !initialized()? && std.sys.Fs.exists("db/seeds.sql")? {
+                seed = .Some(std.sys.Fs.read_text("db/seeds.sql")?)
+            }
+            let report = prepare_database(seed)?
+            std.sys.Stdio.write_out("$report\nDatabase checks passed\n")?
+        },
+        "db:version" => {
+            let rows = applied()?
+            let version = if rows.is_empty() { 0 } else { rows[rows.len()-1].version }
+            std.sys.Stdio.write_out("Current version: $version\n")?
+        },
+        "db:abort_if_pending_migrations" => {
+            let pending = history().len() - applied()?.len()
+            if pending > 0 {
+                std.sys.Stdio.eprintln("$pending pending migration(s). Run db:migrate before continuing.")
+                fail sql.Error.Usage
+            }
+        },
         "db:verify" => {
             verify_schema()?
             std.sys.Stdio.write_out("Database checks passed\n")?
         },
-        "db:migrate" => std.sys.Stdio.write_out("Applied ${migrate()?} migration(s)\n")?,
-        "db:rollback" => std.sys.Stdio.write_out("${rollback()?}\n")?,
         "db:migrate:status" => {
             let count = applied()?.len()
             let changes = history()
@@ -623,11 +770,11 @@ priv const REPLICA_GUARD: str = r###"        let clusters = for pair in std.sys.
 
 priv const SQLITE: str = r###"        let file = std.sys.Env.var("LEAVES_DATABASE") ?? "$env.sqlite3"
         if action == "about" {
-            std.sys.Stdio.write_out("Leaves 0.57.0\nEnvironment: $env\nDatabase: $file\n")?
+            std.sys.Stdio.write_out("Leaves 0.58.0\nEnvironment: $env\nDatabase: $file\n")?
             return
         }
         if production {
-            if !file.starts_with("/") || (action != "db:migrate" && !std.sys.Fs.exists(file)?) {
+            if !file.starts_with("/") || (action != "db:migrate" && action != "db:prepare" && !std.sys.Fs.exists(file)?) {
                 std.sys.Stdio.eprintln("Set LEAVES_DATABASE to an absolute path and run db:migrate first.")
                 fail std.Malformed { at: 0 }
             }
@@ -638,7 +785,7 @@ priv const SQLITE: str = r###"        let file = std.sys.Env.var("LEAVES_DATABAS
 "###
 
 priv const POSTGRES: str = r###"        if action == "about" {
-            std.sys.Stdio.write_out("Leaves 0.57.0\nEnvironment: $env\nDatabase: PostgreSQL\n")?
+            std.sys.Stdio.write_out("Leaves 0.58.0\nEnvironment: $env\nDatabase: PostgreSQL\n")?
             return
         }
         if production {

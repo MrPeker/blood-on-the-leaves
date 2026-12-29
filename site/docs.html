@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.57.0/leaves-0.57.0.zip">Leaves 0.57.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.57.0.zip
-cd leaves-0.57.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.58.0/leaves-0.58.0.zip">Leaves 0.58.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.58.0.zip
+cd leaves-0.58.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -43,7 +43,7 @@ cd ..</pre>
       <pre>leaves new blog
 cd blog
 leaves g scaffold Post title:string body:text
-leaves db:migrate
+leaves db:prepare
 leaves server</pre>
       <p>The first command inside the app that needs Blood packages downloads and locks them. Keep <code>package.lock</code> under version control. The server also applies pending migrations at startup.</p>
       <h2>3. Write your first post</h2>
@@ -568,6 +568,14 @@ return http.Response.json(200, saved)</pre>
     <article id="migrations">
       <h1>Migrations</h1>
       <p>Each generated model adds a numbered file under <code>db/migrate</code>. Leaves tracks applied versions and verifies their checksums.</p>
+      <h2>Prepare a database</h2>
+      <p>Run these commands in the application directory. SQLite opens a new file if necessary. For PostgreSQL, create the database first. Select a <a href="#shards">shard</a> when the app uses more than one database.</p>
+      <pre>leaves db:prepare
+leaves db:version
+leaves db:abort_if_pending_migrations</pre>
+      <p><code>db:prepare</code> applies pending changes and checks the schema. On a new development or test database, it also runs <code>db/seeds.sql</code> if present. These steps run in one transaction. If a statement fails, correct it and repeat the command.</p>
+      <p>Leaves skips the seeds if it finds migration history or the application revision table. Editing the script or deleting the records does not cause a reload. Production always skips seeds. Stop writers before a schema change and keep a backup.</p>
+      <p><code>db:version</code> prints the last applied version, or zero before the first migration. Use <code>db:abort_if_pending_migrations</code> in automated checks. It exits with an error if changes are pending or the recorded history does not match the application. Use <code>db:verify</code> to check the full schema.</p>
       <h2>Change a table</h2>
       <p>Supply an up statement and a down statement. Use trusted SQL. Keep the down direction to one statement. Add a new migration for each change. Keep prior migrations unchanged.</p>
       <pre>leaves g migration IndexTitles 'CREATE INDEX titles ON posts(title)' 'DROP INDEX titles'
@@ -576,13 +584,27 @@ leaves db:migrate
 leaves db:schema:dump</pre>
       <p>Run <code>leaves dbconsole</code> to inspect the current database with the sqlite3 command-line tool for SQLite or <a href="#postgresql">psql for PostgreSQL</a>. The dump writes the current SQLite definitions to <code>db/schema.sql</code>. Update model and view code yourself when a custom migration changes fields.</p>
       <p>Run <code>leaves db:verify</code> after migration. For <a href="#through">join models</a>, this checks the unique index on the two references. For new <a href="#one-owner">one-to-one polymorphic references</a>, this checks each generated owner column for a unique index. A partial index or an index with additional key columns cannot enforce this rule.</p>
-      <h2>Undo the last change</h2>
-      <p>Stop the server and back up the database first. Rolling back a table creation drops its records. The next server start reapplies pending changes.</p>
-      <pre>leaves db:rollback
-leaves db:migrate:status</pre>
-      <p>The rollback runs its down statement and updates the version history in one transaction. Use one migration process at a time.</p>
+      <h2>Select a version</h2>
+      <p>Use a disposable copy of the blog with the posts table at version 1 and the title index at version 2. Stop the server. Check the numbers with <code>db:migrate:status</code> first.</p>
+      <pre>leaves db:migrate VERSION=1
+leaves db:migrate:up VERSION=2
+leaves db:migrate:down VERSION=2
+leaves db:forward STEP=1
+leaves db:migrate:redo STEP=1
+leaves db:verify</pre>
+      <p>Pass <code>VERSION</code> or <code>STEP</code> after the command. Use the same arguments with <code>./app-server</code>. A target version applies or reverses changes in order. Version zero reverses all applied migrations. An unknown version fails.</p>
+      <p>Use <code>db:migrate:up</code> for the next pending change or <code>db:migrate:down</code> for the last applied change. Each command skips a version already in the requested state. Leaves rejects a change that would leave a gap in the history.</p>
+      <h2>Reverse and repeat changes</h2>
+      <p><strong>Back up the database first.</strong> Reversing a table creation deletes the table and its records. Applying it again creates an empty table. A redo can also remove column data.</p>
+      <pre>leaves db:rollback STEP=1
+leaves db:migrate:status
+leaves db:forward</pre>
+      <p><code>db:rollback</code> and <code>db:forward</code> move one step by default. <code>db:migrate:redo</code> reverses the last change and applies it again. Use a positive step count or specify the latest applied version for redo. A count beyond the available history fails before any change.</p>
+      <p>Each range or redo runs in one transaction. Production rejects rollback, down, redo and a target below the current version. Use one migration process at a time. Complete all changes before starting the app. Development startup applies pending changes.</p>
+      <p>For SQLite migrations that change <code>PRAGMA foreign_keys</code>, run plain <code>db:migrate</code>. The driver must set this option outside a transaction.</p>
       <h2>Load seed records</h2>
-      <p>Put SQL in <code>db/seeds.sql</code>. For the sample blog, this statement avoids duplicates when you run <code>leaves db:seed</code> again.</p>
+      <p>Use trusted SQL in <code>db/seeds.sql</code>. For <code>db:prepare</code>, omit transaction commands or enclose the entire script in one <code>BEGIN;</code> and <code>COMMIT;</code> pair. Production disables <code>db:seed</code>.</p>
+      <p>For the sample blog, this statement avoids duplicates when you run <code>leaves db:seed</code> again.</p>
       <pre>INSERT INTO posts (title, body)
 SELECT 'Hello', 'First post'
 WHERE NOT EXISTS (SELECT 1 FROM posts WHERE title = 'Hello');</pre>
@@ -792,8 +814,8 @@ sh examples/build.sh board ../board-native --database=libpq</pre>
       <p>For the Blood driver, run these commands in the framework directory. Set the URL to an empty journal database before you seed it. Use a different database for the board.</p>
       <pre>sh examples/build.sh journal ../journal-pg --database=postgresql
 sh examples/build.sh board ../board-pg --database=postgresql
-(cd ../journal-pg &amp;&amp; leaves db:seed &amp;&amp; leaves server -p 3100)</pre>
-      <p>In a second terminal, set the board URL. Run <code>leaves db:seed</code> and <code>leaves server -p 3200</code> in <code>../board-pg</code>. Visit <a href="#examples">the example pages</a>. These builds omit the SQLite service and backup scripts.</p>
+(cd ../journal-pg &amp;&amp; leaves db:prepare &amp;&amp; leaves server -p 3100)</pre>
+      <p>In a second terminal, set the board URL. Run <code>leaves db:prepare</code> and <code>leaves server -p 3200</code> in <code>../board-pg</code>. Visit <a href="#examples">the example pages</a>. These builds omit the SQLite service and backup scripts.</p>
     </article>
     <article id="routing">
       <h1>Resource routes</h1>
@@ -1899,7 +1921,7 @@ export LEAVES_SMTP_PASSWORD_FILE=/run/secrets/smtp-password
       <h2>Try the journal locally</h2>
       <p>Run <code>make leaves gateway</code> in the framework directory. Put both executables on PATH. Use a fresh <a href="#examples">journal checkout</a>. The journal already has a mailbox.</p>
       <pre>blood build --dev -o app-server
-./app-server db:seed
+./app-server db:prepare
 export LEAVES_MAILBOX_DOMAIN=inbox.example.invalid
 export LEAVES_MAILBOX_SENDERS=ada@example.invalid
 export LEAVES_ENVELOPE_FROM=ada@example.invalid
@@ -1975,7 +1997,7 @@ X-Leaves-Envelope-To: tasks+1@inbox.example.invalid</pre>
       <p>Use <strong>Add a reading</strong> in Journal or <strong>Add an estimate</strong> in Board to record <a href="#decimals">exact decimals</a>. Add a second record to see the <a href="#calculations">summary</a>.</p>
       <p>Try <strong>Log an observation</strong> or <strong>Add milestone</strong> with a named <a href="#time-zones">time zone</a>. The JSON fields are <code>observed_at</code> and <code>due_at</code>.</p>
       <p>Use <strong>Log a visit</strong> on a post or <strong>Add expense</strong> on a project. See <a href="#formats">Dates and currency</a> for form and JSON examples.</p>
-      <p>Install the CLI from <a href="#start">Getting started</a>. Each example has its own database. Load the seed data once.</p>
+      <p>Install the CLI from <a href="#start">Getting started</a>. Each example has its own database. <a href="#migrations">Prepare the database</a> before the first server start to load the sample records.</p>
       <p>Set Turkish as the first browser language. Look for <strong>Yazı yaz</strong> on the journal page and <strong>Proje panosu</strong> on the board. See <a href="#localization">Languages and translations</a>.</p>
       <p>Follow a label or note back to its parent. The examples use <a href="#route-helpers">polymorphic routes</a> to select the link from the associated record.</p>
       <p>With the <a href="#development">development server</a> running, change a color in <code>app/assets/stylesheets/journal.css</code> or <code>app/assets/stylesheets/board.css</code>. Check the open page after the build.</p>
@@ -1983,7 +2005,7 @@ X-Leaves-Envelope-To: tasks+1@inbox.example.invalid</pre>
       <p>Browse <a href="https://github.com/MrPeker/leaves-journal">the journal source</a>. The feed shows recent posts with their locations, labels and comments. Select <strong>Add label</strong> under a post or <strong>Labels</strong> below a comment.</p>
       <pre>git clone https://github.com/MrPeker/leaves-journal.git
 cd leaves-journal
-leaves db:seed
+leaves db:prepare
 leaves server -p 3100</pre>
       <p>Open <a href="http://127.0.0.1:3100/read">the journal</a>. Select the journal title to edit the masthead. Select a place to open its location. Select Write an entry. Use Add location once and Add comment for each comment. Save the post and its related records together. To comment on an existing post, select Comment on entry. The URL sets the post ID.</p>
       <p>Return to the feed and select Open recent comment. The shortcut uses a <a href="#callbacks">commit callback</a>. It appears for up to one hour when the comment is visible.</p>
@@ -1993,7 +2015,7 @@ leaves server -p 3100</pre>
       <p>Browse <a href="https://github.com/MrPeker/leaves-board">the board source</a>. Use a separate terminal for this example.</p>
       <pre>git clone https://github.com/MrPeker/leaves-board.git
 cd leaves-board
-leaves db:seed
+leaves db:prepare
 leaves server -p 3200</pre>
       <p>Open <a href="http://127.0.0.1:3200/board">the board</a>. Select New project. Add a brief and tasks, then save. Editors can select the project name to edit the project and its brief. Readers can select a project or task to view its details. Select the brief to edit it separately. Try <code>/api/v1/projects/1/brief</code> for read-only access. Select Open recent task to view a task saved in the last hour. Select an existing task to change its status. The project URL identifies which tasks you can edit there. Try the read-only <a href="http://127.0.0.1:3200/api/v1/tasks">task list</a>. Use <strong>Add note</strong> for a project. Select <strong>Task notes</strong> for a task. The README shows how to close a project with a queued job.</p>
       <p>Select <strong>Labels</strong> under a comment or <strong>Task notes</strong> under a task. The <a href="#nested-routes">nested route</a> keeps both parent IDs when you add or edit a record.</p>
@@ -2364,7 +2386,7 @@ make test-reload</pre>
       <pre>export PATH="$PWD:$PATH"
 sh examples/build.sh journal ../journal
 cd ../journal
-leaves db:seed
+leaves db:prepare
 leaves server -p 3100</pre>
       <p>Open <a href="http://127.0.0.1:3100/read">the journal</a>. Add a comment. Restart the server and check that the comment is still there.</p>
       <h2>Report and review changes</h2>
@@ -2375,6 +2397,9 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.58.0</h2>
+      <p><a href="#migrations">Prepare a database</a>, check pending changes and select a migration version or step count. Journal and Board use <code>db:prepare</code> to load the examples once.</p>
+      <p>The schema stays the same from 0.57. Generate an app with the same adapter. Merge <code>main.blood</code>, <code>db/database.blood</code> and <code>app/live.blood</code>. Keep your migrations. Update the CLI and rebuild the app before using the new commands. Run <code>./app-server db:verify</code> before restart.</p>
       <h2>0.57.0</h2>
       <p><a href="#bulk">Update or delete a group of records</a>. Journal and Board can now assign several records together. The Board worker updates open tasks for the selected project.</p>
       <p>The schema stays the same from 0.56. Generate a project with the same adapter. Copy <code>app/bulk.blood</code>. Merge the generated scope methods into your models. Keep access checks and callbacks. Rebuild and run <code>./app-server db:verify</code> before you restart the application and workers.</p>
