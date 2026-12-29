@@ -30,9 +30,9 @@
       <h1>Getting started</h1>
       <p>Build a blog in <a href="https://blood-lang.org/">Blood</a>. Use the same records from a browser and a JSON client.</p>
       <h2>1. Install Leaves</h2>
-      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.15.0/leaves-0.15.0.zip">Leaves 0.15.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
-      <pre>unzip leaves-0.15.0.zip
-cd leaves-0.15.0
+      <p>Install <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26">Blood 0.0.26</a> and its native build tools. Download the <a href="https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.16.0/leaves-0.16.0.zip">Leaves 0.16.0 source zip</a> from GitHub. Run these commands in the download directory.</p>
+      <pre>unzip leaves-0.16.0.zip
+cd leaves-0.16.0
 blood build -o leaves
 export PATH="$PWD:$PATH"
 leaves --version
@@ -134,7 +134,7 @@ for post in posts {
       <h1>Nested writes</h1>
       <p>Save a post and its comments in one transaction. If any change fails, the database rolls back the entire request.</p>
       <h2>Enable a collection</h2>
-      <p>Start in a new directory with Leaves 0.15. Generate the parent first. The child needs a reference to the parent.</p>
+      <p>Start in a new directory with Leaves 0.16. Generate the parent first. The child needs a reference to the parent.</p>
       <pre>leaves new notebook
 cd notebook
 leaves g scaffold Post title:string body:text
@@ -586,7 +586,7 @@ python3 scripts/serve.py</pre>
       <p>A channel groups changes that a page needs to follow. The journal uses separate channels for entries and comments. The board follows project changes and task changes through one connection.</p>
       <p>Generate the Post and Comment scaffolds first. Run these commands in your blog directory.</p>
       <pre>leaves g channel JournalChannel Post
-leaves g channel CommentsChannel Comment
+leaves g channel CommentsChannel Comment --record
 leaves g channel ReviewChannel --editor-only
 leaves db:migrate
 leaves db:verify</pre>
@@ -597,8 +597,13 @@ leaves db:verify</pre>
 let header = "&lt;header $streams&gt;&lt;h1&gt;Journal&lt;/h1&gt;&lt;/header&gt;"</pre>
       <p>The helper accepts up to 16 channels available to readers. The page reloads when a revision changes. Use this on display pages. Reloading a form can discard unsaved input. A plain <code>data-live</code> attribute retains the earlier site-wide behavior.</p>
       <p>A database trigger tracks each insert, update and delete for a resource or its attachments. SQL jobs also trigger updates. A rollback cancels the change. Try <code>GET /_leaves/channels</code> to inspect the channel names and revisions available to your session.</p>
+      <h2>Follow one record</h2>
+      <p>Use <code>--record</code> with one scaffold. Each scaffold can have one such channel. A comment detail page subscribes to its comment ID over HTTPS. An edit to another comment leaves the page unchanged. Edit forms keep unsaved input.</p>
+      <p>Open <code>/posts/1/comments/1</code> in the journal or <code>/projects/1/tasks/1</code> on the board with fresh sample data. Save a change in another window. The detail page refreshes after the commit. A deletion takes the reader to the missing record page.</p>
+      <p>On a custom detail page, call <code>app.record_attributes("comments", id)?</code> before you read the record. Put the result on the header. The helper uses the channel available to readers. For an editor-only channel, subscribe from an editor session with the JavaScript client.</p>
       <h2>Send a manual update</h2>
       <p>Run <code>leaves broadcast CommentsChannel</code> to refresh pages that follow comments. In application code use <code>app.broadcast("CommentsChannel")?</code>. Call it in the transaction to cancel the notification if the write fails. An unknown channel fails.</p>
+      <p>To refresh only the detail page for comment 1, use <code>leaves broadcast CommentsChannel 1</code> or <code>app.broadcast_record("CommentsChannel", 1)?</code>. A missing record or a channel without record support causes an error. A manual broadcast without an ID goes only to subscribers that follow the entire channel.</p>
       <h2>Use a JavaScript subscriber</h2>
       <p>The gateway accepts the <code>actioncable-v1-json</code> WebSocket protocol at <code>/cable</code>. The example uses the Rails JavaScript client in a project that already has it. The built-in pages need no package installation.</p>
       <pre>import { createConsumer } from "@rails/actioncable"
@@ -613,7 +618,19 @@ const comments = consumer.subscriptions.create(
 )</pre>
       <p>Use <code>comments.unsubscribe()</code> to stop one subscription. Use <code>consumer.disconnect()</code> to close the connection. The server sends the current revision as a decimal string after confirmation. It sends a new value when the revision changes. Reconnecting gives the latest value. Multiple writes can produce one update.</p>
       <p>Each gateway accepts up to 256 sockets and 16 subscriptions per socket. It checks for changes once per second while clients are connected. Sign-out and session expiry close associated sockets. The gateway checks the session role for each subscription. Readers cannot subscribe to <code>ReviewChannel</code>.</p>
-      <p>Only the channel name is supported as a subscription parameter. A channel carries revision numbers. It does not transmit records, accept client actions or keep event history. A role restriction on a channel leaves the access rules for record URLs unchanged.</p>
+      <p>For a channel with <code>record: true</code> in the channel list, add a positive ID. Use a decimal string to preserve large IDs.</p>
+      <pre>const comment = consumer.subscriptions.create(
+  { channel: "CommentsChannel", id: "1" },
+  {
+    received({ revision, deleted }) {
+      if (deleted) return console.log("Comment deleted")
+      console.log(revision)
+    },
+    rejected() { console.log("Subscription ended") }
+  }
+)</pre>
+      <p>The gateway rejects unknown IDs. When a subscribed record disappears, it sends <code>{"deleted":true}</code> and ends the subscription. A new connection checks the record again. If it is missing, the gateway rejects the subscription.</p>
+      <p>Channels carry revision numbers and deletion notices. They do not transmit records, accept client actions or keep event history. The same role applies to the entire channel. A role restriction on a channel leaves the access rules for record URLs unchanged.</p>
     </article>
     <article id="recovery">
       <h1>Backup and recovery</h1>
@@ -710,6 +727,9 @@ leaves server -p 3100</pre>
     </article>
     <article id="changes">
       <h1>Changelog</h1>
+      <h2>0.16.0</h2>
+      <p>Use <a href="#access">record subscriptions</a> to follow a single comment or task. The gateway checks the record before it confirms the subscription. Changes to other records leave the detail page unchanged.</p>
+      <p>Back up the 0.15 database. Update the generated app, gateway and launcher together. Keep existing migrations. Run <code>leaves db:migrate</code> to install record counters and triggers. Run <code>leaves db:verify</code> before startup. Skip the seed script.</p>
       <h2>0.15.0</h2>
       <p>Register <a href="#access">live channels</a> for one or more resources. Subscribe to several channels on one authenticated WebSocket. The journal and board use separate subscriptions for comments and tasks. Readers can now open project and task details from the board.</p>
       <p>Back up your 0.14 database. Upgrade the generated server and the gateway together. Run <code>leaves db:migrate</code> and <code>leaves db:verify</code>. The first command installs stream counters and triggers even if it reports zero application migrations. Skip the seed script. Custom apps need a fresh copy of the new templates.</p>

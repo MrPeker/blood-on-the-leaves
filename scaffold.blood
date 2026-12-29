@@ -162,8 +162,9 @@ priv fn scaffold(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails
             std.sys.Stdio.eprintln("Generate a new application to use --singleton.")
             return 1
         }
+        let record_streams = routing && std.sys.Fs.exists("app/channels.blood")? && std.sys.Fs.read_text("app/channels.blood")?.contains("pub fn record_attributes(")
         let code = render(name, fields, Features {
-            nested: nested_writes, routing, callbacks, singles, singular_routes, singleton,
+            nested: nested_writes, routing, callbacks, singles, singular_routes, singleton, record_streams,
         })
         models.push(name.clone())
         models.sort()

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -31,6 +32,9 @@ func receive(t *testing.T, c *websocket.Conn, kind, id string) int64 {
 		}
 		if frame.Type == "ping" {
 			continue
+		}
+		if kind == "deleted" && frame.Identifier == id && frame.Type == "" && string(frame.Message) == `{"deleted":true}` {
+			return -1
 		}
 		if frame.Type != kind || frame.Identifier != id {
 			t.Fatalf("unexpected channel frame: %+v", frame)
@@ -89,6 +93,64 @@ func TestSnapshotCoalescing(t *testing.T) {
 	}
 }
 
+func TestRecordIdentifier(t *testing.T) {
+	for _, id := range []string{"1", `"1"`, "9223372036854775807", `"9007199254740993"`} {
+		key, ok := parseIdentifier(`{"id":` + id + `,"channel":"A"}`)
+		if !ok || key.channel != "A" || strconv.FormatInt(key.id, 10) != strings.Trim(id, `"`) {
+			t.Fatal(id)
+		}
+	}
+	for _, id := range []string{"null", "-1", "0", "1e2", `"01"`, "9223372036854775808", "1.5", "true", `"1","id":2`, `1,"other":2`, `1,"channel":"B"`} {
+		if _, ok := parseIdentifier(`{"channel":"A","id":` + id + `}`); ok {
+			t.Fatal(id)
+		}
+	}
+}
+
+func TestRecordPolling(t *testing.T) {
+	g := new(gateway)
+	key := recordKey{"TasksChannel", 1}
+	for id := int64(1); id <= 129; id++ {
+		g.updates.track(recordKey{key.channel, id}, 1)
+	}
+	g.updates.track(key, 1)
+	g.updates.track(key, -1)
+	if len(g.updates.groupedIDs()[key.channel]) != 129 {
+		t.Fatal("lost a shared subscription")
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if len(strings.Split(r.Header.Get("X-Leaves-Ids"), ",")) > 128 {
+			t.Error("unbounded batch")
+		}
+		switch r.URL.Path {
+		case "/ok":
+			w.Write([]byte("[]"))
+		case "/down":
+			w.WriteHeader(503)
+		case "/bad":
+			w.Write([]byte(`[{"id":1}]`))
+		case "/short":
+			w.Write([]byte(`[{"id":1,"revision":2}`))
+		}
+	}))
+	defer srv.Close()
+	for _, path := range []string{"/down", "/bad", "/short", "/ok"} {
+		r, err := http.NewRequest("GET", srv.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := snapshot{channels: map[string]channelState{key.channel: {Record: true}}}
+		g.pollRecords(t.Context(), srv.Client(), r, &s)
+		if path == "/ok" {
+			if len(s.records) != 129 || s.records[key] != -1 {
+				t.Fatal("missing batch")
+			}
+		} else if len(s.records) > 0 {
+			t.Fatal("failure signaled a deletion")
+		}
+	}
+}
+
 // Use the real app and account sessions from TestBoard. The session stays
 // connected so the caller can check revocation on both socket protocols.
 func checkChannels(t *testing.T, ctx context.Context, client *http.Client, host, reader, editor string,
@@ -132,7 +194,7 @@ func checkChannels(t *testing.T, ctx context.Context, client *http.Client, host,
 	const tasks = `{"channel":"TasksChannel"}`
 	const review = `{"channel":"ReviewChannel"}`
 	public, _ := request("GET", "/_leaves/channels", "", "", reader, 200)
-	if strings.Contains(public, "ReviewChannel") {
+	if strings.Contains(public, "ReviewChannel") || !strings.Contains(public, "TasksChannel") {
 		t.Fatal("reader could see the editor channel")
 	}
 	for _, bad := range []string{review, `{"channel":"MissingChannel"}`, `{"channel":"BoardChannel","id":"1"}`, "bad"} {
@@ -177,6 +239,34 @@ func checkChannels(t *testing.T, ctx context.Context, client *http.Client, host,
 	command(c, "unsubscribe", board)
 	command(c, "subscribe", review)
 	receive(t, c, "reject_subscription", review)
+	const one = `{"channel":"TasksChannel","id":1}`
+	const two = `{"channel":"TasksChannel","id":"2"}`
+	for _, bad := range []string{`{"channel":"TasksChannel","id":999}`, `{"channel":"TasksChannel","id":"0"}`, `{"channel":"ReviewChannel","id":1}`} {
+		command(c, "subscribe", bad)
+		receive(t, c, "reject_subscription", bad)
+	}
+	base := sub(c, one)
+	second := sub(c, two)
+	request("PATCH", "/projects/1", `{"tasks_attributes":[{"id":2,"title":"Rollback"},{}]}`, origin, editor, 422)
+	request("PATCH", "/tasks/2", `{"title":"Changed"}`, origin, editor, 200)
+	if receive(t, c, "", two) != second+1 {
+		t.Fatal("record revision includes rolled-back write")
+	}
+	if out, err := app("broadcast", "TasksChannel", "1").CombinedOutput(); err != nil {
+		t.Fatalf("targeted broadcast: %s %v", out, err)
+	}
+	if receive(t, c, "", one) != base+1 {
+		t.Fatal("targeted broadcast changed another subscriber")
+	}
+	command(c, "unsubscribe", one)
+	command(c, "subscribe", review)
+	receive(t, c, "reject_subscription", review)
+	request("PATCH", "/tasks/1", `{"title":"Unsubscribed"}`, origin, editor, 200)
+	request("DELETE", "/tasks/2", "", origin, editor, 204)
+	receive(t, c, "deleted", two)
+	receive(t, c, "reject_subscription", two)
+	command(c, "subscribe", two)
+	receive(t, c, "reject_subscription", two)
 	// A client message must never be relayed to another subscriber.
 	command(staff, "message", review)
 	expectClosed(t, ctx, staff)

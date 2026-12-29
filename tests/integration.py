@@ -187,6 +187,20 @@ def channel_revisions(port):
     return {row["name"]: row["revision"] for row in rows}
 
 
+def record_revision(port, path, channel, item):
+    client = HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        client.request("GET", path, headers={"Accept": "text/html"})
+        response = client.getresponse()
+        assert response.status == 200, (path, response.status)
+        html = response.read().decode()
+        prefix = f"data-live='{channel}' data-record='{item}' data-revisions='"
+        assert html.count(prefix) == 1, (path, prefix, html)
+        return int(html.split(prefix)[1].split("'")[0])
+    finally:
+        client.close()
+
+
 def exercise(directory, **options):
     post = {"title": "İlk 'yaprak' 🍂", "views": 0, "published": False}
     with server(directory, **options) as port:
@@ -220,6 +234,7 @@ def exercise(directory, **options):
         }
         assert request(port, "GET", "/_leaves/revision", 200) == revision + 1
         assert created == {"id": 1, **post}
+        first = record_revision(port, "/posts/1", "PostsChannel", 1)
         request(port, "POST", "/session", 404)
         file_request(port, "GET", 404)
         file_request(port, "PUT", 415, b"test", **{"Content-Type": "text/plain"})
@@ -233,6 +248,7 @@ def exercise(directory, **options):
         file_request(port, "GET", 404)
         file_request(port, "PUT", 204, b"saved")
         assert channel_revisions(port)["PostsChannel"] == start["PostsChannel"] + 4
+        assert record_revision(port, "/posts/1", "PostsChannel", 1) == first + 3
         assert request(
             port, "GET", "/posts?q=YaPrAk&sort=title&direction=desc", 200
         ) == [created]
@@ -257,7 +273,9 @@ def exercise(directory, **options):
         assert request(port, "PATCH", "/posts/1", 200, {"views": 41}) == updated
         revision = request(port, "GET", "/_leaves/revision", 200)
         current = channel_revisions(port)
+        before_rollback = record_revision(port, "/posts/1", "PostsChannel", 1)
         request(port, "PATCH", "/posts/1", 409, {"views": 13})
+        assert record_revision(port, "/posts/1", "PostsChannel", 1) == before_rollback
         assert channel_revisions(port) == current
         assert current["ManualChannel"] == start["ManualChannel"] + 2
         assert request(port, "GET", "/posts/1", 200) == updated
@@ -472,9 +490,20 @@ def verify_tasks(app):
     assert "Rolled back index_views" in run("db:rollback")
     assert "down  4" in run("db:migrate:status")
     assert "create_replies" in run("db:rollback")
+    with sqlite3.connect(app / "development.sqlite3") as db:
+        assert not db.execute(
+            "SELECT 1 FROM sqlite_master WHERE name = 'leaves_live_replies'"
+        ).fetchone()
     run("db:migrate")
     run("db:verify")
     run("broadcast", "UnknownChannel", success=False)
+    run("broadcast", "PostsChannel", "4000000", success=False)
+    run("broadcast", "ManualChannel", "1", success=False)
+    with sqlite3.connect(app / "development.sqlite3") as db:
+        db.execute("DROP TRIGGER leaves_record_posts_UPDATE")
+    run("db:verify", success=False)
+    run("db:migrate")
+    run("db:verify")
     with sqlite3.connect(app / "development.sqlite3") as db:
         db.execute("DROP TRIGGER leaves_stream_posts_UPDATE")
     run("db:verify", success=False)
@@ -549,7 +578,8 @@ def build_app(app, *flags):
         "routes Post Reply --shallow",
         "routes Post Reply --prefix=/review --as=review_replies --except=destroy",
         "routes Reply --except=edit,new",
-        "channel PostsChannel Post",
+        "channel PostsChannel Post --record",
+        "channel RepliesChannel Reply --record --editor-only",
         "channel ActivityChannel Post Comment",
         "channel ManualChannel",
         "channel StaffChannel --editor-only",

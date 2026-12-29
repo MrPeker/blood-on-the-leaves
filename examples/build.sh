@@ -32,7 +32,7 @@ case "$1" in
     leaves g nested Post Label --via=subject --allow-destroy
     leaves g nested Comment Label --via=subject
     leaves g channel JournalChannel Post Location Masthead Label
-    leaves g channel CommentsChannel Comment
+    leaves g channel CommentsChannel Comment --record
     leaves g channel ReviewChannel --editor-only
     leaves g controller Read
     model=comments
@@ -55,7 +55,7 @@ case "$1" in
     leaves g nested Task Note --via=subject
     leaves g job CloseProject 'UPDATE tasks SET done=TRUE WHERE project_id=CAST(? AS BIGINT)'
     leaves g channel BoardChannel Project Brief Note
-    leaves g channel TasksChannel Task
+    leaves g channel TasksChannel Task --record
     leaves g channel ReviewChannel --editor-only
     leaves g controller Board
     model=tasks
@@ -78,9 +78,9 @@ Path("app/controllers/imports.blood").write_text(controller)
 # Return from a label or note to the record it describes.
 view = Path(f"app/views/{poly}.blood")
 handler = Path(f"app/controllers/{poly}_controller.blood")
-signature = "priv fn detail(row: Record, links: app.Links) -> http.Response"
+signature = "priv fn detail(row: Record, links: app.Links, live: str) -> http.Response"
 footer = '    body.push("</dl><footer>")'
-show = "return detail(row, links)"
+show = "return detail(row, links, live)"
 source = view.read_text()
 actions = handler.read_text()
 if source.count(signature) != 1 or source.count(footer) != 1 or actions.count(show) != 1:

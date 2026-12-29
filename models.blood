@@ -288,6 +288,7 @@ priv struct Code { schema: str, pg_schema: str, model: str, controller: str, vie
 
 @derive(Copy)
 priv struct Features {
+    record_streams: bool = false,
     nested: bool = false,
     routing: bool = false,
     callbacks: bool = false,
@@ -468,6 +469,8 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
         model: "${model.trim()}\n",
         controller: if routing {
             transaction_code(SCOPED_CONTROLLER, callbacks)
+                .replace("@live_lookup", if features.record_streams { "        let live = if action == 3 && app.wants_html(req) { app.record_attributes(\"@name\", id)? } else { \"\" }\n" } else { "" })
+                .replace("@live_arg", if features.record_streams { ", live" } else { "" })
                 .replace("@form_owner", if guards.is_empty() { FORM_OWNER } else { POLY_FORM_OWNER })
                 .replace("@single_record", if resolve { SINGLE_RECORD.replace("@lookups", lookups) } else { "" })
                 .replace("@single_form", if resolve { SINGLE_FORM } else { "" })
@@ -487,6 +490,8 @@ priv fn render(name: str, fields: Vec<Field>, features: Features = Features {}) 
         },
         view: if routing {
             SCOPED_VIEW.replace("@name", name)
+                .replace("@live_param", if features.record_streams { ", live: str" } else { "" })
+                .replace("@live_attr", if features.record_streams { "$$live" } else { "" })
                 .replace("@not_owner", if guards.is_empty() { "field.0 != links.route.owner" } else { "!links.route.supplies(field.0)" })
                 .replace("@record_guard", if resolve { "<input type='hidden' name='_record_id' value='$${row.id}'>" } else { "" })
                 .replace("@edit_guard", if resolve { "<input type='hidden' name='_record_id' value='$$id'>" } else { "" })

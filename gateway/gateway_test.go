@@ -135,6 +135,8 @@ func TestBoard(t *testing.T) {
 		req.Header.Set("Cookie", cookie)
 		req.Header.Set("X-Leaves-Role", "editor")
 		req.Header.Set("X-Leaves-Poll", "channels")
+		req.Header.Set("X-Leaves-Channel", "TasksChannel")
+		req.Header.Set("X-Leaves-Ids", "1")
 		res, err := client.Do(req)
 		if err != nil {
 			t.Fatal(err)

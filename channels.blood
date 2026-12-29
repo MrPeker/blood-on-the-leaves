@@ -28,7 +28,12 @@ priv fn add_channel(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fa
     let resources = files("app/controllers", "_controller.blood")?
     let tables: Vec<str> = []
     let editor = false
+    let record = false
     for option in args[3..args.len()] {
+        if option == "--record" && !record {
+            record = true
+            continue
+        }
         if option == "--editor-only" && !editor {
             editor = true
             continue
@@ -42,7 +47,21 @@ priv fn add_channel(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fa
         }
         tables.push(literal(table))
     }
-    let rule = "    registered.push(Channel { name: \"$name\", tables: [${std.text.join(tables, ", ")}], editor: $editor })\n"
+    if record && (tables.len() != 1 || !std.sys.Fs.exists("app/channels.blood")? || !std.sys.Fs.read_text("app/channels.blood")?.contains("pub fn record_attributes(")) {
+        std.sys.Stdio.eprintln("--record requires one scaffold and an application with record channel support.")
+        return 1
+    }
+    if record {
+        let table = tables[0].clone()
+        for line in config.split("\n") {
+            if line.contains("tables: [$table]") && line.contains("record: true") {
+                std.sys.Stdio.eprintln("Only one channel per scaffold can use --record.")
+                return 1
+            }
+        }
+    }
+    let flag = if record { ", record: true" } else { "" }
+    let rule = "    registered.push(Channel { name: \"$name\", tables: [${std.text.join(tables, ", ")}], editor: $editor$flag })\n"
     std.sys.Fs.write_atomic(path, config.replace(marker, "$rule$marker"))?
     std.sys.Stdio.eprintln("Registered $name in $path")
     0
@@ -56,6 +75,7 @@ priv struct Channel {
     name: str,
     tables: Vec<str>,
     editor: bool,
+    record: bool = false,
 }
 
 @derive(sql.Row)
@@ -69,6 +89,7 @@ priv struct ChannelState {
     name: str,
     editor: bool,
     revision: i64,
+    record: bool,
 }
 
 priv fn prepare_streams() needs { sql.Db } fails { sql.Error } {
@@ -79,6 +100,7 @@ priv fn prepare_streams() needs { sql.Db } fails { sql.Error } {
 }
 
 priv fn track_resource(name: str) needs { sql.Db } fails { sql.Error } {
+    if tracks_records(name) { track_records(name)? }
     let _ = sql.exec("INSERT INTO leaves_streams (name,seq) VALUES (?,0) ON CONFLICT DO NOTHING", [sql.text(name)])?
     for table in [name.clone(), "leaves_files_$name"] {
         if postgres() {
@@ -93,15 +115,24 @@ priv fn track_resource(name: str) needs { sql.Db } fails { sql.Error } {
 
 priv fn verify_stream(name: str) needs { sql.Db } fails { sql.Error } {
     if sql.scalar<i64>("SELECT count(*) FROM leaves_streams WHERE name=?", [sql.text(name)])? != 1 { fail .Usage }
+    verify_triggers(name, "leaves_stream")?
+    if tracks_records(name) {
+        if !has_table("leaves_live_$name")? { fail .Usage }
+        verify_triggers(name, "leaves_record")?
+    }
+}
+
+priv fn verify_triggers(name: str, trigger: str) needs { sql.Db } fails { sql.Error } {
     for table in [name.clone(), "leaves_files_$name"] {
         if postgres() {
-            let found = sql.scalar<i64>("SELECT count(*) FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() AND c.relname=? AND t.tgname='leaves_stream' AND t.tgenabled IN ('O','A')", [sql.text(table)])?
+            let found = sql.scalar<i64>("SELECT count(*) FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() AND c.relname=? AND t.tgname=? AND t.tgenabled IN ('O','A')", [sql.text(table), sql.text(trigger)])?
             if found != 1 { fail .Usage }
         } else {
             let found = sql.scalar<i64>("SELECT count(*) FROM sqlite_master WHERE type='trigger' AND tbl_name=? AND name IN (?,?,?)", [
-                sql.text(table), sql.text("leaves_stream_${table}_INSERT"), sql.text("leaves_stream_${table}_UPDATE"), sql.text("leaves_stream_${table}_DELETE")
+                sql.text(table), sql.text("${trigger}_${table}_INSERT"), sql.text("${trigger}_${table}_UPDATE"), sql.text("${trigger}_${table}_DELETE")
             ])?
-            if found != 3 { fail .Usage }
+            let expected: i64 = if trigger == "leaves_record" && table == name { 2 } else { 3 }
+            if found != expected { fail .Usage }
         }
     }
 }
@@ -122,7 +153,7 @@ priv fn channel_states(include_editors: bool) -> Vec<ChannelState> needs { sql.D
             }
         }
         if count != channel.tables.len() { fail .Usage }
-        states.push(ChannelState { name: channel.name.clone(), editor: channel.editor, revision })
+        states.push(ChannelState { name: channel.name.clone(), editor: channel.editor, revision, record: channel.record })
     }
     states
 }

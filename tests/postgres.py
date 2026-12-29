@@ -187,10 +187,14 @@ def verify_blog(app, options):
     assert "index_views" in task("db:rollback")
     assert "create_replies" in task("db:rollback")
     assert "down  3" in task("db:migrate:status")
+    task("db:schema:dump")
+    partial = (app / "db/schema.sql").read_text()
+    assert "leaves_live_replies" not in partial and "leaves_tick_replies" not in partial
     assert "Applied 2" in task("db:migrate")
     task("db:schema:dump")
     schema = (app / "db/schema.sql").read_text()
     assert "idx_views" in schema and "leaves_change" in schema
+    assert "leaves_live_replies" in schema and "leaves_tick_replies" in schema
     task("db:schema:dump", LEAVES_DATABASE_URL="postgres://invalid", ok=False)
     assert (app / "db/schema.sql").read_text() == schema
 

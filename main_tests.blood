@@ -262,15 +262,21 @@ test "channel registration validates names, scaffold references and permissions"
         std.sys.write_text("app/controllers/tasks_controller.blood", "")?
         assert add_channel(["g", "channel", "TasksChannel", "Post"])? == 1
         assert add_channel(["g", "channel", "TasksChannel", "Task", "Task"])? == 1
+        assert add_channel(["g", "channel", "TasksChannel", "Task", "--record"])? == 1
+        std.sys.write_text("app/channels.blood", "$STREAMS$RECORD_STREAMS")?
+        std.sys.write_text("app/controllers/posts_controller.blood", "")?
+        assert add_channel(["g", "channel", "TasksChannel", "--record"])? == 1
+        assert add_channel(["g", "channel", "TasksChannel", "Task", "Post", "--record"])? == 1
         for bad in ["Task", "Channel", "../TasksChannel", "taskChannel"] {
             let result: Option<u8> = try add_channel(["g", "channel", bad.clone(), "Task"])
             assert result.is_none()
         }
         assert std.sys.Fs.read_text("config/channels.blood")? == CHANNELS
-        assert add_channel(["g", "channel", "TasksChannel", "Task"])? == 0
+        assert add_channel(["g", "channel", "TasksChannel", "Task", "--record"])? == 0
+        assert add_channel(["g", "channel", "StaffChannel", "Task", "--record", "--editor-only"])? == 1
         assert add_channel(["g", "channel", "ReviewChannel", "--editor-only"])? == 0
         let config = std.sys.Fs.read_text("config/channels.blood")?
-        assert config.contains("tables: [\"tasks\"], editor: false")
+        assert config.contains("tables: [\"tasks\"], editor: false, record: true")
         assert config.contains("tables: [], editor: true")
         assert add_channel(["g", "channel", "TasksChannel"])? == 1
         assert std.sys.Fs.read_text("config/channels.blood")? == config

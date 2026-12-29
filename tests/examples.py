@@ -8,7 +8,7 @@ from http.client import HTTPConnection
 from pathlib import Path
 from urllib.parse import urlencode
 
-from integration import CLI, ENV, channel_revisions, request, server
+from integration import CLI, ENV, channel_revisions, record_revision, request, server
 
 
 def page(port, path):
@@ -728,6 +728,8 @@ def verify(base, databases=None):
         assert "value='2'" in page(port, "/comments/new?post_id=2")
         assert "<img" not in page(port, "/comments/new?author=%3Cimg%3E")
         assert "The first frost" in feed and "north shore" in feed
+        first = record_revision(port, "/posts/1/comments/1", "CommentsChannel", 1)
+        assert "data-live=" not in page(port, "/comments/1/edit")
         request(
             port,
             "POST",
@@ -740,6 +742,7 @@ def verify(base, databases=None):
             "CommentsChannel": catalog["CommentsChannel"] + 1,
         }
         assert "&lt;b&gt;Hi&lt;/b&gt;" in page(port, "/read")
+        assert record_revision(port, "/comments/1", "CommentsChannel", 1) == first
         assert len(request(port, "GET", "/posts?q=frost", 200)) == 1
         rows = request(port, "GET", "/posts?sort=title&direction=desc", 200)
         assert [row["id"] for row in rows] == [1, 2]
@@ -778,6 +781,18 @@ def verify(base, databases=None):
         assert "value='1'" in page(port, "/tasks/new?project_id=1")
         catalog = channel_revisions(port)
         assert set(catalog) == {"BoardChannel", "TasksChannel"}
+        task = "/projects/1/tasks/2"
+        before = record_revision(port, task, "TasksChannel", 2)
+        assert "data-live=" not in page(port, task + "/edit")
+        assert "data-live=" not in page(port, "/projects/1")
+        subprocess.run(
+            ["./app-server", "broadcast", "TasksChannel", "2"],
+            cwd=board,
+            check=True,
+            env={**ENV, **options},
+        )
+        assert record_revision(port, "/api/v1/tasks/2", "TasksChannel", 2) == before + 1
+        assert channel_revisions(port) == catalog
         assert (
             f"data-live='BoardChannel TasksChannel' data-revisions='{catalog['BoardChannel']} {catalog['TasksChannel']}'"
             in page(port, "/board")
@@ -787,6 +802,7 @@ def verify(base, databases=None):
                 ["./app-server", *args], cwd=board, check=True, env={**ENV, **options}
             )
         assert "Proofread" in page(port, "/board").split("<h3>Done")[1]
+        assert record_revision(port, task, "TasksChannel", 2) == before + 2
         changed = channel_revisions(port)
         assert changed["TasksChannel"] > catalog["TasksChannel"]
         assert changed["BoardChannel"] == catalog["BoardChannel"]

@@ -154,7 +154,11 @@ Write `**bold**` text or enclose inline code in backticks. The feed loads locati
 
 The feed uses two [live channels](https://leaves.mrpeker.com/docs#access) over one authenticated WebSocket. `JournalChannel` tracks posts, locations, labels and the masthead. `CommentsChannel` tracks comments. A committed change refreshes the page. A failed write leaves it unchanged.
 
-After you back up a 0.14 database, run `leaves db:migrate`. This installs stream counters and triggers. Check the installation with `leaves db:verify`. Use the 0.15 gateway and server together.
+Open `/posts/1/comments/1` on your HTTPS host with a fresh sample database. The detail page subscribes to `CommentsChannel` with ID 1. Change this record in a second window. Only a change to this record or its attachment refreshes the detail page. Edit forms keep unsaved input.
+
+Run `./app-server broadcast CommentsChannel 1` with the same database settings to refresh this detail page. Omit the ID to refresh the full list instead. An unknown record makes the command fail.
+
+Back up your 0.15 database. Update the application and gateway together to 0.16. Run `leaves db:migrate` to install record counters and triggers. Check the installation with `leaves db:verify`. Skip the seed script.
 
 Open `/read` over HTTPS. Run `./app-server broadcast JournalChannel` in the same database environment to refresh connected pages. Run `./app-server broadcast ReviewChannel` to notify subscribers to the editor-only channel. The feed does not subscribe to that channel.
 

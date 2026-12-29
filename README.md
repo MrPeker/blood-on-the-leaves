@@ -2,7 +2,7 @@
 
 Leaves generates editable Blood web applications. A scaffold serves HTML and JSON through the same controllers and persists records in SQLite by default. You can generate a PostgreSQL application for development and testing.
 
-[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.15.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.15.0/leaves-0.15.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
+[Guides](https://leaves.mrpeker.com/docs) · [HTTP reference](https://leaves.mrpeker.com/docs#api) · [Download 0.16.0](https://github.com/MrPeker/blood-on-the-leaves/releases/download/v0.16.0/leaves-0.16.0.zip) · [Contributing](CONTRIBUTING.md) · [MITNC-1.1](LICENSE)
 
 ## Run a blog
 
@@ -192,7 +192,7 @@ Register a channel after generating the scaffolds it tracks. This example uses t
 
 ```sh
 leaves g channel JournalChannel Post
-leaves g channel CommentsChannel Comment
+leaves g channel CommentsChannel Comment --record
 leaves g channel ReviewChannel --editor-only
 leaves db:migrate
 leaves db:verify
@@ -201,6 +201,10 @@ leaves db:verify
 On a display page, read the revisions before loading the records. Include the result of `app.live_attributes(["JournalChannel", "CommentsChannel"])?` on a header. The [journal feed](examples/journal/read.in) shows the full flow.
 
 The [live updates guide](https://leaves.mrpeker.com/docs#access) explains how to subscribe from JavaScript and how to use the HTTPS gateway. The server publishes revision numbers after committed changes. A reader cannot subscribe to ReviewChannel. Use `leaves broadcast ReviewChannel` to notify its editor subscribers.
+
+Use `--record` with one scaffold to enable individual subscriptions. With the example above, the comment detail page follows its own ID. Editing a different comment leaves the page unchanged. The edit form does not reload.
+
+Run `leaves broadcast CommentsChannel 1` to refresh the detail page for comment 1. Use `app.broadcast_record("CommentsChannel", 1)?` in a transaction to send the update only after commit. A broadcast without an ID goes to subscribers that follow the entire channel.
 
 ## Publish the documentation
 
@@ -216,7 +220,9 @@ Leaves and the two examples use the [MIT + No Capture License, version 1.1](LICE
 
 ## Upgrading
 
-Install 0.15 in a new directory. Generate a fresh project and port your custom changes. Update the server and gateway together. Back up each 0.14 database. Run `leaves db:migrate` to install the stream table and triggers, even when the migration count is zero. Run `leaves db:verify` before starting the new server. Skip the seed script. Keep existing migrations. Check for duplicate references before adding a unique constraint. Move custom paths into the endpoint list in `config/custom.blood`. Check them with `leaves routes`. Update the generated server and its launcher together. The launcher waits for the server to bind its port. The CLI does not rewrite earlier application templates. Back up the database and port custom changes. Rehearse migrations on a copy. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for queued jobs.
+Install 0.16 in a new directory. Generate a fresh project and port your custom changes. Keep existing migrations. Update the server, gateway and launcher together. The CLI leaves earlier application templates unchanged.
+
+Back up your 0.15 database. Rehearse the upgrade on a copy. Run `leaves db:migrate` to install record counters and triggers, even when the migration count is zero. Run `leaves db:verify` before starting the new server. Skip the seed script. See the [upgrade notes](https://leaves.mrpeker.com/docs#changes) for earlier releases.
 
 ## Scope and limits
 
@@ -229,6 +235,6 @@ The design draws on the [Rails guides](https://guides.rubyonrails.org/). Leaves 
 | Models | Typed CRUD, filters, association preloading, polymorphic references with explicit parent types, one-to-one and collection writes, savepoints, save, destroy, commit and rollback callbacks, search, ordering, pagination and constraints | Adding parent types without a schema change, automatic replacement of a single child, routing across databases and replicas |
 | Controllers and views | Singular, nested and shallow resource routes, prefixes, action filters, named paths, standalone pages, HTML forms, JSON, PATCH, custom routes, local sessions, origin checks, session notices | Polymorphic URL helpers, host constraints, full localization, hot reload |
 | Operations | SQLite and PostgreSQL migrations, pooled PostgreSQL connections with verified TLS, seed scripts, schema dump, test generation, delayed and recurring jobs, retries, database recovery and a service launcher | Multi-node orchestration, monitoring, disaster recovery drills at scale |
-| Other Rails components | Shared layout, fingerprinted CSS, binary attachments, outgoing mail queue, sendmail adapter, cache, inline formatting, named WebSocket subscriptions, manual broadcasts and reader/editor roles | General asset pipeline, inbound mail, visual editor, arbitrary channel actions, per-record subscriptions, account recovery, per-record permissions |
+| Other Rails components | Shared layout, fingerprinted CSS, binary attachments, outgoing mail queue, sendmail adapter, cache, inline formatting, named and per-record WebSocket subscriptions, manual broadcasts and reader/editor roles | General asset pipeline, inbound mail, visual editor, arbitrary channel actions, account recovery, per-record permissions |
 
 This release is experimental. It has no independent security audit, load certification or high-availability guarantee. Only the tested compiler version is supported. The Blood project describes its runtime as pre-alpha. See the [upstream notes](https://github.com/anomalyco/blood/tree/v0.0.26) before using it.

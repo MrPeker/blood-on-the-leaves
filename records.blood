@@ -1,0 +1,105 @@
+namespace leaves
+
+priv const RECORD_STREAMS: str = r###"
+@derive(Copy, sql.Row, std.Json)
+priv struct RecordState {
+    id: i64,
+    revision: i64,
+}
+
+priv fn tracks_records(name: str) -> bool {
+    for ch in channels() {
+        if ch.record && ch.tables.contains(name) { return true }
+    }
+    false
+}
+
+// Keep revisions out of user tables. Existing rows start at zero. A delete
+// cascades through the counter table, including deletes by a background job.
+priv fn advance_record(name: str, source: str) -> str {
+    let table = "leaves_live_$name"
+    "INSERT INTO $table (id,seq) SELECT id,1 FROM \"$name\" WHERE id=$source ON CONFLICT(id) DO UPDATE SET seq=$table.seq+1"
+}
+
+priv fn track_records(name: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql.exec("CREATE TABLE IF NOT EXISTS leaves_live_$name (id BIGINT PRIMARY KEY REFERENCES \"$name\"(id) ON DELETE CASCADE, seq BIGINT NOT NULL)", [])?
+    if postgres() {
+        let update = advance_record(name, "item")
+        let _ = sql.exec("CREATE OR REPLACE FUNCTION leaves_tick_$name() RETURNS trigger LANGUAGE plpgsql AS 'DECLARE item BIGINT; BEGIN IF TG_NARGS=0 THEN item:=NEW.id; ELSIF TG_OP=''DELETE'' THEN item:=OLD.record_id; ELSE item:=NEW.record_id; END IF; $update; RETURN NULL; END;'", [])?
+        let _ = sql.exec("CREATE OR REPLACE TRIGGER leaves_record AFTER INSERT OR UPDATE ON \"$name\" FOR EACH ROW EXECUTE FUNCTION leaves_tick_$name()", [])?
+        let _ = sql.exec("CREATE OR REPLACE TRIGGER leaves_record AFTER INSERT OR UPDATE OR DELETE ON leaves_files_$name FOR EACH ROW EXECUTE FUNCTION leaves_tick_$name('file')", [])?
+        return
+    }
+    // The Blood SQLite driver accepts simple trigger statements. Initialize
+    // existing rows once and use plain INSERT and UPDATE in the triggers.
+    let _ = sql.exec("INSERT OR IGNORE INTO leaves_live_$name (id,seq) SELECT id,0 FROM [$name]", [])?
+    for table in [name.clone(), "leaves_files_$name"] {
+        for op in ["INSERT", "UPDATE", "DELETE"] {
+            if table == name && op == "DELETE" { continue }
+            let key = if table == name { "NEW.id" } else if op == "DELETE" { "OLD.record_id" } else { "NEW.record_id" }
+            let update = if table == name && op == "INSERT" {
+                "INSERT INTO leaves_live_$name (id,seq) VALUES (NEW.id,1)"
+            } else {
+                "UPDATE leaves_live_$name SET seq=seq+1 WHERE id=$key"
+            }
+            sql.exec_script("CREATE TRIGGER IF NOT EXISTS [leaves_record_${table}_$op] AFTER $op ON [$table] BEGIN $update; END;")?
+        }
+    }
+}
+
+priv fn revisions_for(name: str, ids: Vec<i64>) -> Vec<RecordState> needs { sql.Db } fails { sql.Error } {
+    if ids.is_empty() || ids.len() > 128 { fail .Usage }
+    let marks: Vec<str> = []
+    let params: Vec<sql.Val> = []
+    for id in ids {
+        if id <= 0 { fail .Usage }
+        marks.push("?")
+        params.push(sql.int(id))
+    }
+    let filter = std.text.join(marks, ",")
+    sql.query_as<RecordState>("SELECT r.id AS id,COALESCE(s.seq,0) AS revision FROM \"$name\" r LEFT JOIN leaves_live_$name s ON s.id=r.id WHERE r.id IN ($filter)", params)?
+}
+
+priv fn record_poll(req: http.Request) -> http.Response needs { sql.Db } fails { sql.Error, http.Answered } {
+    let name = req.header("X-Leaves-Channel") ?? fail reject(400)
+    for ch in channels() {
+        if ch.record && ch.name == name {
+            let ids: Vec<i64> = []
+            for part in (req.header("X-Leaves-Ids") ?? "").split(",") {
+                let id = std.num.parse_i64(part) ?? fail reject(400)
+                if id <= 0 || ids.len() >= 128 { fail reject(400) }
+                ids.push(id)
+            }
+            return http.Response.json(200, revisions_for(ch.tables[0], ids)?)
+        }
+    }
+    fail .NotFound
+}
+
+// Read before find() so a commit between the two queries cannot be missed.
+pub fn record_attributes(table: str, id: i64) -> str needs { sql.Db } fails { sql.Error } {
+    for ch in channels() {
+        if ch.record && !ch.editor && ch.tables.contains(table) {
+            let rows = revisions_for(table, [id])?
+            if rows.is_empty() { fail .NotFound }
+            let revision = rows[0].revision
+            return " data-live='${html.escape_attr(ch.name)}' data-record='$id' data-revisions='$revision'"
+        }
+    }
+    ""
+}
+
+pub fn broadcast_record(name: str, id: i64) needs { sql.Db } fails { sql.Error } {
+    if id <= 0 { fail .Usage }
+    for ch in channels() {
+        if ch.name == name && ch.record {
+            let table = ch.tables[0].clone()
+            let statement = if postgres() { advance_record(table, "?") } else { "UPDATE leaves_live_$table SET seq=seq+1 WHERE id=?" }
+            let count = sql.exec(statement, [sql.int(id)])?
+            if count != 1 { fail .NotFound }
+            return
+        }
+    }
+    fail .Usage
+}
+"###

@@ -106,7 +106,7 @@ if (location.protocol === 'https:') {
     const initial = (live.dataset.revisions || '').split(' ');
     if (live.dataset.live) {
       live.dataset.live.split(' ').forEach((channel, i) => {
-        channels.set(JSON.stringify({channel}), initial[i] || undefined);
+        channels.set(JSON.stringify({channel, id: live.dataset.record}), initial[i] || undefined);
       });
     }
     let active = true, last, timer, socket, heartbeat;
@@ -132,7 +132,17 @@ if (location.protocol === 'https:') {
           for (const identifier of channels.keys()) {
             ws.send(JSON.stringify({command: 'subscribe', identifier}));
           }
+        } else if (channels.has(frame.identifier) && frame.type === 'reject_subscription' && live.dataset.record) {
+          // A deletion during a disconnect has no final message.
+          fetch(location.href, {headers:{Accept:'application/json'}}).then(res => {
+            if (active && socket === ws && res.status === 404) location.reload();
+          }).catch(() => ws.close());
         } else if (channels.has(frame.identifier) && frame.message) {
+          if (frame.message.deleted) {
+            channels.delete(frame.identifier);
+            location.reload();
+            return;
+          }
           const previous = channels.get(frame.identifier);
           const revision = String(frame.message.revision);
           channels.set(frame.identifier, revision);

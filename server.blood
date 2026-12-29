@@ -80,6 +80,7 @@ priv layer Web(auth: str): http.App needs { sql.Db, std.sys.Random } {
         try {
             if req.route_id == CHANNEL_INDEX {
                 let internal = auth.starts_with("Gateway ") && req.header("X-Leaves-Poll") == .Some("channels")
+                if internal && req.header("X-Leaves-Channel").is_some() { return record_poll(req)? }
                 let editor = auth.starts_with("Gateway ") && req.header("X-Leaves-Role") == .Some("editor")
                 return http.Response.json(200, channel_states(internal || editor)?)
             }
@@ -170,7 +171,11 @@ priv fn prepare(action: str, production: bool) -> Option<u16> needs {
         }
     }
     if action == "broadcast" {
-        broadcast(std.sys.Env.arg(1) ?? fail std.Malformed { at: 0 })?
+        let channel = std.sys.Env.arg(1) ?? fail std.Malformed { at: 0 }
+        if std.sys.Env.arg(2) is .Some(item) {
+            if std.sys.Env.arg(3).is_some() { fail std.Malformed { at: 0 } }
+            broadcast_record(channel, std.num.parse_i64(item) ?? fail std.Malformed { at: 0 })?
+        } else { broadcast(channel)? }
         return .None
     }
     if action.starts_with("mail:") || action.starts_with("cache:") {
@@ -314,6 +319,11 @@ priv fn rollback() -> str needs { sql.Db } fails { sql.Error } {
                 let name = path[1..path.len()]
                 if change.down == "DROP TABLE [$name]" {
                     let _ = sql.exec("DROP TABLE IF EXISTS leaves_files_$name", [])?
+                    if postgres() && has_table("leaves_live_$name")? {
+                        let _ = sql.exec("DROP TRIGGER IF EXISTS leaves_record ON \"$name\"", [])?
+                        let _ = sql.exec("DROP FUNCTION IF EXISTS leaves_tick_$name()", [])?
+                    }
+                    let _ = sql.exec("DROP TABLE IF EXISTS leaves_live_$name", [])?
                 }
             }
             let down = if postgres() && !change.pg_down.is_empty() { change.pg_down.clone() } else { change.down.clone() }
@@ -397,7 +407,7 @@ pub fn index() -> http.Response {
 
 priv const SQLITE: str = r###"        let file = std.sys.Env.var("LEAVES_DATABASE") ?? "$env.sqlite3"
         if action == "about" {
-            std.sys.Stdio.write_out("Leaves 0.15.0\nEnvironment: $env\nDatabase: $file\n")?
+            std.sys.Stdio.write_out("Leaves 0.16.0\nEnvironment: $env\nDatabase: $file\n")?
             return
         }
         if production {
@@ -412,7 +422,7 @@ priv const SQLITE: str = r###"        let file = std.sys.Env.var("LEAVES_DATABAS
 "###
 
 priv const POSTGRES: str = r###"        if action == "about" {
-            std.sys.Stdio.write_out("Leaves 0.15.0\nEnvironment: $env\nDatabase: PostgreSQL\n")?
+            std.sys.Stdio.write_out("Leaves 0.16.0\nEnvironment: $env\nDatabase: PostgreSQL\n")?
             return
         }
         if production {

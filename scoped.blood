@@ -153,10 +153,10 @@ pub fn handle(req: http.Request) -> http.Response needs { sql.Db } fails { sql.E
     let id = std.num.parse_i64(req.param(position) ?? "") ?? 0
 @single_id    if action != 1 && id <= 0 { fail .NotFound }
     if action == 3 || action == 4 {
-        let row = find(id)?
+@live_lookup        let row = find(id)?
         owned(row, links)?
         if action == 4 { return editor(id, @edit_pairs, "", links) }
-        if app.wants_html(req) { return detail(row, links) }
+        if app.wants_html(req) { return detail(row, links@live_arg) }
         return http.Response.json(200, row)
     }
     if action == 7 {
@@ -210,9 +210,9 @@ priv fn listing(rows: Vec<Record>, term: str, links: app.Links) -> http.Response
     app.layout(200, "@name", body)
 }
 
-priv fn detail(row: Record, links: app.Links) -> http.Response {
+priv fn detail(row: Record, links: app.Links@live_param) -> http.Response {
     let path = links.member(row.id)
-    let body = "<header><h1>@name #${row.id}</h1>"
+    let body = "<header@live_attr><h1>@name #${row.id}</h1>"
     if links.allows(.Edit) && links.allows(.Update) {
         body.push("<a class='button' href='${links.edit_path(row.id)}'>Edit</a>")
     }

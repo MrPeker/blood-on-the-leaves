@@ -21,11 +21,13 @@ type channelState struct {
 	Name     string
 	Editor   bool
 	Revision int64
+	Record   bool
 }
 
 type snapshot struct {
 	revision int64
 	channels map[string]channelState
+	records  map[recordKey]int64
 }
 
 // Each socket consumes immutable snapshots. Replace a queued snapshot when a
@@ -33,6 +35,7 @@ type snapshot struct {
 type hub struct {
 	sync.Mutex
 	listeners map[chan snapshot]bool
+	records   map[recordKey]int
 }
 
 func (h *hub) add(ch chan snapshot, named bool) bool {
@@ -119,6 +122,7 @@ func (g *gateway) poll(ctx context.Context, client *http.Client, named bool) {
 			}
 			state.channels[row.Name] = row
 		}
+		g.pollRecords(ctx, client, r, &state)
 	} else if err := dec.Decode(&state.revision); err != nil {
 		return
 	}
@@ -147,7 +151,7 @@ type cableCommand struct {
 }
 
 type subscription struct {
-	channel  string
+	recordKey
 	revision int64
 }
 
@@ -180,7 +184,7 @@ func (g *gateway) subscribe(w http.ResponseWriter, r *http.Request, s *session) 
 	defer cancel()
 	if named {
 		conn.SetReadLimit(4096)
-		runChannels(ctx, conn, s, ch)
+		g.updates.runChannels(ctx, conn, s, ch)
 		return
 	}
 	// Older clients expect an unframed application revision and send no data.
@@ -242,7 +246,7 @@ func readCommands(ctx context.Context, conn *websocket.Conn, commands chan<- cab
 	}
 }
 
-func runChannels(ctx context.Context, conn *websocket.Conn, s *session, updates <-chan snapshot) {
+func (h *hub) runChannels(ctx context.Context, conn *websocket.Conn, s *session, updates <-chan snapshot) {
 	var catalog map[string]channelState
 	select {
 	case state := <-updates:
@@ -261,13 +265,27 @@ func runChannels(ctx context.Context, conn *websocket.Conn, s *session, updates 
 	commands := make(chan cableCommand)
 	go readCommands(ctx, conn, commands)
 	subscribed := make(map[string]subscription)
-	reject := func(id string) bool {
+	forget := func(id string) {
+		if key := subscribed[id].recordKey; key.id > 0 {
+			h.track(key, -1)
+		}
 		delete(subscribed, id)
+	}
+	defer func() {
+		for id := range subscribed {
+			forget(id)
+		}
+	}()
+	reject := func(id string) bool {
+		forget(id)
 		return send(map[string]string{"type": "reject_subscription", "identifier": id})
 	}
-	notify := func(id string, row channelState) bool {
-		subscribed[id] = subscription{channel: row.Name, revision: row.Revision}
-		return send(map[string]any{"identifier": id, "message": map[string]string{"revision": strconv.FormatInt(row.Revision, 10)}})
+	confirm := func(id string) bool {
+		return send(map[string]string{"type": "confirm_subscription", "identifier": id})
+	}
+	notify := func(id string, key recordKey, revision int64) bool {
+		subscribed[id] = subscription{recordKey: key, revision: revision}
+		return send(map[string]any{"identifier": id, "message": map[string]string{"revision": strconv.FormatInt(revision, 10)}})
 	}
 	allowed := func(row channelState) bool { return row.Name != "" && (!row.Editor || s.role == "editor") }
 	ping := time.NewTicker(3 * time.Second)
@@ -286,11 +304,33 @@ func runChannels(ctx context.Context, conn *websocket.Conn, s *session, updates 
 			catalog = state.channels
 			for id, sub := range subscribed {
 				row := catalog[sub.channel]
-				if !allowed(row) {
+				if !allowed(row) || (sub.id > 0 && !row.Record) {
 					if !reject(id) {
 						return
 					}
-				} else if row.Revision != sub.revision && !notify(id, row) {
+					continue
+				}
+				revision := row.Revision
+				if sub.id > 0 {
+					value, checked := state.records[sub.recordKey]
+					if !checked {
+						continue
+					}
+					if value < 0 {
+						if sub.revision >= 0 && !send(map[string]any{"identifier": id, "message": map[string]bool{"deleted": true}}) {
+							return
+						}
+						if !reject(id) {
+							return
+						}
+						continue
+					}
+					if sub.revision < 0 && !confirm(id) {
+						return
+					}
+					revision = value
+				}
+				if revision != sub.revision && !notify(id, sub.recordKey, revision) {
 					return
 				}
 			}
@@ -301,27 +341,30 @@ func runChannels(ctx context.Context, conn *websocket.Conn, s *session, updates 
 			id := cmd.Identifier
 			switch cmd.Command {
 			case "unsubscribe":
-				delete(subscribed, id)
+				forget(id)
 			case "subscribe":
-				var params map[string]string
-				if json.Unmarshal([]byte(id), &params) != nil || len(params) != 1 {
+				key, valid := parseIdentifier(id)
+				row := catalog[key.channel]
+				previous, exists := subscribed[id]
+				if !valid || !allowed(row) || (key.id > 0 && !row.Record) || (!exists && len(subscribed) >= maxSubscriptions) {
 					if !reject(id) {
 						return
 					}
 					continue
 				}
-				row := catalog[params["channel"]]
-				_, exists := subscribed[id]
-				if !allowed(row) || (!exists && len(subscribed) >= maxSubscriptions) {
-					if !reject(id) {
-						return
-					}
+				if key.id > 0 && !exists {
+					// Confirm only after a successful poll proves the record exists.
+					h.track(key, 1)
+					subscribed[id] = subscription{recordKey: key, revision: -1}
 					continue
 				}
-				if !send(map[string]string{"type": "confirm_subscription", "identifier": id}) {
+				if exists && previous.revision < 0 {
+					continue
+				}
+				if !confirm(id) {
 					return
 				}
-				if !exists && !notify(id, row) {
+				if !exists && !notify(id, key, row.Revision) {
 					return
 				}
 			default:
